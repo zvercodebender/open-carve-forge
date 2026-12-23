@@ -1,72 +1,29 @@
 import { emitGrblGcode } from './post/grbl';
 import { solvePrismaticInlay } from './solvers/inlay';
-import {
-  JobConfig,
-  MOVE_FEED,
-  ToolpathResult,
-  ToolpathSegment,
-} from './types';
+import { solvePocket } from './solvers/pocket';
+import { solveMedialAxisVCarve } from './solvers/vcarve';
+import { JobConfig, ToolpathResult, ToolpathSegment } from './types';
 
-function computeBasicContourPasses(job: JobConfig): ToolpathSegment[] {
-  const segments: ToolpathSegment[] = [];
-  const targetDepth = -Math.min(
-    Math.abs(job.inlay?.inlayDepthMm ?? 2.0),
-    Math.abs(job.maxCutDepthMm)
-  );
-  const stepdown = Math.max(0.2, job.tool.stepdownMm);
-  const passes = Math.max(1, Math.ceil(Math.abs(targetDepth) / stepdown));
-
-  for (let pass = 1; pass <= passes; pass++) {
-    const z = Math.max(targetDepth, -pass * stepdown);
-
-    for (const contour of job.contours) {
-      if (contour.points.length < 2) continue;
-      const pts = contour.points;
-
-      for (let i = 0; i < pts.length - 1; i++) {
-        segments.push({
-          type: MOVE_FEED,
-          x1: pts[i].x,
-          y1: pts[i].y,
-          z1: z,
-          x2: pts[i + 1].x,
-          y2: pts[i + 1].y,
-          z2: z,
-          feedRate: job.tool.feedRateMmMin,
-        });
-      }
-
-      if (contour.closed && pts.length > 2) {
-        const last = pts[pts.length - 1];
-        const first = pts[0];
-        segments.push({
-          type: MOVE_FEED,
-          x1: last.x,
-          y1: last.y,
-          z1: z,
-          x2: first.x,
-          y2: first.y,
-          z2: z,
-          feedRate: job.tool.feedRateMmMin,
-        });
-      }
-    }
+function dispatchSolver(job: JobConfig): ToolpathSegment[] {
+  switch (job.mode) {
+    case 'inlay_female_pocket':
+    case 'inlay_male_plug':
+      return solvePrismaticInlay(job);
+    case 'vcarve':
+      return solveMedialAxisVCarve(job);
+    case 'pocket':
+    case 'profile':
+      return solvePocket(job);
   }
-
-  return segments;
 }
 
 /**
  * Main CAM pipeline entry point.
- * Delegates prismatic inlay modes (`inlay_female_pocket` / `inlay_male_plug`)
- * to `solvePrismaticInlay`, packs transferable TypedArrays for Three.js,
- * and emits deterministic GRBL 1.1+ G-code.
+ * Dispatches each OperationMode to its dedicated pure-TypeScript solver,
+ * packs transferable TypedArrays for Three.js, and emits deterministic GRBL 1.1+ G-code.
  */
 export function computeJob(job: JobConfig): ToolpathResult {
-  const segments: ToolpathSegment[] =
-    job.mode === 'inlay_female_pocket' || job.mode === 'inlay_male_plug'
-      ? solvePrismaticInlay(job)
-      : computeBasicContourPasses(job);
+  const segments = dispatchSolver(job);
 
   const vertexBuffer = new Float32Array(segments.length * 6);
   const moveTypeBuffer = new Uint8Array(segments.length);

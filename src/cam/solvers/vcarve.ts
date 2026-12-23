@@ -1,0 +1,556 @@
+import {
+  EndType,
+  FillRule,
+  inflatePaths,
+  JoinType,
+  Path64,
+  Paths64,
+  union,
+} from 'clipper2-ts';
+import { Delaunay } from 'd3-delaunay';
+import { JobConfig, MOVE_FEED, Point2D, ToolBit, ToolpathSegment } from '../types';
+
+const CLIPPER_SCALE = 1000;
+const DEFAULT_SAMPLE_STEP_MM = 0.25;
+const MAX_SAMPLE_POINTS = 16000;
+const MAX_OFFSET_RINGS = 500;
+const MITER_LIMIT = 2.5;
+const ARC_TOLERANCE_MM = 0.05;
+
+interface BoundaryEdge {
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  contourIdx: number;
+  edgeIdx: number;
+}
+
+interface SampleSite {
+  x: number;
+  y: number;
+  contourIdx: number;
+  /** Original polygon edge indices touched by this sample (1 for interior edge points, 2 for corners). */
+  edges: number[];
+  /** Sequential index along its parent sampled contour. */
+  sampleIdx: number;
+  /** Total sample count on its parent sampled contour. */
+  contourSampleCount: number;
+}
+
+interface MedialVertex {
+  x: number;
+  y: number;
+  radiusMm: number;
+  zTarget: number;
+}
+
+/**
+ * Computes V-bit cutting depth (<= 0) from boundary clearance radius,
+ * included bit angle, flat tip diameter, and maximum allowed cut depth.
+ *
+ * z_raw = -(r - d_tip / 2) / tan(theta / 2)
+ * clamped to [-|maxCutDepthMm|, 0].
+ */
+export function computeVCarveDepthMm(
+  radiusMm: number,
+  angleDeg: number,
+  tipDiameterMm: number,
+  maxCutDepthMm: number
+): number {
+  const halfAngleRad = ((angleDeg / 2) * Math.PI) / 180;
+  const tanHalf = Math.tan(halfAngleRad);
+  if (tanHalf <= 1e-9) return 0;
+  const tipRadius = Math.max(0, tipDiameterMm) / 2;
+  const zRaw = -(radiusMm - tipRadius) / tanHalf;
+  return Math.max(-Math.abs(maxCutDepthMm), Math.min(0, zRaw));
+}
+
+function pointToSegmentDistance(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-12) {
+    return Math.hypot(px - ax, py - ay);
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const projX = ax + t * dx;
+  const projY = ay + t * dy;
+  return Math.hypot(px - projX, py - projY);
+}
+
+/**
+ * Even-odd ray casting test across all closed polygon rings.
+ * Correctly handles outer boundaries and nested holes/islands.
+ */
+function isPointInsidePolygons(px: number, py: number, polygons: Point2D[][]): boolean {
+  let inside = false;
+  for (const poly of polygons) {
+    const n = poly.length;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = poly[i].x;
+      const yi = poly[i].y;
+      const xj = poly[j].x;
+      const yj = poly[j].y;
+
+      const intersects =
+        yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
+      if (intersects) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function normalizeContours(job: JobConfig): { paths64: Paths64; polygons: Point2D[][] } {
+  const rawPaths: Paths64 = [];
+  for (const contour of job.contours) {
+    if (contour.points.length < 3) continue;
+    const path: Path64 = contour.points.map((pt) => ({
+      x: Math.round(pt.x * CLIPPER_SCALE),
+      y: Math.round(pt.y * CLIPPER_SCALE),
+    }));
+    rawPaths.push(path);
+  }
+  if (rawPaths.length === 0) {
+    return { paths64: [], polygons: [] };
+  }
+
+  const paths64 = union(rawPaths, FillRule.EvenOdd);
+  const polygons: Point2D[][] = paths64
+    .filter((p) => p.length >= 3)
+    .map((path) =>
+      path.map((pt) => ({
+        x: pt.x / CLIPPER_SCALE,
+        y: pt.y / CLIPPER_SCALE,
+      }))
+    );
+
+  return { paths64, polygons };
+}
+
+function samplePolygonBoundaries(
+  polygons: Point2D[][],
+  requestedStepMm: number
+): { sites: SampleSite[]; edgesByContour: BoundaryEdge[][] } {
+  // Compute total perimeter so huge designs don't blow memory
+  let totalPerimeter = 0;
+  for (const poly of polygons) {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      totalPerimeter += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+  }
+
+  const stepMm = Math.max(requestedStepMm, totalPerimeter / MAX_SAMPLE_POINTS);
+  const sites: SampleSite[] = [];
+  const edgesByContour: BoundaryEdge[][] = [];
+
+  for (let cIdx = 0; cIdx < polygons.length; cIdx++) {
+    const poly = polygons[cIdx];
+    const contourEdges: BoundaryEdge[] = [];
+    const contourSites: SampleSite[] = [];
+
+    for (let eIdx = 0; eIdx < poly.length; eIdx++) {
+      const a = poly[eIdx];
+      const b = poly[(eIdx + 1) % poly.length];
+      contourEdges.push({
+        ax: a.x,
+        ay: a.y,
+        bx: b.x,
+        by: b.y,
+        contourIdx: cIdx,
+        edgeIdx: eIdx,
+      });
+
+      const prevEdgeIdx = (eIdx - 1 + poly.length) % poly.length;
+      const edgeLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (edgeLen < 1e-6) continue;
+
+      const subdivisions = Math.max(1, Math.ceil(edgeLen / stepMm));
+      for (let s = 0; s < subdivisions; s++) {
+        const t = s / subdivisions;
+        contourSites.push({
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+          contourIdx: cIdx,
+          edges: s === 0 ? [prevEdgeIdx, eIdx] : [eIdx],
+          sampleIdx: 0,
+          contourSampleCount: 0,
+        });
+      }
+    }
+
+    const count = contourSites.length;
+    for (let i = 0; i < count; i++) {
+      contourSites[i].sampleIdx = i;
+      contourSites[i].contourSampleCount = count;
+      sites.push(contourSites[i]);
+    }
+    edgesByContour.push(contourEdges);
+  }
+
+  return { sites, edgesByContour };
+}
+
+/**
+ * Returns true if two boundary sites share the same original polygon edge
+ * (or are immediate neighbors along a smooth edge), meaning their Voronoi
+ * bisector is a spurious perpendicular ridge rather than a true medial axis.
+ */
+function shareSameBoundaryEdge(a: SampleSite, b: SampleSite): boolean {
+  if (a.contourIdx !== b.contourIdx) return false;
+
+  for (const ea of a.edges) {
+    for (const eb of b.edges) {
+      if (ea === eb) return true;
+    }
+  }
+
+  // Also filter immediate sequential neighbors on smooth curved contours
+  // where consecutive discretized chords form nearly 180-degree angles
+  const n = a.contourSampleCount;
+  if (n > 2) {
+    const diff = Math.abs(a.sampleIdx - b.sampleIdx);
+    if (diff === 1 || diff === n - 1) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function computeExactBoundaryDistance(
+  px: number,
+  py: number,
+  triangleSites: [SampleSite, SampleSite, SampleSite],
+  edgesByContour: BoundaryEdge[][]
+): number {
+  let minDist = Infinity;
+
+  // Check exact distance to all polygon edges incident to the 3 Delaunay triangle sites
+  for (const site of triangleSites) {
+    const contourEdges = edgesByContour[site.contourIdx];
+    const edgeCount = contourEdges.length;
+    for (const eIdx of site.edges) {
+      const edge = contourEdges[eIdx];
+      const d = pointToSegmentDistance(px, py, edge.ax, edge.ay, edge.bx, edge.by);
+      if (d < minDist) minDist = d;
+
+      // Also check immediate adjacent edges in case the closest point is across a nearby bend
+      const prevEdge = contourEdges[(eIdx - 1 + edgeCount) % edgeCount];
+      const nextEdge = contourEdges[(eIdx + 1) % edgeCount];
+      const dPrev = pointToSegmentDistance(px, py, prevEdge.ax, prevEdge.ay, prevEdge.bx, prevEdge.by);
+      const dNext = pointToSegmentDistance(px, py, nextEdge.ax, nextEdge.ay, nextEdge.bx, nextEdge.by);
+      if (dPrev < minDist) minDist = dPrev;
+      if (dNext < minDist) minDist = dNext;
+    }
+  }
+
+  // Guard against circumradius overestimate
+  for (const site of triangleSites) {
+    const dSite = Math.hypot(px - site.x, py - site.y);
+    if (dSite < minDist) minDist = dSite;
+  }
+
+  return minDist;
+}
+
+/**
+ * Chains undirected medial-axis edges into continuous polylines to minimize Z retracts.
+ */
+function buildMedialChains(
+  edges: Array<[number, number]>,
+  vertexMap: Map<number, MedialVertex>
+): MedialVertex[][] {
+  const adjacency = new Map<number, number[]>();
+  const edgeKeys = new Set<string>();
+  const edgeKey = (u: number, v: number) => (u < v ? `${u}:${v}` : `${v}:${u}`);
+
+  for (const [u, v] of edges) {
+    if (u === v) continue;
+    const key = edgeKey(u, v);
+    if (edgeKeys.has(key)) continue;
+    edgeKeys.add(key);
+
+    if (!adjacency.has(u)) adjacency.set(u, []);
+    if (!adjacency.has(v)) adjacency.set(v, []);
+    adjacency.get(u)!.push(v);
+    adjacency.get(v)!.push(u);
+  }
+
+  const visitedEdges = new Set<string>();
+  const chains: MedialVertex[][] = [];
+
+  const traceFrom = (start: number, firstNext: number) => {
+    const chainIds: number[] = [start, firstNext];
+    visitedEdges.add(edgeKey(start, firstNext));
+
+    let cur = firstNext;
+    while (true) {
+      const nbrs = adjacency.get(cur) ?? [];
+      if (nbrs.length !== 2) break;
+      const next = nbrs.find((n) => !visitedEdges.has(edgeKey(cur, n)));
+      if (next === undefined) break;
+      visitedEdges.add(edgeKey(cur, next));
+      chainIds.push(next);
+      cur = next;
+    }
+
+    const verts = chainIds
+      .map((id) => vertexMap.get(id))
+      .filter((v): v is MedialVertex => v !== undefined);
+    if (verts.length >= 2) {
+      chains.push(verts);
+    }
+  };
+
+  // Start from leaves (degree 1) and branch junctions (degree >= 3)
+  for (const [node, nbrs] of adjacency.entries()) {
+    if (nbrs.length !== 2) {
+      for (const next of nbrs) {
+        if (!visitedEdges.has(edgeKey(node, next))) {
+          traceFrom(node, next);
+        }
+      }
+    }
+  }
+
+  // Trace any remaining closed medial loops (e.g., annulus / letter 'O')
+  for (const [node, nbrs] of adjacency.entries()) {
+    for (const next of nbrs) {
+      if (!visitedEdges.has(edgeKey(node, next))) {
+        traceFrom(node, next);
+      }
+    }
+  }
+
+  return chains;
+}
+
+function emitClosedPathsAtZ(
+  paths: Paths64,
+  z: number,
+  feedRate: number,
+  out: ToolpathSegment[]
+): void {
+  for (const path of paths) {
+    if (path.length < 3) continue;
+    for (let i = 0; i < path.length; i++) {
+      const p1 = path[i];
+      const p2 = path[(i + 1) % path.length];
+      const x1 = p1.x / CLIPPER_SCALE;
+      const y1 = p1.y / CLIPPER_SCALE;
+      const x2 = p2.x / CLIPPER_SCALE;
+      const y2 = p2.y / CLIPPER_SCALE;
+      if (Math.hypot(x2 - x1, y2 - y1) < 1e-6) continue;
+      out.push({
+        type: MOVE_FEED,
+        x1,
+        y1,
+        z1: z,
+        x2,
+        y2,
+        z2: z,
+        feedRate,
+      });
+    }
+  }
+}
+
+/**
+ * Solves medial-axis V-carving using `d3-delaunay` Voronoi extraction,
+ * variable V-bit depth math, multi-pass hardwood stepdowns, and `clipper2-ts`
+ * flat-bottom clearing where stroke width exceeds `maxCutDepthMm`.
+ *
+ * Pure TypeScript — zero DOM, React, or Three.js dependencies.
+ */
+export function solveMedialAxisVCarve(
+  job: JobConfig,
+  sampleStepMm = DEFAULT_SAMPLE_STEP_MM,
+  clearanceTool?: ToolBit
+): ToolpathSegment[] {
+  const { paths64, polygons } = normalizeContours(job);
+  if (polygons.length === 0) return [];
+
+  const angleDeg = job.tool.angleDeg ?? 60;
+  const tipDiameterMm = job.tool.tipDiameterMm ?? 0;
+  const maxDepthMm = Math.abs(job.maxCutDepthMm);
+  const stepdownMm = Math.max(0.2, job.tool.stepdownMm);
+  const halfAngleRad = ((angleDeg / 2) * Math.PI) / 180;
+  const tanHalf = Math.tan(halfAngleRad);
+  const rMaxMm = maxDepthMm * tanHalf + tipDiameterMm / 2;
+
+  const { sites, edgesByContour } = samplePolygonBoundaries(polygons, sampleStepMm);
+  if (sites.length < 3) return [];
+
+  // Compute bounding box for Voronoi diagram
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of sites) {
+    if (s.x < minX) minX = s.x;
+    if (s.y < minY) minY = s.y;
+    if (s.x > maxX) maxX = s.x;
+    if (s.y > maxY) maxY = s.y;
+  }
+
+  const delaunay = Delaunay.from(
+    sites,
+    (s) => s.x,
+    (s) => s.y
+  );
+  const voronoi = delaunay.voronoi([minX - 10, minY - 10, maxX + 10, maxY + 10]);
+
+  const { triangles, halfedges } = delaunay;
+  const { circumcenters } = voronoi;
+  const numTriangles = triangles.length / 3;
+
+  // Evaluate each Voronoi vertex (Delaunay circumcenter) for interior containment & depth
+  const validVertices = new Map<number, MedialVertex>();
+  for (let t = 0; t < numTriangles; t++) {
+    const cx = circumcenters[2 * t];
+    const cy = circumcenters[2 * t + 1];
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+    if (!isPointInsidePolygons(cx, cy, polygons)) continue;
+
+    const s0 = sites[triangles[3 * t]];
+    const s1 = sites[triangles[3 * t + 1]];
+    const s2 = sites[triangles[3 * t + 2]];
+
+    const radiusMm = computeExactBoundaryDistance(cx, cy, [s0, s1, s2], edgesByContour);
+    const zTarget = computeVCarveDepthMm(radiusMm, angleDeg, tipDiameterMm, maxDepthMm);
+
+    validVertices.set(t, { x: cx, y: cy, radiusMm, zTarget });
+  }
+
+  // Extract valid interior medial-axis Voronoi edges
+  const medialEdges: Array<[number, number]> = [];
+  for (let e = 0; e < halfedges.length; e++) {
+    const opp = halfedges[e];
+    if (opp === -1 || e > opp) continue;
+
+    const t1 = Math.floor(e / 3);
+    const t2 = Math.floor(opp / 3);
+    const v1 = validVertices.get(t1);
+    const v2 = validVertices.get(t2);
+    if (!v1 || !v2) continue;
+
+    // Filter Voronoi ridges separating adjacent samples on the same smooth boundary edge
+    const siteA = sites[triangles[e]];
+    const siteB = sites[triangles[opp]];
+    if (shareSameBoundaryEdge(siteA, siteB)) continue;
+
+    // Ensure midpoint is also strictly inside the region (guards concave bridges / islands)
+    const midX = 0.5 * (v1.x + v2.x);
+    const midY = 0.5 * (v1.y + v2.y);
+    if (!isPointInsidePolygons(midX, midY, polygons)) continue;
+
+    if (Math.hypot(v2.x - v1.x, v2.y - v1.y) < 1e-5) continue;
+
+    medialEdges.push([t1, t2]);
+  }
+
+  const chains = buildMedialChains(medialEdges, validVertices);
+  const segments: ToolpathSegment[] = [];
+
+  // Determine deepest medial-axis Z to schedule progressive stepdown passes
+  let deepestZ = 0;
+  for (const chain of chains) {
+    for (const v of chain) {
+      if (v.zTarget < deepestZ) deepestZ = v.zTarget;
+    }
+  }
+
+  if (chains.length > 0 && deepestZ < -1e-4) {
+    const passes = Math.max(1, Math.ceil(Math.abs(deepestZ) / stepdownMm));
+
+    for (let pass = 1; pass <= passes; pass++) {
+      const prevFloorZ = pass === 1 ? 0 : Math.max(-maxDepthMm, -(pass - 1) * stepdownMm);
+      const passFloorZ = Math.max(-maxDepthMm, -pass * stepdownMm);
+
+      for (const chain of chains) {
+        for (let i = 0; i < chain.length - 1; i++) {
+          const a = chain[i];
+          const b = chain[i + 1];
+
+          // Skip sub-segments that already reached final target depth in an earlier pass
+          if (pass > 1 && Math.min(a.zTarget, b.zTarget) >= prevFloorZ - 1e-4) {
+            continue;
+          }
+
+          const z1 = Math.max(passFloorZ, a.zTarget);
+          const z2 = Math.max(passFloorZ, b.zTarget);
+          if (z1 >= -1e-5 && z2 >= -1e-5) continue;
+
+          segments.push({
+            type: MOVE_FEED,
+            x1: a.x,
+            y1: a.y,
+            z1,
+            x2: b.x,
+            y2: b.y,
+            z2,
+            feedRate: job.tool.feedRateMmMin,
+          });
+        }
+      }
+    }
+  }
+
+  // Flat-bottom clearing where medial radius exceeds rMax = |z_max| * tan(theta/2) + d_tip/2
+  const arcTol = ARC_TOLERANCE_MM * CLIPPER_SCALE;
+  const flatRegion = inflatePaths(
+    paths64,
+    -rMaxMm * CLIPPER_SCALE,
+    JoinType.Miter,
+    EndType.Polygon,
+    MITER_LIMIT,
+    arcTol
+  );
+
+  if (flatRegion.length > 0) {
+    const clearBit = clearanceTool ?? job.clearanceTool ?? job.tool;
+    const clearStepdown = Math.max(0.2, clearBit.stepdownMm);
+    const clearStepover = Math.max(
+      0.25,
+      clearBit.diameterMm * Math.max(0.05, clearBit.stepoverRatio)
+    );
+    const clearPasses = Math.max(1, Math.ceil(maxDepthMm / clearStepdown));
+
+    // Precompute concentric clearing rings directly from flatRegion
+    const clearRings: Paths64[] = [];
+    for (let k = 0; k < MAX_OFFSET_RINGS; k++) {
+      const ring =
+        k === 0
+          ? flatRegion
+          : inflatePaths(
+              flatRegion,
+              -k * clearStepover * CLIPPER_SCALE,
+              JoinType.Miter,
+              EndType.Polygon,
+              MITER_LIMIT,
+              arcTol
+            );
+      if (ring.length === 0) break;
+      clearRings.push(ring);
+    }
+
+    for (let pass = 1; pass <= clearPasses; pass++) {
+      const z = -Math.min(maxDepthMm, pass * clearStepdown);
+      for (const ring of clearRings) {
+        emitClosedPathsAtZ(ring, z, clearBit.feedRateMmMin, segments);
+      }
+    }
+  }
+
+  return segments;
+}

@@ -40,6 +40,12 @@ export interface InlayParams {
   mirrorAxis: 'x' | 'y';
 }
 
+export interface HoldingTabParams {
+  tabWidthMm: number;
+  tabHeightMm: number;
+  tabCount: number;
+}
+
 export interface JobConfig {
   stockWidthMm: number;
   stockHeightMm: number;
@@ -49,6 +55,8 @@ export interface JobConfig {
   tool: ToolBit;
   mode: OperationMode;
   inlay?: InlayParams;
+  profileTabs?: HoldingTabParams;
+  clearanceTool?: ToolBit;
   contours: Contour2D[];
 }
 
