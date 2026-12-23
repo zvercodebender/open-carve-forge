@@ -1,0 +1,48 @@
+# AGENTS.md — Open-VCarve (100% TypeScript + React + Three.js)
+
+## Project Mission
+Build a zero-install, browser-only 2.5D CAM application in TypeScript that ports the V-carving and prismatic V-carve inlay algorithms of Scorch Works' F-Engrave alongside 2D pocketing (`clipper2-ts`) and heightmap/STL relief rastering, outputting deterministic GRBL G-code (`.nc`) for CNCjs.
+
+## Core Architectural Invariants (Non-Negotiable)
+1. **Strict Separation of CAM Engine (`src/cam/`) from React/DOM:** Nothing inside `src/cam/` may import `react`, `three`, `window`, `document`, or browser DOM APIs. Every solver must run cleanly inside both a Web Worker (`src/workers/cam.worker.ts`) and Node.js (`vitest`).
+2. **Coordinate & Unit Discipline:** All internal geometry coordinates, bit diameters, depth limits, and inlay glue gaps are strictly `number` (IEEE-754 float64) in **millimeters (mm)** with `Z = 0.0` at top-of-stock. Imperial display conversion (`in` <-> `mm`) happens strictly in the React UI layer.
+3. **Zero Main-Thread Geometry Execution:** The React UI thread must NEVER invoke `src/cam/` solvers synchronously on user designs. All toolpath calculations run inside `src/workers/cam.worker.ts` and transfer flat `Float32Array` / `Uint8Array` buffers back to Three.js.
+4. **Deterministic GRBL G-Code Output:** Post-processors (`src/cam/post/grbl.ts`) must emit valid GRBL 1.1+ G-code (`G21`, `G90`, `G17`, safe Z-retract before every lateral `G0` rapid, explicit `F` feed rates, `M5` spindle stop at end) with zero unsupported dialect commands (e.g., no `G64`).
+5. **Typed-Array Buffer Contracts:** Toolpath previews sent from the Web Worker to Three.js must use transferable `Float32Array` vertex buffers and `Uint8Array` move-type flags (`0 = Rapid G0`, `1 = Feed G1`, `2 = Arc G2/G3`).
+
+## Agent Roles & Boundaries
+
+### 1. `@cam-geometry-engineer` (Pure TypeScript CAM Solvers)
+- **Scope:** `src/cam/`, `tests/`
+- **Responsibilities:**
+  - Implement medial-axis V-carving (`src/cam/solvers/vcarve.ts`) using `d3-delaunay` Voronoi pruning and variable V-bit depth math ($z = -r / \tan(\theta / 2)$).
+  - Implement F-Engrave's prismatic V-carve inlay solver (`src/cam/solvers/inlay.ts`: female pocket + mirrored male plug with `inlayDepth`, `glueGap`, and `topAirGap` allowances).
+  - Implement 2D pocket clearing, islands, holding tabs, and multi-bit rest machining via `clipper2-ts` (`src/cam/solvers/pocket.ts`).
+  - Implement 16-bit heightmap / WebGL depth-buffer relief carving with tapered ball-nose collision dilation (`src/cam/solvers/relief.ts`).
+- **Forbidden:** Importing React, Three.js, or DOM globals inside `src/cam/`.
+
+### 2. `@worker-state-architect` (Web Worker & Persistence)
+- **Scope:** `src/workers/`, `src/store/`
+- **Responsibilities:**
+  - Maintain `src/workers/cam.worker.ts` with typed request/response messages, cancellation tokens, and zero-copy `ArrayBuffer` transfers.
+  - Manage local project autosave in IndexedDB and persistent tool preset libraries (e.g., 30°/60° V-bits, 1/4" & 1/16" end mills, 0.5 mm tapered ball nose, 24 mm surfacing bit) in `src/store/projectStore.ts`.
+- **Forbidden:** Embedding raw polygon offset math inside Zustand actions or React hooks.
+
+### 3. `@cad-webgl-frontend` (React & Three.js Workspace)
+- **Scope:** `src/components/`, `src/App.tsx`
+- **Responsibilities:**
+  - Build the 2D vector layout canvas (SVG/DXF/TTF import, layer visibility, alignment, job bounds) and React Three Fiber 3D toolpath & stock previewer.
+  - Render rapid moves (`G0`) in distinct dashed orange/red lines and cutting moves (`G1`/`G2`/`G3`) colored by depth or operation.
+  - Provide one-click `.nc` download formatted for CNCjs.
+- **Forbidden:** Performing CAM geometry offsets or G-code string formatting inside React components.
+
+### 4. `@cam-safety-verifier` (Testing & G-Code Safety Gates)
+- **Scope:** `tests/`, `.agents/skills/cam-ts-qa/`
+- **Responsibilities:**
+  - Run `npm test` and `npm run typecheck` before completing any feature branch (`feat/*`).
+  - Enforce automated G-code safety assertions on every solver output (safe Z clearance before lateral rapids, max depth bounds, valid GRBL headers/footers).
+
+## Build & Verification Commands
+- Typecheck: `npm run typecheck`
+- Unit & G-code safety tests: `npm test`
+- Production build: `npm run build`
