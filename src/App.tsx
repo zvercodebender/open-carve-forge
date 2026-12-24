@@ -1,7 +1,23 @@
-import { Code2, Download, Layers, Play, Sliders, Type, Upload, Wrench } from 'lucide-react';
-import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import {
-  MultiToolOutputMode,
+  Box,
+  Code2,
+  Columns2,
+  Download,
+  FileCode2,
+  Image as ImageIcon,
+  Layers,
+  PenTool,
+  Pin,
+  Play,
+  Sliders,
+  Type,
+  Upload,
+  Wrench,
+} from 'lucide-react';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { getVisibleContours } from './cam/cad';
+import { BitmapTraceParams } from './cam/importers/bitmap';
+import {
   OperationMode,
   PerStepToolpathFile,
   PlugBorderShape,
@@ -11,6 +27,9 @@ import {
   ToolType,
   WorkOrigin,
 } from './cam/types';
+import { BitmapTracePanel } from './components/BitmapTracePanel';
+import { Canvas2D } from './components/Canvas2D';
+import { LayersPanel, OperationsStackPanel } from './components/LayersAndOperationsPanel';
 import { StlHeightmapLoader } from './components/StlHeightmapLoader';
 import { Viewport3D } from './components/Viewport3D';
 import { useProjectStore } from './store/projectStore';
@@ -31,11 +50,13 @@ export function App() {
   const {
     job,
     tools,
-    templates,
     activeTemplateId,
     displayUnit,
     textParams,
     fontFamily,
+    activeView,
+    setActiveView,
+    setCanvasTool,
     setDisplayUnit,
     setTextParams,
     setFontFamily,
@@ -43,8 +64,8 @@ export function App() {
     updateTool,
     setContours,
     setHeightmap,
-    setMultiToolOutputMode,
-    applyTemplate,
+    autoPopulateManualTabs,
+    clearManualTabs,
   } = useProjectStore();
 
   const [vertexBuffer, setVertexBuffer] = useState<Float32Array | null>(null);
@@ -56,14 +77,22 @@ export function App() {
   const [stepFiles, setStepFiles] = useState<Array<Omit<PerStepToolpathFile, 'segments'>>>([]);
   const [estSeconds, setEstSeconds] = useState<number>(0);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [appendImports, setAppendImports] = useState(false);
   const [showTextEditor, setShowTextEditor] = useState(false);
+  const [showBitmapTracer, setShowBitmapTracer] = useState(false);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
+
+  const appendImportsRef = useRef(appendImports);
+  appendImportsRef.current = appendImports;
 
   const workerRef = useRef<Worker | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dxfInputRef = useRef<HTMLInputElement | null>(null);
   const fontInputRef = useRef<HTMLInputElement | null>(null);
   const computeReqIdRef = useRef(0);
   const svgReqIdRef = useRef(0);
+  const dxfReqIdRef = useRef(0);
+  const bitmapReqIdRef = useRef(0);
   const textReqIdRef = useRef(0);
   const fontReqIdRef = useRef(0);
 
@@ -80,7 +109,33 @@ export function App() {
           return;
         }
         setImportStatus(`Loaded ${data.contours.length} contour(s)`);
-        setContours(data.contours);
+        setContours(data.contours, { append: appendImportsRef.current });
+        return;
+      }
+
+      if (data.type === 'dxf_imported') {
+        if (data.requestId !== dxfReqIdRef.current) return;
+        if (data.error || data.contours.length === 0) {
+          setImportStatus(data.error ?? 'No supported DXF geometry found.');
+          return;
+        }
+        const layerInfo =
+          data.layers && data.layers.length > 0 ? ` · ${data.layers.length} layer(s)` : '';
+        setImportStatus(
+          `DXF (${data.unitName ?? 'mm'}): ${data.contours.length} contour(s)${layerInfo}`
+        );
+        setContours(data.contours, { append: appendImportsRef.current });
+        return;
+      }
+
+      if (data.type === 'bitmap_traced') {
+        if (data.requestId !== bitmapReqIdRef.current) return;
+        if (data.error || data.contours.length === 0) {
+          setImportStatus(data.error ?? 'No closed contours found in image.');
+          return;
+        }
+        setImportStatus(`Traced ${data.contours.length} contour(s) from image`);
+        setContours(data.contours, { append: appendImportsRef.current });
         return;
       }
 
@@ -113,7 +168,7 @@ export function App() {
           return;
         }
         setImportStatus(`Text (${data.fontFamily}): ${data.contours.length} contour(s)`);
-        setContours(data.contours);
+        setContours(data.contours, { append: appendImportsRef.current });
         return;
       }
 
@@ -174,6 +229,54 @@ export function App() {
     }
   };
 
+  const handleDxfFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !workerRef.current) return;
+
+    try {
+      const dxfText = await file.text();
+      dxfReqIdRef.current += 1;
+      setImportStatus(`Importing ${file.name}...`);
+      const msg: WorkerRequest = {
+        type: 'import_dxf',
+        requestId: dxfReqIdRef.current,
+        dxfText,
+        stockWidthMm: job.stockWidthMm,
+        stockHeightMm: job.stockHeightMm,
+        marginMm: 10,
+        curveToleranceMm: 0.05,
+        joinToleranceMm: 0.05,
+      };
+      workerRef.current.postMessage(msg);
+    } catch {
+      setImportStatus(`Failed to read ${file.name}`);
+    }
+  };
+
+  const handleTraceBitmap = (
+    width: number,
+    height: number,
+    rgbaBuffer: ArrayBuffer,
+    params: Partial<BitmapTraceParams>,
+    filename: string
+  ) => {
+    if (!workerRef.current) return;
+    bitmapReqIdRef.current += 1;
+    setImportStatus(`Tracing ${filename}...`);
+    const msg: WorkerRequest = {
+      type: 'trace_bitmap',
+      requestId: bitmapReqIdRef.current,
+      width,
+      height,
+      rgbaBuffer,
+      params,
+      stockWidthMm: job.stockWidthMm,
+      stockHeightMm: job.stockHeightMm,
+    };
+    workerRef.current.postMessage(msg, [rgbaBuffer]);
+  };
+
   const handleFontFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -227,7 +330,15 @@ export function App() {
   const fromDisp = (val: string, minMm = 0) =>
     Math.max(minMm, displayToMm(Number(val) || 0, displayUnit));
 
-  const tabsEnabled = Boolean(job.profileTabs && job.profileTabs.tabCount > 0);
+  const tabsEnabled = Boolean(
+    job.profileTabs &&
+      (job.profileTabs.tabCount > 0 || (job.profileTabs.manualTabs?.length ?? 0) > 0)
+  );
+  const hasMultiOpStack = Boolean(job.operations && job.operations.length > 0);
+  const visibleContours = useMemo(
+    () => getVisibleContours(job.contours, job.layers),
+    [job.contours, job.layers]
+  );
   const isVOrTapered = job.tool.type === 'vbit' || job.tool.type === 'tapered_ballnose';
   const gcodeLineCount = gcode ? gcode.trim().split('\n').length : 0;
 
@@ -265,14 +376,31 @@ export function App() {
 
         {/* Geometry Input */}
         <div className="space-y-2">
-          <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-            Geometry Input
-          </label>
+          <div className="flex items-center justify-between">
+            <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+              Geometry Input
+            </label>
+            <label className="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={appendImports}
+                onChange={(e) => setAppendImports(e.target.checked)}
+              />
+              <span>Append to stock</span>
+            </label>
+          </div>
           <input
             ref={fileInputRef}
             type="file"
             accept=".svg,image/svg+xml"
             onChange={handleSvgFileChange}
+            className="hidden"
+          />
+          <input
+            ref={dxfInputRef}
+            type="file"
+            accept=".dxf,application/dxf,image/vnd.dxf"
+            onChange={handleDxfFileChange}
             className="hidden"
           />
           <input
@@ -285,7 +413,10 @@ export function App() {
           <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
-              onClick={() => setShowTextEditor((v) => !v)}
+              onClick={() => {
+                setShowTextEditor((v) => !v);
+                setShowBitmapTracer(false);
+              }}
               className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
                 showTextEditor
                   ? 'bg-sky-600/30 border-sky-500 text-sky-200'
@@ -303,6 +434,33 @@ export function App() {
               <Upload className="h-3.5 w-3.5 text-sky-400" />
               SVG
             </button>
+            <button
+              type="button"
+              onClick={() => dxfInputRef.current?.click()}
+              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-2 text-xs font-medium text-slate-100 transition"
+              title="Import ASCII .dxf CAD vector drawing"
+            >
+              <FileCode2 className="h-3.5 w-3.5 text-amber-400" />
+              DXF
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setShowBitmapTracer((v) => !v);
+                setShowTextEditor(false);
+              }}
+              className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
+                showBitmapTracer
+                  ? 'bg-emerald-600/30 border-emerald-500 text-emerald-200'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'
+              }`}
+              title="Trace PNG/JPG black-and-white artwork into closed CNC contours"
+            >
+              <ImageIcon className="h-3.5 w-3.5 text-emerald-400" />
+              Trace Image
+            </button>
             <StlHeightmapLoader
               stockWidthMm={job.stockWidthMm}
               stockHeightMm={job.stockHeightMm}
@@ -311,6 +469,14 @@ export function App() {
             />
           </div>
           {importStatus && <p className="text-xs text-slate-400 truncate">{importStatus}</p>}
+
+          {showBitmapTracer && (
+            <BitmapTracePanel
+              displayUnit={displayUnit}
+              stockWidthMm={job.stockWidthMm}
+              onTrace={handleTraceBitmap}
+            />
+          )}
 
           {showTextEditor && (
             <div className="space-y-2 rounded border border-sky-900/60 bg-slate-950/80 p-3">
@@ -532,45 +698,14 @@ export function App() {
           </label>
         </div>
 
-        {/* Multi-Op Template Selector */}
-        <div className="space-y-1.5">
-          <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-            Multi-Op Template
-          </label>
-          <select
-            value={activeTemplateId ?? ''}
-            onChange={(e) => applyTemplate(e.target.value || null)}
-            className="w-full rounded bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100"
-          >
-            <option value="">Single Operation (Manual)</option>
-            {templates.map((tpl) => (
-              <option key={tpl.id} value={tpl.id}>
-                {tpl.name}
-              </option>
-            ))}
-          </select>
-          {activeTemplateId && (
-            <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950/60 p-2.5">
-              <label className="flex justify-between items-center text-xs text-slate-300">
-                <span>Export Mode</span>
-                <select
-                  value={job.multiToolOutputMode ?? 'combined'}
-                  onChange={(e) =>
-                    setMultiToolOutputMode(e.target.value as MultiToolOutputMode)
-                  }
-                  className="rounded bg-slate-800 px-1.5 py-0.5 text-xs"
-                >
-                  <option value="combined">Combined (M0 Pause)</option>
-                  <option value="separate">Separate .nc per Tool</option>
-                </select>
-              </label>
-              <div className="text-[11px] text-slate-400">{stepFiles.length} step(s) ready</div>
-            </div>
-          )}
-        </div>
+        {/* Layers & Contours Visibility / Grouping */}
+        <LayersPanel />
+
+        {/* Multi-Op Stack & Per-Operation Contour Subset Assignment */}
+        <OperationsStackPanel stepCount={stepFiles.length} />
 
         {/* Single-Operation Controls */}
-        {!activeTemplateId && (
+        {!hasMultiOpStack && (
           <>
             <div className="space-y-1.5">
               <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
@@ -836,6 +971,46 @@ export function App() {
                         className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
                       />
                     </label>
+                  </div>
+                )}
+                {tabsEnabled && job.profileTabs && (
+                  <div className="pt-1.5 border-t border-slate-800 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>
+                        {(job.profileTabs.manualTabs?.length ?? 0) > 0
+                          ? `${job.profileTabs.manualTabs!.length} manual tab(s) placed`
+                          : `${job.profileTabs.tabCount} auto-spaced tab(s)`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeView === '3d') setActiveView('split');
+                          setCanvasTool('tabs');
+                        }}
+                        className="flex items-center gap-1 rounded bg-emerald-700/80 hover:bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white"
+                      >
+                        <Pin className="h-3 w-3" />
+                        Edit on Canvas
+                      </button>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => autoPopulateManualTabs()}
+                        className="flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-slate-200 hover:bg-slate-700"
+                      >
+                        Auto-Place Draggable Tabs
+                      </button>
+                      {(job.profileTabs.manualTabs?.length ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => clearManualTabs()}
+                          className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-slate-300 hover:bg-slate-700"
+                        >
+                          Reset Auto
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1127,21 +1302,88 @@ export function App() {
         </div>
       </aside>
 
-      {/* Main 3D Viewport */}
-      <main className="flex-1 relative">
-        <Viewport3D
-          stockWidthMm={job.stockWidthMm}
-          stockHeightMm={job.stockHeightMm}
-          stockThicknessMm={job.stockThicknessMm}
-          maxCutDepthMm={job.maxCutDepthMm}
-          origin={job.origin ?? 'center'}
-          contours={job.contours}
-          vertexBuffer={vertexBuffer}
-          moveTypeBuffer={moveTypeBuffer}
-          simWidth={simWidth}
-          simHeight={simHeight}
-          simHeights={simHeights}
-        />
+      {/* Main Workspace: 2D CAD Layout Canvas + 3D Toolpath Preview */}
+      <main className="flex-1 relative flex flex-col min-w-0">
+        {/* Top Workspace View Switcher */}
+        <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950 px-3 py-1.5 text-xs">
+          <div className="flex items-center gap-1 rounded border border-slate-800 bg-slate-900 p-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveView('2d')}
+              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                activeView === '2d'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <PenTool className="h-3.5 w-3.5" />
+              2D Layout
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('split')}
+              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                activeView === 'split'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              Split 2D / 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('3d')}
+              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                activeView === '3d'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Box className="h-3.5 w-3.5" />
+              3D Preview
+            </button>
+          </div>
+          <div className="text-[11px] text-slate-400">
+            {visibleContours.length}/{job.contours.length} visible contour(s) ·{' '}
+            {hasMultiOpStack
+              ? `${job.operations!.filter((o) => o.enabled !== false).length} active op(s)`
+              : job.mode.replace(/_/g, ' ')}
+          </div>
+        </div>
+
+        <div className="flex-1 flex min-h-0 relative">
+          {(activeView === '2d' || activeView === 'split') && (
+            <div
+              className={`${
+                activeView === 'split' ? 'w-1/2 border-r border-slate-800' : 'w-full'
+              } h-full min-w-0`}
+            >
+              <Canvas2D
+                vertexBuffer={vertexBuffer}
+                moveTypeBuffer={moveTypeBuffer}
+              />
+            </div>
+          )}
+
+          {(activeView === '3d' || activeView === 'split') && (
+            <div className={`${activeView === 'split' ? 'w-1/2' : 'w-full'} h-full min-w-0`}>
+              <Viewport3D
+                stockWidthMm={job.stockWidthMm}
+                stockHeightMm={job.stockHeightMm}
+                stockThicknessMm={job.stockThicknessMm}
+                maxCutDepthMm={job.maxCutDepthMm}
+                origin={job.origin ?? 'center'}
+                contours={visibleContours}
+                vertexBuffer={vertexBuffer}
+                moveTypeBuffer={moveTypeBuffer}
+                simWidth={simWidth}
+                simHeight={simHeight}
+                simHeights={simHeights}
+              />
+            </div>
+          )}
+        </div>
 
         {showGcodeModal && (
           <div className="absolute bottom-14 left-4 right-4 max-h-72 flex flex-col rounded-lg border border-slate-700 bg-slate-950/95 backdrop-blur shadow-2xl overflow-hidden">

@@ -24,6 +24,18 @@ export interface Contour2D {
   id: string;
   closed: boolean;
   points: Point2D[];
+  /** Optional layer identifier for grouping & visibility toggling */
+  layerId?: string;
+  /** Optional human-readable contour label */
+  name?: string;
+}
+
+export interface VectorLayer {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked?: boolean;
+  color: string;
 }
 
 export type OperationMode =
@@ -77,10 +89,25 @@ export interface InlayParams {
   useMedialAxis?: boolean;
 }
 
+export interface ManualHoldingTab {
+  id: string;
+  /** Optional source contour ID this tab is attached to */
+  contourId?: string;
+  /** Stock-space position (mm) along the contour / profile path */
+  x: number;
+  y: number;
+  /** Optional per-tab width override in mm (falls back to HoldingTabParams.tabWidthMm) */
+  widthMm?: number;
+  /** Optional per-tab height override in mm (falls back to HoldingTabParams.tabHeightMm) */
+  heightMm?: number;
+}
+
 export interface HoldingTabParams {
   tabWidthMm: number;
   tabHeightMm: number;
   tabCount: number;
+  /** Optional user-placed holding tabs projected onto the nearest profile path loop */
+  manualTabs?: ManualHoldingTab[];
 }
 
 export interface HeightmapGrid {
@@ -113,6 +140,10 @@ export interface OperationStep {
   profileTabs?: HoldingTabParams;
   clearanceTool?: ToolBit;
   relief?: ReliefParams;
+  /** Optional subset of contour IDs targeted by this operation (undefined = all visible) */
+  contourIds?: string[];
+  /** Optional subset of layer IDs targeted by this operation (undefined = all visible) */
+  layerIds?: string[];
 }
 
 export interface ToolpathTemplate {
@@ -156,6 +187,10 @@ export interface JobConfig {
   /** Optional ordered multi-operation toolpath stack (e.g. from a reusable template) */
   operations?: OperationStep[];
   multiToolOutputMode?: MultiToolOutputMode;
+  /** Optional layer definitions controlling contour visibility & grouping */
+  layers?: VectorLayer[];
+  /** Optional subset of contour IDs targeted in single-operation mode (undefined = all visible) */
+  targetContourIds?: string[];
   contours: Contour2D[];
 }
 

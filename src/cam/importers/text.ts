@@ -159,6 +159,8 @@ function buildTextBorderContour(
     return {
       id: 'text-border-box',
       closed: true,
+      layerId: 'layer-border',
+      name: 'Text Border Box',
       points: [
         { x: minX - pad, y: minY - pad },
         { x: maxX + pad, y: minY - pad },
@@ -189,6 +191,8 @@ function buildTextBorderContour(
   return {
     id: 'text-border-circle',
     closed: true,
+    layerId: 'layer-border',
+    name: 'Text Border Circle',
     points: pts,
   };
 }
@@ -312,6 +316,7 @@ export function fontToContours(
         contours.push({
           id: `glyph-L${lineIdx}-G${i}-${contourCounter}`,
           closed: true,
+          layerId: 'layer-text',
           points: transformed,
         });
       }

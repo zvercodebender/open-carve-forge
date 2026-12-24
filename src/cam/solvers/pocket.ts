@@ -12,6 +12,7 @@ import {
 import {
   HoldingTabParams,
   JobConfig,
+  ManualHoldingTab,
   MOVE_FEED,
   Point2D,
   ToolBit,
@@ -26,9 +27,56 @@ const DEFAULT_RAMP_ANGLE_DEG = 5;
 const MIN_RAMP_LENGTH_MM = 2.0;
 const DEFAULT_REST_OVERLAP_MM = 0.15;
 
-interface TabInterval {
-  start: number;
-  end: number;
+interface ResolvedLoopTab {
+  /** Center arc-length along the loop in [0, totalLen) */
+  center: number;
+  halfWidth: number;
+  topZ: number;
+  rampLen: number;
+}
+
+function projectPointToClosedLoop(
+  pts: Point2D[],
+  edgeLens: number[],
+  totalLen: number,
+  target: Point2D
+): { arcDist: number; distanceMm: number } {
+  let bestDistSq = Infinity;
+  let bestArcDist = 0;
+  let acc = 0;
+
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    let t = 0;
+    if (lenSq > 1e-12) {
+      t = Math.max(0, Math.min(1, ((target.x - a.x) * dx + (target.y - a.y) * dy) / lenSq));
+    }
+    const px = a.x + dx * t;
+    const py = a.y + dy * t;
+    const distSq = (target.x - px) ** 2 + (target.y - py) ** 2;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestArcDist = (acc + edgeLens[i] * t) % totalLen;
+    }
+    acc += edgeLens[i];
+  }
+
+  return { arcDist: bestArcDist, distanceMm: Math.sqrt(bestDistSq) };
+}
+
+function wrapMod(val: number, len: number): number {
+  return ((val % len) + len) % len;
+}
+
+function circularDelta(a: number, b: number, totalLen: number): number {
+  let d = wrapMod(a, totalLen) - wrapMod(b, totalLen);
+  if (d > totalLen / 2) d -= totalLen;
+  if (d < -totalLen / 2) d += totalLen;
+  return d;
 }
 
 function normalizeContours(job: JobConfig): Paths64 {
@@ -104,7 +152,8 @@ function emitRampedLoop(
   rampFeedRate: number,
   out: ToolpathSegment[],
   tabs?: HoldingTabParams,
-  finalDepthMm?: number
+  finalDepthMm?: number,
+  assignedManualTabs?: ManualHoldingTab[]
 ): void {
   if (pts.length < 3) return;
   const { edgeLens, totalLen } = computeClosedLoopLengths(pts);
@@ -115,28 +164,102 @@ function emitRampedLoop(
   const desiredRampLen = Math.max(MIN_RAMP_LENGTH_MM, dz / tanRamp);
   const rampLen = Math.min(desiredRampLen, totalLen);
 
-  // Build ordered arc-length breakpoints for the ramp (original vertices within [0, rampLen] plus rampLen)
-  const rampStops: number[] = [0];
+  // Resolve holding tabs active on this pass (either explicit manual tabs or auto-spaced tabs)
+  const resolvedTabs: ResolvedLoopTab[] = [];
+  const hasManualList = Boolean(tabs?.manualTabs && tabs.manualTabs.length > 0);
+
+  if (tabs && finalDepthMm !== undefined) {
+    if (hasManualList) {
+      const loopTabs = assignedManualTabs ?? [];
+      for (const mt of loopTabs) {
+        const width = Math.max(0.5, mt.widthMm ?? tabs.tabWidthMm);
+        const height = Math.max(0.1, mt.heightMm ?? tabs.tabHeightMm);
+        const topZ = Math.min(0, -Math.abs(finalDepthMm) + height);
+        if (zTarget >= topZ - 1e-4) continue;
+        const proj = projectPointToClosedLoop(pts, edgeLens, totalLen, { x: mt.x, y: mt.y });
+        const halfWidth = Math.min(width / 2, totalLen * 0.45);
+        const ramp = Math.min(width * 0.2, height, 1.0, halfWidth * 0.8);
+        resolvedTabs.push({
+          center: proj.arcDist,
+          halfWidth,
+          topZ,
+          rampLen: ramp,
+        });
+      }
+    } else if (tabs.tabCount > 0 && tabs.tabWidthMm > 0 && tabs.tabHeightMm > 0) {
+      const topZ = Math.min(0, -Math.abs(finalDepthMm) + tabs.tabHeightMm);
+      if (zTarget < topZ - 1e-4) {
+        const spacing = totalLen / tabs.tabCount;
+        const halfWidth = Math.min(tabs.tabWidthMm / 2, spacing * 0.4);
+        const ramp = Math.min(tabs.tabWidthMm * 0.2, tabs.tabHeightMm, 1.0, halfWidth * 0.8);
+        for (let i = 0; i < tabs.tabCount; i++) {
+          resolvedTabs.push({
+            center: wrapMod((i + 0.5) * spacing, totalLen),
+            halfWidth,
+            topZ,
+            rampLen: ramp,
+          });
+        }
+      }
+    }
+  }
+
+  const zAtLoopDist = (dist: number): number => {
+    if (resolvedTabs.length === 0) return zTarget;
+    let bestZ = zTarget;
+    for (const tab of resolvedTabs) {
+      const absDelta = Math.abs(circularDelta(dist, tab.center, totalLen));
+      if (absDelta <= tab.halfWidth + 1e-6) {
+        let tabZ = tab.topZ;
+        if (tab.rampLen > 1e-4 && absDelta > tab.halfWidth - tab.rampLen) {
+          const t = Math.max(0, Math.min(1, (tab.halfWidth - absDelta) / tab.rampLen));
+          tabZ = zTarget + (tab.topZ - zTarget) * t;
+        }
+        if (tabZ > bestZ) bestZ = tabZ;
+      }
+    }
+    return bestZ;
+  };
+
+  // Build ordered arc-length breakpoints for the ramp (vertices + tab edges within [0, rampLen])
+  const rampStopSet = new Set<number>([0]);
   let acc = 0;
   for (let i = 0; i < pts.length; i++) {
     acc += edgeLens[i];
     if (acc > 1e-6 && acc < rampLen - 1e-6) {
-      rampStops.push(acc);
+      rampStopSet.add(acc);
+    }
+  }
+  for (const tab of resolvedTabs) {
+    const keyPoints = [
+      tab.center - tab.halfWidth,
+      tab.center - tab.halfWidth + tab.rampLen,
+      tab.center + tab.halfWidth - tab.rampLen,
+      tab.center + tab.halfWidth,
+    ];
+    for (const kp of keyPoints) {
+      const d = wrapMod(kp, totalLen);
+      if (d > 1e-6 && d < rampLen - 1e-6) {
+        rampStopSet.add(d);
+      }
     }
   }
   if (rampLen > 1e-6) {
-    rampStops.push(rampLen);
+    rampStopSet.add(rampLen);
   }
+  const rampStops = Array.from(rampStopSet).sort((a, b) => a - b);
 
-  // 1. Sloped linear ramp entry from zStart down to zTarget
+  // 1. Sloped linear ramp entry from zStart down to zTarget (clamped above any holding tab)
   for (let i = 0; i < rampStops.length - 1; i++) {
     const d1 = rampStops[i];
     const d2 = rampStops[i + 1];
     if (d2 - d1 < 1e-6) continue;
     const p1 = sampleLoopAtDistance(pts, edgeLens, totalLen, d1);
     const p2 = sampleLoopAtDistance(pts, edgeLens, totalLen, d2);
-    const z1 = zStart + (zTarget - zStart) * (d1 / rampLen);
-    const z2 = zStart + (zTarget - zStart) * (d2 / rampLen);
+    const rawZ1 = zStart + (zTarget - zStart) * (d1 / rampLen);
+    const rawZ2 = zStart + (zTarget - zStart) * (d2 / rampLen);
+    const z1 = Math.max(rawZ1, zAtLoopDist(d1));
+    const z2 = Math.max(rawZ2, zAtLoopDist(d2));
 
     out.push({
       type: MOVE_FEED,
@@ -148,30 +271,6 @@ function emitRampedLoop(
       z2,
       feedRate: rampFeedRate,
     });
-  }
-
-  // Determine holding tab intervals if active on this pass
-  let tabIntervals: TabInterval[] = [];
-  let tabTopZ = zTarget;
-  if (
-    tabs &&
-    tabs.tabCount > 0 &&
-    tabs.tabWidthMm > 0 &&
-    tabs.tabHeightMm > 0 &&
-    finalDepthMm !== undefined
-  ) {
-    tabTopZ = Math.min(0, -Math.abs(finalDepthMm) + tabs.tabHeightMm);
-    if (zTarget < tabTopZ - 1e-4) {
-      const spacing = totalLen / tabs.tabCount;
-      const halfTab = Math.min(tabs.tabWidthMm / 2, spacing * 0.4);
-      for (let i = 0; i < tabs.tabCount; i++) {
-        const center = (i + 0.5) * spacing;
-        tabIntervals.push({
-          start: Math.max(0, center - halfTab),
-          end: Math.min(totalLen, center + halfTab),
-        });
-      }
-    }
   }
 
   // 2. Full contour pass starting from ramp end (`rampLen`) around to `rampLen + totalLen`
@@ -189,42 +288,22 @@ function emitRampedLoop(
     acc += edgeLens[i];
   }
 
-  // Add holding tab transitions (trapezoidal ramp up/down) into [rampLen, rampLen + totalLen]
-  const tabRampLen = tabs ? Math.min(tabs.tabWidthMm * 0.2, tabs.tabHeightMm, 1.0) : 0;
-  for (const tab of tabIntervals) {
+  // Add holding tab transitions (trapezoidal ramp up/down) wrapped cleanly across loop seam
+  for (const tab of resolvedTabs) {
     const keyPoints = [
-      tab.start,
-      tab.start + tabRampLen,
-      tab.end - tabRampLen,
-      tab.end,
+      tab.center - tab.halfWidth,
+      tab.center - tab.halfWidth + tab.rampLen,
+      tab.center + tab.halfWidth - tab.rampLen,
+      tab.center + tab.halfWidth,
     ];
     for (const kp of keyPoints) {
-      let d = kp;
+      let d = wrapMod(kp, totalLen);
       while (d < rampLen) d += totalLen;
       if (d > rampLen + 1e-6 && d < rampLen + totalLen - 1e-6) {
         cutStops.add(d);
       }
     }
   }
-
-  const zAtLoopDist = (dist: number): number => {
-    if (tabIntervals.length === 0) return zTarget;
-    const dMod = ((dist % totalLen) + totalLen) % totalLen;
-    for (const tab of tabIntervals) {
-      if (dMod >= tab.start && dMod <= tab.end) {
-        if (tabRampLen > 1e-4 && dMod < tab.start + tabRampLen) {
-          const t = (dMod - tab.start) / tabRampLen;
-          return zTarget + (tabTopZ - zTarget) * t;
-        }
-        if (tabRampLen > 1e-4 && dMod > tab.end - tabRampLen) {
-          const t = (tab.end - dMod) / tabRampLen;
-          return zTarget + (tabTopZ - zTarget) * t;
-        }
-        return tabTopZ;
-      }
-    }
-    return zTarget;
-  };
 
   const sortedStops = Array.from(cutStops).sort((a, b) => a - b);
   for (let i = 0; i < sortedStops.length - 1; i++) {
@@ -268,6 +347,37 @@ function solveProfileCutout(job: JobConfig, normalized: Paths64): ToolpathSegmen
 
   if (profilePaths.length === 0) return [];
 
+  const loopPoints = profilePaths.map((path) => path64ToPoints(path));
+
+  // Assign each manual holding tab to its single closest offset profile loop
+  const loopManualTabs: ManualHoldingTab[][] = loopPoints.map(() => []);
+  const manualTabs = job.profileTabs?.manualTabs;
+  if (manualTabs && manualTabs.length > 0) {
+    const maxSnapDist = Math.max(toolRadiusMm * 2.5 + 4.0, 8.0);
+    const loopMetrics = loopPoints.map((pts) => computeClosedLoopLengths(pts));
+
+    for (const tab of manualTabs) {
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < loopPoints.length; i++) {
+        if (loopPoints[i].length < 3 || loopMetrics[i].totalLen < 1e-4) continue;
+        const proj = projectPointToClosedLoop(
+          loopPoints[i],
+          loopMetrics[i].edgeLens,
+          loopMetrics[i].totalLen,
+          { x: tab.x, y: tab.y }
+        );
+        if (proj.distanceMm < bestDist) {
+          bestDist = proj.distanceMm;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0 && bestDist <= maxSnapDist) {
+        loopManualTabs[bestIdx].push(tab);
+      }
+    }
+  }
+
   const segments: ToolpathSegment[] = [];
   const rampFeed = Math.max(50, Math.min(job.tool.feedRateMmMin, job.tool.plungeRateMmMin));
 
@@ -275,17 +385,17 @@ function solveProfileCutout(job: JobConfig, normalized: Paths64): ToolpathSegmen
     const zStart = pass === 1 ? 0 : -Math.min(targetDepthMm, (pass - 1) * stepdownMm);
     const zTarget = -Math.min(targetDepthMm, pass * stepdownMm);
 
-    for (const path of profilePaths) {
-      const pts = path64ToPoints(path);
+    for (let i = 0; i < loopPoints.length; i++) {
       emitRampedLoop(
-        pts,
+        loopPoints[i],
         zStart,
         zTarget,
         job.tool.feedRateMmMin,
         rampFeed,
         segments,
         job.profileTabs,
-        targetDepthMm
+        targetDepthMm,
+        loopManualTabs[i]
       );
     }
   }

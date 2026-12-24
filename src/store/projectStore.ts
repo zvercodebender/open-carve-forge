@@ -1,4 +1,23 @@
 import { create } from 'zustand';
+import {
+  AlignAction,
+  AlignReference,
+  alignContours,
+  DEFAULT_LAYER_ID,
+  DistributeAction,
+  distributeContours,
+  generateAutoTabsForContours,
+  getContoursBounds,
+  getVisibleContours,
+  LAYER_COLOR_PALETTE,
+  mapManualTabsForContours,
+  mirrorContours,
+  resolveOperationContours,
+  rotateContours,
+  scaleContours,
+  syncLayersWithContours,
+  translateContours,
+} from '../cam/cad';
 import { DEFAULT_TOOLS } from '../cam/presets';
 import {
   BUILTIN_TEMPLATES,
@@ -8,16 +27,34 @@ import {
 import {
   Contour2D,
   HeightmapGrid,
+  HoldingTabParams,
   JobConfig,
+  ManualHoldingTab,
   MultiToolOutputMode,
+  OperationMode,
   OperationStep,
+  Point2D,
   TextEngravingParams,
   ToolBit,
   ToolpathTemplate,
+  VectorLayer,
 } from '../cam/types';
 import { DisplayUnit } from '../utils/units';
 
 const TEMPLATES_STORAGE_KEY = 'open-carve-forge:templates:v1';
+
+export type WorkspaceView = '2d' | 'split' | '3d';
+export type CanvasTool = 'select' | 'tabs';
+
+const INITIAL_LAYERS: VectorLayer[] = [
+  {
+    id: DEFAULT_LAYER_ID,
+    name: 'Default',
+    visible: true,
+    locked: false,
+    color: LAYER_COLOR_PALETTE[0],
+  },
+];
 
 const INITIAL_JOB: JobConfig = {
   stockWidthMm: 100,
@@ -46,9 +83,12 @@ const INITIAL_JOB: JobConfig = {
     roughingTool: DEFAULT_TOOLS[2],
   },
   multiToolOutputMode: 'combined',
+  layers: INITIAL_LAYERS,
   contours: [
     {
       id: 'star-shield',
+      name: 'Shield Crest',
+      layerId: DEFAULT_LAYER_ID,
       closed: true,
       points: [
         { x: 50, y: 82 },
@@ -101,6 +141,140 @@ const INITIAL_TEXT_PARAMS: TextEngravingParams = {
   curveToleranceMm: 0.05,
 };
 
+function transformJobTabs(
+  job: JobConfig,
+  targetIds: string[],
+  transformPt: (pt: Point2D, contourId: string) => Point2D
+): Pick<JobConfig, 'profileTabs' | 'operations'> {
+  const nextProfileTabs = job.profileTabs?.manualTabs
+    ? {
+        ...job.profileTabs,
+        manualTabs: mapManualTabsForContours(
+          job.profileTabs.manualTabs,
+          targetIds,
+          transformPt
+        ),
+      }
+    : job.profileTabs;
+
+  const nextOps = job.operations?.map((op) =>
+    op.profileTabs?.manualTabs
+      ? {
+          ...op,
+          profileTabs: {
+            ...op.profileTabs,
+            manualTabs: mapManualTabsForContours(
+              op.profileTabs.manualTabs,
+              targetIds,
+              transformPt
+            ),
+          },
+        }
+      : op
+  );
+
+  return { profileTabs: nextProfileTabs, operations: nextOps };
+}
+
+function defaultToolForMode(mode: OperationMode, tools: ToolBit[]): ToolBit {
+  const pick = (id: string) => tools.find((t) => t.id === id) ?? tools[0];
+  switch (mode) {
+    case 'vcarve':
+    case 'inlay_female_pocket':
+    case 'inlay_male_plug':
+      return { ...pick('vbit-60') };
+    case 'relief':
+      return { ...pick('tbn-0.5') };
+    case 'pocket':
+    case 'profile':
+    default:
+      return { ...pick('endmill-6.35') };
+  }
+}
+
+function defaultOpLabel(mode: OperationMode): string {
+  switch (mode) {
+    case 'vcarve':
+      return 'V-Carve';
+    case 'inlay_female_pocket':
+      return 'Inlay Female Pocket';
+    case 'inlay_male_plug':
+      return 'Inlay Male Plug';
+    case 'pocket':
+      return '2D Pocket';
+    case 'profile':
+      return 'Profile Cutout';
+    case 'relief':
+      return '3D Relief';
+  }
+}
+
+function updateTargetProfileTabs(
+  job: JobConfig,
+  operationStepId: string | undefined,
+  updater: (prev: HoldingTabParams) => HoldingTabParams
+): JobConfig {
+  const fallback: HoldingTabParams = job.profileTabs ?? {
+    tabWidthMm: 8.0,
+    tabHeightMm: 2.0,
+    tabCount: 4,
+  };
+
+  if (operationStepId && job.operations) {
+    const idx = job.operations.findIndex((op) => op.id === operationStepId);
+    if (idx >= 0) {
+      const nextOps = job.operations.map((op, i) =>
+        i === idx
+          ? {
+              ...op,
+              profileTabs: updater(op.profileTabs ?? { ...fallback }),
+            }
+          : op
+      );
+      return { ...job, operations: nextOps };
+    }
+  }
+
+  return {
+    ...job,
+    profileTabs: updater(fallback),
+  };
+}
+
+function resolveTabTargetStepId(
+  job: JobConfig,
+  selectedOperationId: string | null,
+  explicitStepId?: string
+): string | undefined {
+  if (explicitStepId) return explicitStepId;
+  if (!job.operations || job.operations.length === 0) return undefined;
+  if (selectedOperationId) {
+    const selected = job.operations.find((op) => op.id === selectedOperationId);
+    if (selected?.mode === 'profile') return selected.id;
+  }
+  const firstProfile = job.operations.find(
+    (op) => op.enabled !== false && op.mode === 'profile'
+  );
+  return firstProfile?.id;
+}
+
+function ensureUniqueContourIds(
+  existing: Contour2D[],
+  incoming: Contour2D[]
+): Contour2D[] {
+  const used = new Set(existing.map((c) => c.id));
+  return incoming.map((c) => {
+    let id = c.id;
+    let suffix = 2;
+    while (used.has(id)) {
+      id = `${c.id}-${suffix}`;
+      suffix++;
+    }
+    used.add(id);
+    return id === c.id ? c : { ...c, id };
+  });
+}
+
 export interface ProjectState {
   job: JobConfig;
   tools: ToolBit[];
@@ -110,15 +284,88 @@ export interface ProjectState {
   textParams: TextEngravingParams;
   fontFamily: string;
 
+  // Interactive 2D CAD workspace state
+  activeView: WorkspaceView;
+  canvasTool: CanvasTool;
+  selectedContourIds: string[];
+  selectedOperationId: string | null;
+
+  setActiveView: (view: WorkspaceView) => void;
+  setCanvasTool: (tool: CanvasTool) => void;
+  setSelectedContourIds: (ids: string[]) => void;
+  setSelectedOperationId: (id: string | null) => void;
+  selectAllVisibleContours: () => void;
+  clearSelection: () => void;
+
   setDisplayUnit: (unit: DisplayUnit) => void;
   setTextParams: (patch: Partial<TextEngravingParams>) => void;
   setFontFamily: (name: string) => void;
   setJob: (updater: JobConfig | ((prev: JobConfig) => JobConfig)) => void;
   updateTool: (patch: Partial<ToolBit>) => void;
-  setContours: (contours: Contour2D[]) => void;
+  setContours: (
+    contours: Contour2D[],
+    options?: { append?: boolean; layerId?: string }
+  ) => void;
   setHeightmap: (heightmap: HeightmapGrid) => void;
   setMultiToolOutputMode: (mode: MultiToolOutputMode) => void;
   setOperations: (operations: OperationStep[] | undefined) => void;
+
+  // Layer actions
+  addLayer: (name?: string) => string;
+  renameLayer: (layerId: string, name: string) => void;
+  toggleLayerVisibility: (layerId: string) => void;
+  toggleLayerLock: (layerId: string) => void;
+  deleteLayer: (layerId: string) => void;
+  assignContoursToLayer: (contourIds: string[], layerId: string) => void;
+  selectLayerContours: (layerId: string) => void;
+
+  // CAD contour transforms & layout
+  translateSelected: (dxMm: number, dyMm: number, contourIds?: string[]) => void;
+  scaleSelected: (
+    sx: number,
+    sy: number,
+    pivot?: Point2D,
+    contourIds?: string[]
+  ) => void;
+  rotateSelected: (angleDeg: number, pivot?: Point2D, contourIds?: string[]) => void;
+  mirrorSelected: (axis: 'x' | 'y', pivot?: Point2D, contourIds?: string[]) => void;
+  alignSelected: (
+    action: AlignAction,
+    reference?: AlignReference,
+    contourIds?: string[]
+  ) => void;
+  distributeSelected: (axis: DistributeAction, contourIds?: string[]) => void;
+  duplicateSelectedContours: () => void;
+  deleteSelectedContours: () => void;
+  addStockBorderContour: (marginMm?: number) => void;
+
+  // Per-operation contour subset assignment & stack editing
+  assignSelectedToSingleOp: () => void;
+  clearSingleOpContourFilter: () => void;
+  addOperation: (mode?: OperationMode, assignCurrentSelection?: boolean) => string;
+  updateOperation: (stepId: string, patch: Partial<OperationStep>) => void;
+  removeOperation: (stepId: string) => void;
+  moveOperation: (stepId: string, direction: 'up' | 'down') => void;
+  assignContoursToOperation: (stepId: string, contourIds: string[] | undefined) => void;
+  assignLayersToOperation: (stepId: string, layerIds: string[] | undefined) => void;
+
+  // Interactive holding tabs
+  addManualTab: (
+    tab: Omit<ManualHoldingTab, 'id'> & { id?: string },
+    operationStepId?: string
+  ) => void;
+  moveManualTab: (
+    tabId: string,
+    x: number,
+    y: number,
+    contourId?: string,
+    operationStepId?: string
+  ) => void;
+  removeManualTab: (tabId: string, operationStepId?: string) => void;
+  autoPopulateManualTabs: (operationStepId?: string) => void;
+  clearManualTabs: (operationStepId?: string) => void;
+
+  // Templates
   applyTemplate: (templateId: string | null) => void;
   saveTemplate: (template: ToolpathTemplate) => void;
   deleteTemplate: (templateId: string) => void;
@@ -135,6 +382,29 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   textParams: INITIAL_TEXT_PARAMS,
   fontFamily: 'OpenCarveForge Block',
 
+  activeView: 'split',
+  canvasTool: 'select',
+  selectedContourIds: ['star-shield'],
+  selectedOperationId: null,
+
+  setActiveView: (activeView) => set({ activeView }),
+  setCanvasTool: (canvasTool) => set({ canvasTool }),
+  setSelectedContourIds: (ids) => set({ selectedContourIds: Array.from(new Set(ids)) }),
+  setSelectedOperationId: (selectedOperationId) => set({ selectedOperationId }),
+
+  selectAllVisibleContours: () => {
+    const { job } = get();
+    const lockedIds = new Set(
+      (job.layers ?? []).filter((l) => l.locked).map((l) => l.id)
+    );
+    const selectable = getVisibleContours(job.contours, job.layers).filter(
+      (c) => !lockedIds.has(c.layerId ?? DEFAULT_LAYER_ID)
+    );
+    set({ selectedContourIds: selectable.map((c) => c.id) });
+  },
+
+  clearSelection: () => set({ selectedContourIds: [] }),
+
   setDisplayUnit: (displayUnit) => set({ displayUnit }),
 
   setTextParams: (patch) =>
@@ -145,9 +415,13 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setFontFamily: (fontFamily) => set({ fontFamily }),
 
   setJob: (updater) =>
-    set((state) => ({
-      job: typeof updater === 'function' ? updater(state.job) : updater,
-    })),
+    set((state) => {
+      const nextJob = typeof updater === 'function' ? updater(state.job) : updater;
+      const syncedLayers = syncLayersWithContours(nextJob.layers, nextJob.contours);
+      return {
+        job: { ...nextJob, layers: syncedLayers },
+      };
+    }),
 
   updateTool: (patch) =>
     set((state) => ({
@@ -157,10 +431,66 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       },
     })),
 
-  setContours: (contours) =>
-    set((state) => ({
-      job: { ...state.job, contours },
-    })),
+  setContours: (incoming, options) =>
+    set((state) => {
+      const normalizedIncoming = incoming.map((c) => ({
+        ...c,
+        layerId: options?.layerId ?? c.layerId ?? DEFAULT_LAYER_ID,
+      }));
+
+      let nextContours: Contour2D[];
+      let nextSelectedIds: string[];
+
+      if (options?.append) {
+        const deduped = ensureUniqueContourIds(state.job.contours, normalizedIncoming);
+        nextContours = [...state.job.contours, ...deduped];
+        nextSelectedIds = deduped.map((c) => c.id);
+      } else {
+        nextContours = ensureUniqueContourIds([], normalizedIncoming);
+        nextSelectedIds = nextContours.map((c) => c.id);
+      }
+
+      const nextLayers = syncLayersWithContours(
+        options?.append ? state.job.layers : undefined,
+        nextContours
+      );
+
+      // Clean stale contour references on replace
+      const validIds = new Set(nextContours.map((c) => c.id));
+      const cleanIds = (ids: string[] | undefined) => {
+        if (ids === undefined) return undefined;
+        const kept = ids.filter((id) => validIds.has(id));
+        return kept.length > 0 ? kept : undefined;
+      };
+
+      const nextOps = state.job.operations?.map((op) => ({
+        ...op,
+        contourIds: options?.append ? op.contourIds : cleanIds(op.contourIds),
+        profileTabs:
+          !options?.append && op.profileTabs?.manualTabs
+            ? { ...op.profileTabs, manualTabs: undefined }
+            : op.profileTabs,
+      }));
+
+      const nextProfileTabs =
+        !options?.append && state.job.profileTabs?.manualTabs
+          ? { ...state.job.profileTabs, manualTabs: undefined }
+          : state.job.profileTabs;
+
+      return {
+        selectedContourIds: nextSelectedIds,
+        job: {
+          ...state.job,
+          contours: nextContours,
+          layers: nextLayers,
+          targetContourIds: options?.append
+            ? state.job.targetContourIds
+            : cleanIds(state.job.targetContourIds),
+          operations: nextOps,
+          profileTabs: nextProfileTabs,
+        },
+      };
+    }),
 
   setHeightmap: (heightmap) =>
     set((state) => ({
@@ -171,6 +501,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         operations: undefined,
       },
       activeTemplateId: null,
+      selectedOperationId: null,
     })),
 
   setMultiToolOutputMode: (multiToolOutputMode) =>
@@ -181,23 +512,624 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setOperations: (operations) =>
     set((state) => ({
       job: { ...state.job, operations },
+      selectedOperationId:
+        operations && operations.length > 0 ? operations[0].id : null,
     })),
 
+  // ---- Layers ----
+  addLayer: (name) => {
+    const existing = get().job.layers ?? INITIAL_LAYERS;
+    const id = `layer-${Date.now().toString(36)}-${existing.length + 1}`;
+    const color = LAYER_COLOR_PALETTE[existing.length % LAYER_COLOR_PALETTE.length];
+    const nextLayer: VectorLayer = {
+      id,
+      name: name?.trim() || `Layer ${existing.length + 1}`,
+      visible: true,
+      locked: false,
+      color,
+    };
+    set((state) => ({
+      job: {
+        ...state.job,
+        layers: [...(state.job.layers ?? INITIAL_LAYERS), nextLayer],
+      },
+    }));
+    return id;
+  },
+
+  renameLayer: (layerId, name) =>
+    set((state) => ({
+      job: {
+        ...state.job,
+        layers: (state.job.layers ?? INITIAL_LAYERS).map((l) =>
+          l.id === layerId ? { ...l, name: name.trim() || l.name } : l
+        ),
+      },
+    })),
+
+  toggleLayerVisibility: (layerId) =>
+    set((state) => {
+      const nextLayers = (state.job.layers ?? INITIAL_LAYERS).map((l) =>
+        l.id === layerId ? { ...l, visible: !l.visible } : l
+      );
+      const hiddenIds = new Set(nextLayers.filter((l) => !l.visible).map((l) => l.id));
+      const nextSelected = state.selectedContourIds.filter((cid) => {
+        const c = state.job.contours.find((item) => item.id === cid);
+        return c && !hiddenIds.has(c.layerId ?? DEFAULT_LAYER_ID);
+      });
+      return {
+        selectedContourIds: nextSelected,
+        job: { ...state.job, layers: nextLayers },
+      };
+    }),
+
+  toggleLayerLock: (layerId) =>
+    set((state) => {
+      const nextLayers = (state.job.layers ?? INITIAL_LAYERS).map((l) =>
+        l.id === layerId ? { ...l, locked: !l.locked } : l
+      );
+      const lockedIds = new Set(nextLayers.filter((l) => l.locked).map((l) => l.id));
+      const nextSelected = state.selectedContourIds.filter((cid) => {
+        const c = state.job.contours.find((item) => item.id === cid);
+        return c && !lockedIds.has(c.layerId ?? DEFAULT_LAYER_ID);
+      });
+      return {
+        selectedContourIds: nextSelected,
+        job: { ...state.job, layers: nextLayers },
+      };
+    }),
+
+  deleteLayer: (layerId) =>
+    set((state) => {
+      const layers = state.job.layers ?? INITIAL_LAYERS;
+      if (layers.length <= 1) return state;
+      const remaining = layers.filter((l) => l.id !== layerId);
+      const fallbackLayerId = remaining[0].id;
+      const nextContours = state.job.contours.map((c) =>
+        (c.layerId ?? DEFAULT_LAYER_ID) === layerId
+          ? { ...c, layerId: fallbackLayerId }
+          : c
+      );
+      return {
+        job: {
+          ...state.job,
+          layers: remaining,
+          contours: nextContours,
+        },
+      };
+    }),
+
+  assignContoursToLayer: (contourIds, layerId) =>
+    set((state) => {
+      if (contourIds.length === 0) return state;
+      const idSet = new Set(contourIds);
+      const nextContours = state.job.contours.map((c) =>
+        idSet.has(c.id) ? { ...c, layerId } : c
+      );
+      const nextLayers = syncLayersWithContours(state.job.layers, nextContours);
+      return {
+        job: {
+          ...state.job,
+          contours: nextContours,
+          layers: nextLayers,
+        },
+      };
+    }),
+
+  selectLayerContours: (layerId) => {
+    const { job } = get();
+    const layer = (job.layers ?? []).find((l) => l.id === layerId);
+    if (layer && (!layer.visible || layer.locked)) return;
+    const ids = job.contours
+      .filter((c) => (c.layerId ?? DEFAULT_LAYER_ID) === layerId)
+      .map((c) => c.id);
+    set({ selectedContourIds: ids });
+  },
+
+  // ---- CAD Transforms ----
+  translateSelected: (dxMm, dyMm, contourIds) =>
+    set((state) => {
+      const ids = contourIds ?? state.selectedContourIds;
+      if (ids.length === 0) return state;
+      const nextContours = translateContours(state.job.contours, ids, dxMm, dyMm);
+      const tabsPatch = transformJobTabs(state.job, ids, (p) => ({
+        x: p.x + dxMm,
+        y: p.y + dyMm,
+      }));
+      return {
+        job: { ...state.job, contours: nextContours, ...tabsPatch },
+      };
+    }),
+
+  scaleSelected: (sx, sy, pivot, contourIds) =>
+    set((state) => {
+      const ids = contourIds ?? state.selectedContourIds;
+      if (ids.length === 0) return state;
+      const idSet = new Set(ids);
+      const selected = state.job.contours.filter((c) => idSet.has(c.id));
+      const bounds = getContoursBounds(selected);
+      if (!bounds) return state;
+      const px = pivot?.x ?? bounds.cx;
+      const py = pivot?.y ?? bounds.cy;
+      const safeSx = Math.abs(sx) < 1e-6 ? (sx < 0 ? -1e-6 : 1e-6) : sx;
+      const safeSy = Math.abs(sy) < 1e-6 ? (sy < 0 ? -1e-6 : 1e-6) : sy;
+
+      const nextContours = scaleContours(state.job.contours, ids, safeSx, safeSy, {
+        x: px,
+        y: py,
+      });
+      const tabsPatch = transformJobTabs(state.job, ids, (p) => ({
+        x: px + (p.x - px) * safeSx,
+        y: py + (p.y - py) * safeSy,
+      }));
+      return {
+        job: { ...state.job, contours: nextContours, ...tabsPatch },
+      };
+    }),
+
+  rotateSelected: (angleDeg, pivot, contourIds) =>
+    set((state) => {
+      const ids = contourIds ?? state.selectedContourIds;
+      if (ids.length === 0 || Math.abs(angleDeg) < 1e-9) return state;
+      const idSet = new Set(ids);
+      const selected = state.job.contours.filter((c) => idSet.has(c.id));
+      const bounds = getContoursBounds(selected);
+      if (!bounds) return state;
+      const px = pivot?.x ?? bounds.cx;
+      const py = pivot?.y ?? bounds.cy;
+      const rad = (angleDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+
+      const nextContours = rotateContours(state.job.contours, ids, angleDeg, {
+        x: px,
+        y: py,
+      });
+      const tabsPatch = transformJobTabs(state.job, ids, (p) => {
+        const dx = p.x - px;
+        const dy = p.y - py;
+        return {
+          x: px + dx * cos - dy * sin,
+          y: py + dx * sin + dy * cos,
+        };
+      });
+      return {
+        job: { ...state.job, contours: nextContours, ...tabsPatch },
+      };
+    }),
+
+  mirrorSelected: (axis, pivot, contourIds) =>
+    set((state) => {
+      const ids = contourIds ?? state.selectedContourIds;
+      if (ids.length === 0) return state;
+      const idSet = new Set(ids);
+      const selected = state.job.contours.filter((c) => idSet.has(c.id));
+      const bounds = getContoursBounds(selected);
+      if (!bounds) return state;
+      const px = pivot?.x ?? bounds.cx;
+      const py = pivot?.y ?? bounds.cy;
+
+      const nextContours = mirrorContours(state.job.contours, ids, axis, {
+        x: px,
+        y: py,
+      });
+      const tabsPatch = transformJobTabs(state.job, ids, (p) =>
+        axis === 'x' ? { x: 2 * px - p.x, y: p.y } : { x: p.x, y: 2 * py - p.y }
+      );
+      return {
+        job: { ...state.job, contours: nextContours, ...tabsPatch },
+      };
+    }),
+
+  alignSelected: (action, reference = 'auto', contourIds) =>
+    set((state) => {
+      const ids = contourIds ?? state.selectedContourIds;
+      if (ids.length === 0) return state;
+      const { contours: nextContours, deltas } = alignContours(
+        state.job.contours,
+        ids,
+        action,
+        state.job.stockWidthMm,
+        state.job.stockHeightMm,
+        reference
+      );
+      const tabsPatch = transformJobTabs(state.job, ids, (p, cid) => {
+        const d = deltas.get(cid);
+        return d ? { x: p.x + d.x, y: p.y + d.y } : p;
+      });
+      return {
+        job: { ...state.job, contours: nextContours, ...tabsPatch },
+      };
+    }),
+
+  distributeSelected: (axis, contourIds) =>
+    set((state) => {
+      const ids = contourIds ?? state.selectedContourIds;
+      if (ids.length < 3) return state;
+      const { contours: nextContours, deltas } = distributeContours(
+        state.job.contours,
+        ids,
+        axis
+      );
+      const tabsPatch = transformJobTabs(state.job, ids, (p, cid) => {
+        const d = deltas.get(cid);
+        return d ? { x: p.x + d.x, y: p.y + d.y } : p;
+      });
+      return {
+        job: { ...state.job, contours: nextContours, ...tabsPatch },
+      };
+    }),
+
+  duplicateSelectedContours: () =>
+    set((state) => {
+      const idSet = new Set(state.selectedContourIds);
+      const originals = state.job.contours.filter((c) => idSet.has(c.id));
+      if (originals.length === 0) return state;
+
+      const clones = ensureUniqueContourIds(
+        state.job.contours,
+        originals.map((c) => ({
+          ...c,
+          id: `${c.id}-copy`,
+          name: c.name ? `${c.name} Copy` : undefined,
+          points: c.points.map((p) => ({ x: p.x + 8, y: p.y - 8 })),
+        }))
+      );
+
+      return {
+        selectedContourIds: clones.map((c) => c.id),
+        job: {
+          ...state.job,
+          contours: [...state.job.contours, ...clones],
+        },
+      };
+    }),
+
+  deleteSelectedContours: () =>
+    set((state) => {
+      const idSet = new Set(state.selectedContourIds);
+      if (idSet.size === 0) return state;
+
+      const nextContours = state.job.contours.filter((c) => !idSet.has(c.id));
+      const cleanTabs = (tabs: HoldingTabParams | undefined) =>
+        tabs?.manualTabs
+          ? {
+              ...tabs,
+              manualTabs: tabs.manualTabs.filter(
+                (t) => !t.contourId || !idSet.has(t.contourId)
+              ),
+            }
+          : tabs;
+
+      const cleanIdList = (ids: string[] | undefined) => {
+        if (ids === undefined) return undefined;
+        return ids.filter((id) => !idSet.has(id));
+      };
+
+      return {
+        selectedContourIds: [],
+        job: {
+          ...state.job,
+          contours: nextContours,
+          targetContourIds: cleanIdList(state.job.targetContourIds),
+          profileTabs: cleanTabs(state.job.profileTabs),
+          operations: state.job.operations?.map((op) => ({
+            ...op,
+            contourIds: cleanIdList(op.contourIds),
+            profileTabs: cleanTabs(op.profileTabs),
+          })),
+        },
+      };
+    }),
+
+  addStockBorderContour: (marginMm = 8) =>
+    set((state) => {
+      const pad = Math.max(1, Math.min(marginMm, state.job.stockWidthMm / 4, state.job.stockHeightMm / 4));
+      const w = state.job.stockWidthMm;
+      const h = state.job.stockHeightMm;
+      const layerId = 'layer-cutout';
+      const candidate: Contour2D = {
+        id: 'outer-cutout',
+        name: 'Outer Cutout Frame',
+        layerId,
+        closed: true,
+        points: [
+          { x: pad, y: pad },
+          { x: w - pad, y: pad },
+          { x: w - pad, y: h - pad },
+          { x: pad, y: h - pad },
+        ],
+      };
+      const [unique] = ensureUniqueContourIds(state.job.contours, [candidate]);
+      const nextContours = [...state.job.contours, unique];
+      const nextLayers = syncLayersWithContours(state.job.layers, nextContours);
+      return {
+        selectedContourIds: [unique.id],
+        job: {
+          ...state.job,
+          contours: nextContours,
+          layers: nextLayers,
+        },
+      };
+    }),
+
+  // ---- Per-Operation Contour Subset Assignment ----
+  assignSelectedToSingleOp: () =>
+    set((state) => {
+      if (state.selectedContourIds.length === 0) return state;
+      return {
+        job: {
+          ...state.job,
+          targetContourIds: [...state.selectedContourIds],
+        },
+      };
+    }),
+
+  clearSingleOpContourFilter: () =>
+    set((state) => ({
+      job: {
+        ...state.job,
+        targetContourIds: undefined,
+      },
+    })),
+
+  addOperation: (mode = 'profile', assignCurrentSelection = true) => {
+    const state = get();
+    const id = `op-${Date.now().toString(36)}-${(state.job.operations?.length ?? 0) + 1}`;
+    const tool = defaultToolForMode(mode, state.tools);
+    const step: OperationStep = {
+      id,
+      name: `${defaultOpLabel(mode)} ${(state.job.operations?.length ?? 0) + 1}`,
+      enabled: true,
+      mode,
+      tool,
+      maxCutDepthMm: state.job.maxCutDepthMm,
+      profileTabs:
+        mode === 'profile'
+          ? { tabWidthMm: 8.0, tabHeightMm: 2.0, tabCount: 4 }
+          : undefined,
+      inlay: mode.startsWith('inlay_') ? { ...(state.job.inlay ?? INITIAL_JOB.inlay!) } : undefined,
+      relief: mode === 'relief' ? { ...(state.job.relief ?? INITIAL_JOB.relief!) } : undefined,
+      contourIds:
+        assignCurrentSelection && state.selectedContourIds.length > 0
+          ? [...state.selectedContourIds]
+          : undefined,
+    };
+
+    const existingOps = state.job.operations ?? [];
+    set({
+      activeTemplateId: null,
+      selectedOperationId: id,
+      job: {
+        ...state.job,
+        operations: [...existingOps, step],
+      },
+    });
+    return id;
+  },
+
+  updateOperation: (stepId, patch) =>
+    set((state) => {
+      if (!state.job.operations) return state;
+      return {
+        job: {
+          ...state.job,
+          operations: state.job.operations.map((op) =>
+            op.id === stepId ? { ...op, ...patch } : op
+          ),
+        },
+      };
+    }),
+
+  removeOperation: (stepId) =>
+    set((state) => {
+      if (!state.job.operations) return state;
+      const next = state.job.operations.filter((op) => op.id !== stepId);
+      return {
+        activeTemplateId: next.length === 0 ? null : state.activeTemplateId,
+        selectedOperationId:
+          state.selectedOperationId === stepId
+            ? (next[0]?.id ?? null)
+            : state.selectedOperationId,
+        job: {
+          ...state.job,
+          operations: next.length > 0 ? next : undefined,
+        },
+      };
+    }),
+
+  moveOperation: (stepId, direction) =>
+    set((state) => {
+      const ops = state.job.operations;
+      if (!ops) return state;
+      const idx = ops.findIndex((o) => o.id === stepId);
+      if (idx < 0) return state;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= ops.length) return state;
+      const next = [...ops];
+      [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+      return {
+        job: { ...state.job, operations: next },
+      };
+    }),
+
+  assignContoursToOperation: (stepId, contourIds) =>
+    set((state) => {
+      if (!state.job.operations) return state;
+      return {
+        job: {
+          ...state.job,
+          operations: state.job.operations.map((op) =>
+            op.id === stepId
+              ? {
+                  ...op,
+                  contourIds: contourIds ? Array.from(new Set(contourIds)) : undefined,
+                  layerIds: contourIds ? undefined : op.layerIds,
+                }
+              : op
+          ),
+        },
+      };
+    }),
+
+  assignLayersToOperation: (stepId, layerIds) =>
+    set((state) => {
+      if (!state.job.operations) return state;
+      return {
+        job: {
+          ...state.job,
+          operations: state.job.operations.map((op) =>
+            op.id === stepId
+              ? {
+                  ...op,
+                  layerIds: layerIds ? Array.from(new Set(layerIds)) : undefined,
+                  contourIds: layerIds ? undefined : op.contourIds,
+                }
+              : op
+          ),
+        },
+      };
+    }),
+
+  // ---- Interactive Holding Tabs ----
+  addManualTab: (tabInput, operationStepId) =>
+    set((state) => {
+      const targetStepId = resolveTabTargetStepId(
+        state.job,
+        state.selectedOperationId,
+        operationStepId
+      );
+      const nextJob = updateTargetProfileTabs(state.job, targetStepId, (prev) => {
+        const existing = prev.manualTabs ?? [];
+        const newTab: ManualHoldingTab = {
+          id: tabInput.id ?? `tab-${Date.now().toString(36)}-${existing.length + 1}`,
+          contourId: tabInput.contourId,
+          x: tabInput.x,
+          y: tabInput.y,
+          widthMm: tabInput.widthMm ?? prev.tabWidthMm,
+          heightMm: tabInput.heightMm ?? prev.tabHeightMm,
+        };
+        const nextTabs = [...existing, newTab];
+        return {
+          ...prev,
+          tabCount: Math.max(prev.tabCount, nextTabs.length),
+          manualTabs: nextTabs,
+        };
+      });
+      return { job: nextJob };
+    }),
+
+  moveManualTab: (tabId, x, y, contourId, operationStepId) =>
+    set((state) => {
+      const targetStepId = resolveTabTargetStepId(
+        state.job,
+        state.selectedOperationId,
+        operationStepId
+      );
+      const nextJob = updateTargetProfileTabs(state.job, targetStepId, (prev) => ({
+        ...prev,
+        manualTabs: (prev.manualTabs ?? []).map((t) =>
+          t.id === tabId
+            ? { ...t, x, y, contourId: contourId ?? t.contourId }
+            : t
+        ),
+      }));
+      return { job: nextJob };
+    }),
+
+  removeManualTab: (tabId, operationStepId) =>
+    set((state) => {
+      const targetStepId = resolveTabTargetStepId(
+        state.job,
+        state.selectedOperationId,
+        operationStepId
+      );
+      const nextJob = updateTargetProfileTabs(state.job, targetStepId, (prev) => {
+        const nextTabs = (prev.manualTabs ?? []).filter((t) => t.id !== tabId);
+        return {
+          ...prev,
+          manualTabs: nextTabs.length > 0 ? nextTabs : undefined,
+        };
+      });
+      return { job: nextJob };
+    }),
+
+  autoPopulateManualTabs: (operationStepId) =>
+    set((state) => {
+      const targetStepId = resolveTabTargetStepId(
+        state.job,
+        state.selectedOperationId,
+        operationStepId
+      );
+      const op = targetStepId
+        ? state.job.operations?.find((o) => o.id === targetStepId)
+        : undefined;
+      const targetContours = op
+        ? resolveOperationContours(
+            state.job.contours,
+            state.job.layers,
+            op.contourIds,
+            op.layerIds
+          )
+        : resolveOperationContours(
+            state.job.contours,
+            state.job.layers,
+            state.job.targetContourIds
+          );
+
+      const nextJob = updateTargetProfileTabs(state.job, targetStepId, (prev) => {
+        const count = Math.max(1, prev.tabCount || 4);
+        const generated = generateAutoTabsForContours(
+          targetContours,
+          count,
+          prev.tabWidthMm,
+          prev.tabHeightMm
+        );
+        return {
+          ...prev,
+          manualTabs: generated,
+        };
+      });
+      return { job: nextJob };
+    }),
+
+  clearManualTabs: (operationStepId) =>
+    set((state) => {
+      const targetStepId = resolveTabTargetStepId(
+        state.job,
+        state.selectedOperationId,
+        operationStepId
+      );
+      const nextJob = updateTargetProfileTabs(state.job, targetStepId, (prev) => ({
+        ...prev,
+        manualTabs: undefined,
+      }));
+      return { job: nextJob };
+    }),
+
+  // ---- Templates ----
   applyTemplate: (templateId) => {
     if (!templateId) {
       set((state) => ({
         activeTemplateId: null,
+        selectedOperationId: null,
         job: { ...state.job, operations: undefined },
       }));
       return;
     }
     const found = get().templates.find((t) => t.id === templateId);
     if (!found) return;
+    const ops = found.steps.map((s) => ({
+      ...s,
+      tool: { ...s.tool },
+      profileTabs: s.profileTabs ? { ...s.profileTabs } : undefined,
+    }));
     set((state) => ({
       activeTemplateId: found.id,
+      selectedOperationId: ops[0]?.id ?? null,
       job: {
         ...state.job,
-        operations: found.steps.map((s) => ({ ...s, tool: { ...s.tool } })),
+        operations: ops,
       },
     }));
   },
@@ -215,6 +1147,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((state) => ({
       templates: next,
       activeTemplateId: state.activeTemplateId === templateId ? null : state.activeTemplateId,
+      selectedOperationId:
+        state.activeTemplateId === templateId ? null : state.selectedOperationId,
       job:
         state.activeTemplateId === templateId
           ? { ...state.job, operations: undefined }

@@ -1,6 +1,8 @@
 import { Font, parse } from 'opentype.js';
 import { computeJob } from '../cam/engine';
+import { BitmapTraceParams, traceBitmapToContours } from '../cam/importers/bitmap';
 import { getBuiltinCncFont } from '../cam/importers/builtinFont';
+import { parseDxf } from '../cam/importers/dxf';
 import { fitContoursToStock, parseSvgToContours } from '../cam/importers/svg';
 import { fontToContours } from '../cam/importers/text';
 import { simulateStockCarving, ToolSegmentBatch } from '../cam/simulation';
@@ -26,6 +28,26 @@ export type WorkerRequest =
       stockHeightMm: number;
       marginMm?: number;
       curveToleranceMm?: number;
+    }
+  | {
+      type: 'import_dxf';
+      requestId: number;
+      dxfText: string;
+      stockWidthMm: number;
+      stockHeightMm: number;
+      marginMm?: number;
+      curveToleranceMm?: number;
+      joinToleranceMm?: number;
+    }
+  | {
+      type: 'trace_bitmap';
+      requestId: number;
+      width: number;
+      height: number;
+      rgbaBuffer: ArrayBuffer;
+      params: Partial<BitmapTraceParams>;
+      stockWidthMm: number;
+      stockHeightMm: number;
     }
   | {
       type: 'load_font';
@@ -55,6 +77,20 @@ export type WorkerResponse =
     }
   | {
       type: 'svg_imported';
+      requestId: number;
+      contours: Contour2D[];
+      error?: string;
+    }
+  | {
+      type: 'dxf_imported';
+      requestId: number;
+      contours: Contour2D[];
+      unitName?: string;
+      layers?: string[];
+      error?: string;
+    }
+  | {
+      type: 'bitmap_traced';
       requestId: number;
       contours: Contour2D[];
       error?: string;
@@ -128,6 +164,70 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         contours: [],
         fontFamily: resolveActiveFont().fontFamily,
         error: err instanceof Error ? err.message : 'Failed to generate text contours.',
+      };
+      self.postMessage(response);
+    }
+    return;
+  }
+
+  if (msg.type === 'import_dxf') {
+    try {
+      const parsed = parseDxf(msg.dxfText, {
+        curveToleranceMm: msg.curveToleranceMm ?? 0.05,
+        joinToleranceMm: msg.joinToleranceMm ?? 0.05,
+      });
+      const fitted = fitContoursToStock(
+        parsed.contours,
+        msg.stockWidthMm,
+        msg.stockHeightMm,
+        msg.marginMm ?? 10
+      );
+      const response: WorkerResponse = {
+        type: 'dxf_imported',
+        requestId: msg.requestId,
+        contours: fitted,
+        unitName: parsed.unitName,
+        layers: parsed.layers,
+        error: fitted.length === 0 ? 'No supported DXF geometry found.' : undefined,
+      };
+      self.postMessage(response);
+    } catch (err) {
+      const response: WorkerResponse = {
+        type: 'dxf_imported',
+        requestId: msg.requestId,
+        contours: [],
+        error: err instanceof Error ? err.message : 'Failed to parse DXF.',
+      };
+      self.postMessage(response);
+    }
+    return;
+  }
+
+  if (msg.type === 'trace_bitmap') {
+    try {
+      const rgba = new Uint8ClampedArray(msg.rgbaBuffer);
+      const contours = traceBitmapToContours(
+        { width: msg.width, height: msg.height, data: rgba, format: 'rgba' },
+        msg.params,
+        msg.stockWidthMm,
+        msg.stockHeightMm
+      );
+      const response: WorkerResponse = {
+        type: 'bitmap_traced',
+        requestId: msg.requestId,
+        contours,
+        error:
+          contours.length === 0
+            ? 'No closed contours found — try adjusting the threshold or invert toggle.'
+            : undefined,
+      };
+      self.postMessage(response);
+    } catch (err) {
+      const response: WorkerResponse = {
+        type: 'bitmap_traced',
+        requestId: msg.requestId,
+        contours: [],
+        error: err instanceof Error ? err.message : 'Failed to trace bitmap.',
       };
       self.postMessage(response);
     }

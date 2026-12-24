@@ -14,6 +14,13 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **3D Relief Carving (`src/cam/solvers/relief.ts`, `StlHeightmapLoader.tsx`)** — Tapered ball-nose & end-mill collision dilation, Z-level roughing, `raster_x`/`raster_y`/`raster_45` serpentine finishing with `0.002 mm` collinear simplification, and Three.js orthographic STL-to-heightmap rasterizer.
 - [x] **Multi-Operation Templates & GRBL Post-Processor (`src/cam/templates.ts`, `post/grbl.ts`)** — Reusable JSON template stacks, combined `(MSG, Change tool ...)` + `M0` pause output, separate per-tool `.nc` export, and configurable Work Origin (`center` default).
 - [x] **Full F-Engrave Sidebar & Rich 3D Viewport (`src/App.tsx`, `Viewport3D.tsx`, `simulation.ts`)** — `mm`/`in` UI toggle, full stock/tool/operation controls, worker-side 3D carved wood simulation, depth-colored cuts, dashed orange `G0` rapids, 2D vector overlay, origin gizmo, and inline G-code inspector.
+- [x] **Interactive 2D CAD / Vector Layout Canvas (`src/cam/cad.ts`, `Canvas2D.tsx`, `LayersAndOperationsPanel.tsx`)**
+  - Drag, scale, rotate, mirror, and align/distribute imported contours on the stock.
+  - Toggle layer visibility and assign operations to selected subsets of contours (instead of applying every operation to all contours).
+  - Interactively place and drag holding tabs along profile paths.
+- [x] **DXF & Bitmap Image Importers (`src/cam/importers/dxf.ts`, `bitmap.ts`, `BitmapTracePanel.tsx`)**
+  - **DXF vector importer** (`.dxf` CAD drawings in pure TypeScript with `$INSUNITS`, bulge arcs, NURBS splines, `BLOCKS`/`INSERT`, layer preservation, and open-segment stitching).
+  - **Bitmap / Image tracing** (PNG/JPG black-and-white Marching Squares tracing into closed contours with threshold preview, despeckling, smoothing, and simplification).
 
 ---
 
@@ -21,13 +28,7 @@ This document tracks implemented capabilities on `main` alongside remaining road
 
 ### 1. Planned Roadmap Items
 
-- [ ] **Interactive 2D CAD / Vector Layout Canvas**
-  - Drag, scale, rotate, mirror, and align/distribute imported contours on the stock.
-  - Toggle layer visibility and assign operations to selected subsets of contours (instead of applying every operation to all contours).
-  - Interactively place and drag holding tabs along profile paths.
-- [ ] **Additional File Importers**
-  - **DXF vector importer** (`.dxf` CAD drawings in pure TypeScript).
-  - **Bitmap / Image tracing** (PNG/JPG black-and-white tracing into closed contours, matching F-Engrave's image import).
+- [ ] **Direct 16-Bit Grayscale Heightmap Loader**
   - **Direct 16-bit grayscale heightmap PNG/TIFF loader** for 3D relief carving (engine `HeightmapGrid` already supports it; only `.stl` is wired in the UI).
 - [ ] **`G2`/`G3` Arc Fitting & Helical Entries**
   - Fit tangent circular arcs (`MOVE_ARC` -> `G2`/`G3`) in solvers and `src/cam/post/grbl.ts` to reduce `.nc` file size and smooth curved hardwood cuts.

@@ -1,3 +1,4 @@
+import { resolveOperationContours } from './cad';
 import { DEFAULT_TOOLS } from './presets';
 import { JobConfig, OperationStep, ToolBit, ToolpathTemplate } from './types';
 
@@ -111,9 +112,16 @@ export const BUILTIN_TEMPLATES: ToolpathTemplate[] = [
 ];
 
 /**
- * Resolves a single `OperationStep` against a base `JobConfig` into an executable job.
+ * Resolves a single `OperationStep` against a base `JobConfig` into an executable job,
+ * filtering contours by layer visibility and any per-step `contourIds` / `layerIds` subset.
  */
 export function createJobForStep(baseJob: JobConfig, step: OperationStep): JobConfig {
+  const stepContours = resolveOperationContours(
+    baseJob.contours,
+    baseJob.layers,
+    step.contourIds,
+    step.layerIds
+  );
   return {
     ...baseJob,
     mode: step.mode,
@@ -123,6 +131,8 @@ export function createJobForStep(baseJob: JobConfig, step: OperationStep): JobCo
     profileTabs: step.profileTabs ?? baseJob.profileTabs,
     clearanceTool: step.clearanceTool ?? baseJob.clearanceTool,
     relief: step.relief ?? baseJob.relief,
+    contours: stepContours,
+    targetContourIds: undefined,
     // Prevent recursive multi-step expansion when running an individual step
     operations: undefined,
   };

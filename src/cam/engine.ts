@@ -1,3 +1,4 @@
+import { resolveOperationContours } from './cad';
 import {
   emitGrblGcode,
   emitMultiStepGrblGcode,
@@ -233,35 +234,47 @@ export function computeJob(job: JobConfig): ToolpathResult {
     return buildMultiStepResult(job, solvedSteps);
   }
 
+  // Apply layer visibility and optional single-operation contour subset filtering
+  const activeContours = resolveOperationContours(
+    job.contours,
+    job.layers,
+    job.targetContourIds
+  );
+  const activeJob: JobConfig =
+    activeContours === job.contours ? job : { ...job, contours: activeContours };
+
   // Two-bit roughing/cleanup export for inlays and V-carving when a flat clearance bit is configured
   const isTwoBitEligible =
-    (job.mode === 'inlay_female_pocket' ||
-      job.mode === 'inlay_male_plug' ||
-      job.mode === 'vcarve') &&
-    Boolean(job.clearanceTool && job.clearanceTool.id !== job.tool.id);
+    (activeJob.mode === 'inlay_female_pocket' ||
+      activeJob.mode === 'inlay_male_plug' ||
+      activeJob.mode === 'vcarve') &&
+    Boolean(activeJob.clearanceTool && activeJob.clearanceTool.id !== activeJob.tool.id);
 
-  if (isTwoBitEligible && job.clearanceTool) {
+  if (isTwoBitEligible && activeJob.clearanceTool) {
     const twoBit =
-      job.mode === 'vcarve'
-        ? solveVCarveTwoBit(job, undefined, job.clearanceTool)
-        : solvePrismaticInlayTwoBit(job, job.clearanceTool);
+      activeJob.mode === 'vcarve'
+        ? solveVCarveTwoBit(activeJob, undefined, activeJob.clearanceTool)
+        : solvePrismaticInlayTwoBit(activeJob, activeJob.clearanceTool);
 
     if (twoBit.clearanceSegments.length > 0) {
       const clearanceJob: JobConfig = {
-        ...job,
-        tool: job.clearanceTool,
+        ...activeJob,
+        tool: activeJob.clearanceTool,
       };
       const clearanceStep: OperationStep = {
         id: 'two-bit-clearance',
         name: 'Flat Clearance Roughing',
-        mode: job.mode,
-        tool: job.clearanceTool,
+        mode: activeJob.mode,
+        tool: activeJob.clearanceTool,
       };
       const vbitStep: OperationStep = {
         id: 'two-bit-vbit',
-        name: job.mode === 'vcarve' ? 'V-Bit Carve & Cleanup' : 'V-Bit Prismatic Inlay & Cleanup',
-        mode: job.mode,
-        tool: job.tool,
+        name:
+          activeJob.mode === 'vcarve'
+            ? 'V-Bit Carve & Cleanup'
+            : 'V-Bit Prismatic Inlay & Cleanup',
+        mode: activeJob.mode,
+        tool: activeJob.tool,
       };
 
       const solvedSteps: SolvedOperationStep[] = [
@@ -272,28 +285,28 @@ export function computeJob(job: JobConfig): ToolpathResult {
         },
         {
           step: vbitStep,
-          job,
-          segments: withSafeTransitions(job, twoBit.vbitSegments),
+          job: activeJob,
+          segments: withSafeTransitions(activeJob, twoBit.vbitSegments),
         },
       ];
-      return buildMultiStepResult(job, solvedSteps);
+      return buildMultiStepResult(activeJob, solvedSteps);
     }
 
     // Clearance bit could not fit inside narrow geometry -> fall through with V-bit only
-    const segments = withSafeTransitions(job, twoBit.vbitSegments);
+    const segments = withSafeTransitions(activeJob, twoBit.vbitSegments);
     const packed = packSegments(segments);
     return {
       segments,
       vertexBuffer: packed.vertexBuffer,
       moveTypeBuffer: packed.moveTypeBuffer,
-      gcode: emitGrblGcode(job, segments),
+      gcode: emitGrblGcode(activeJob, segments),
       estimatedSeconds: packed.estimatedSeconds,
     };
   }
 
-  const segments = withSafeTransitions(job, dispatchSolver(job));
+  const segments = withSafeTransitions(activeJob, dispatchSolver(activeJob));
   const packed = packSegments(segments);
-  const gcode = emitGrblGcode(job, segments);
+  const gcode = emitGrblGcode(activeJob, segments);
 
   return {
     segments,

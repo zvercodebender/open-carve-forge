@@ -972,6 +972,7 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
   const contours: Contour2D[] = [];
   const transformStack: Matrix2D[] = [IDENTITY_MATRIX];
   const hiddenStack: boolean[] = [false];
+  const layerStack: Array<string | undefined> = [undefined];
   const skipStack: string[] = [];
   let autoIdCounter = 0;
 
@@ -994,6 +995,7 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
       if (tagName === 'g' || tagName === 'a' || tagName === 'svg') {
         if (transformStack.length > 1) transformStack.pop();
         if (hiddenStack.length > 1) hiddenStack.pop();
+        if (layerStack.length > 1) layerStack.pop();
       }
       continue;
     }
@@ -1026,11 +1028,22 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
       if (!isSelfClosing) {
         transformStack.push(combinedTransform);
         hiddenStack.push(isHidden);
+        const parentLayer = layerStack[layerStack.length - 1];
+        const groupLabel =
+          tagName === 'g'
+            ? (attrs['inkscape:label']?.trim() || attrs.id?.trim() || parentLayer)
+            : parentLayer;
+        layerStack.push(groupLabel);
       }
       continue;
     }
 
     if (isHidden) continue;
+
+    const activeLayerId = layerStack[layerStack.length - 1];
+    const pushContour = (c: Contour2D) => {
+      contours.push(activeLayerId ? { ...c, layerId: activeLayerId } : c);
+    };
 
     const toMm = (rawPt: Point2D): Point2D => {
       const p = applyMatrix(combinedTransform, rawPt);
@@ -1050,13 +1063,13 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
       case 'path': {
         if (attrs.d) {
           const parsed = parsePathElement(attrs.d, nextId(), toMm, tol);
-          contours.push(...parsed);
+          for (const c of parsed) pushContour(c);
         }
         break;
       }
       case 'rect': {
         const contour = parseRectElement(attrs, nextId(), toMm, tol);
-        if (contour) contours.push(contour);
+        if (contour) pushContour(contour);
         break;
       }
       case 'circle': {
@@ -1064,7 +1077,7 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
         const cy = parseUserCoord(attrs.cy, 0);
         const r = parseUserCoord(attrs.r, 0);
         const contour = parseEllipseOrCircle(cx, cy, r, r, nextId(), toMm, tol);
-        if (contour) contours.push(contour);
+        if (contour) pushContour(contour);
         break;
       }
       case 'ellipse': {
@@ -1073,17 +1086,17 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
         const rx = parseUserCoord(attrs.rx, 0);
         const ry = parseUserCoord(attrs.ry, 0);
         const contour = parseEllipseOrCircle(cx, cy, rx, ry, nextId(), toMm, tol);
-        if (contour) contours.push(contour);
+        if (contour) pushContour(contour);
         break;
       }
       case 'polygon': {
         const contour = parsePolyElement(attrs, nextId(), true, toMm);
-        if (contour) contours.push(contour);
+        if (contour) pushContour(contour);
         break;
       }
       case 'polyline': {
         const contour = parsePolyElement(attrs, nextId(), false, toMm);
-        if (contour) contours.push(contour);
+        if (contour) pushContour(contour);
         break;
       }
       case 'line': {
@@ -1094,7 +1107,7 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
         const p1 = toMm({ x: x1, y: y1 });
         const p2 = toMm({ x: x2, y: y2 });
         if (!pointsClose(p1, p2)) {
-          contours.push({ id: nextId(), closed: false, points: [p1, p2] });
+          pushContour({ id: nextId(), closed: false, points: [p1, p2] });
         }
         break;
       }
