@@ -71,4 +71,5 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [ ] **Solver Precision Controls in UI**
   - Expose V-carve medial sample step (`0.25 mm` default) and curve flattening tolerance (`0.05 mm` default) in advanced settings.
 
-Read `AGENTS.md`, `.agents/skills/cam-ts-qa/SKILL.md`,  `.agents/skills/docs-sync/SKILL.md` and 
+Read `AGENTS.md`, `.agents/skills/cam-ts-qa/SKILL.md`,  `.agents/skills/docs-sync/SKILL.md`, and `docs/ARCHITECTURE_CONTEXT.md`, then create and switch to new branch.
+
