@@ -26,7 +26,7 @@
 
 1. **Create or Select Your Cutout Contour:**
    - Import a contour (`SVG`/`DXF`) or click **`+ Frame`** in the **Layers** panel to add an outer rectangular cutout border on its own `Cutout` layer.
-   - If you also have engraving contours on the same board, use **Operations & Contour Assignment** (`Assign Selected` or `+ Add Op` → `Assign Layer: Cutout`) so only the cutout boundary is profiled!
+   - If you also have engraving contours on the same board, use **[Operations & Contour Assignments](operations-and-contours.md)** (`Assign Selected` or `+ Add Op` → `Assign Layer: Cutout`) so only the cutout boundary is profiled!
 2. **Set Stock & Machine Parameters:**
    - Set **Max Depth** equal to your board **Thick** (or `+0.2–0.5 mm` into a spoilboard for a clean through-cut).
    - Keep **G2/G3 Arcs** and **Helical Entry** enabled.

@@ -26,6 +26,20 @@ Step-by-step workflows and complete parameter references for every operation mod
 | **2D Profile Cutout (+ Holding Tabs)** | `profile` | `1/4"` / `1/16"` End Mill | [docs/guides/profile.md](docs/guides/profile.md) |
 | **3D Relief Carving** | `relief` | `0.5mm` Tapered Ball Nose (+ `1/4"` Roughing Bit) | [docs/guides/relief.md](docs/guides/relief.md) |
 
+## Operations & Contour Assignments
+
+Combine multiple carving, pocketing, and profile cutout steps on the same stock board using the **Layers** and **Operations & Contour Assignment** panels — see the complete workflow & reference guide in [docs/guides/operations-and-contours.md](docs/guides/operations-and-contours.md):
+
+- **Layer Organization & Visibility:** Group contours onto color-coded layers (`+ Layer`, `+ Frame`, `Move Sel`), hide layers to exclude them from both preview and toolpaths, or lock layers to protect geometry while arranging other parts.
+- **Single-Operation Subset Filtering:** Click **`Assign Selected (N)`** in Single Operation Mode to cut only selected contours while keeping other vectors visible and untouched on the stock.
+- **Multi-Operation Stacks & Templates:** Build custom multi-tool stacks (`+ Add Op`) or load a built-in template, bind each step to either specific contours (**`Assign Sel (N)`**) or a dynamic layer (**`Assign Layer`**), reorder cutting sequence, toggle individual steps on/off, and export either **Combined (`M0` tool-change pause)** or **Separate per-tool `.nc`** files for CNCjs.
+
+### Multi-Operation Stack (V-Carve Contour Subset + Cutout Layer with Tabs)
+![OpenCarveForge Multi-Operation Stack with Per-Operation Contour and Layer Assignment](docs/screenshots/operations-multi-op-stack.png)
+
+### Single-Operation Contour Subset Assignment
+![OpenCarveForge Single-Operation Contour Subset Assignment](docs/screenshots/operations-single-contour-subset.png)
+
 ## Implemented Features
 
 - **2D Vector & Text Importers (`src/cam/importers/`):**

@@ -31,6 +31,8 @@ Every `OperationMode` defined in `src/cam/types.ts` must have a dedicated, up-to
 - `profile` → `docs/guides/profile.md`
 - `relief` → `docs/guides/relief.md`
 
+Additionally, keep the workflow guide `docs/guides/operations-and-contours.md` synchronized whenever `LayersPanel`, `OperationsStackPanel` (`src/components/LayersAndOperationsPanel.tsx`), `resolveOperationContours` (`src/cam/cad.ts`), or multi-tool export controls change.
+
 Each guide must contain:
 1. **Overview & Best Uses:** What the operation cuts, required input type (2D closed contours vs. 3D heightmap/STL), and recommended bit(s).
 2. **Step-by-Step How-To:** Exact UI workflow from importing/laying out geometry through previewing and exporting GRBL `.nc` files for CNCjs.
