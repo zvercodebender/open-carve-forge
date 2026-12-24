@@ -1,5 +1,6 @@
 import { computeJob } from '../cam/engine';
 import { fitContoursToStock, parseSvgToContours } from '../cam/importers/svg';
+import { simulateStockCarving, ToolSegmentBatch } from '../cam/simulation';
 import { Contour2D, JobConfig, PerStepToolpathFile } from '../cam/types';
 
 export type WorkerRequest =
@@ -7,6 +8,7 @@ export type WorkerRequest =
       type?: 'compute';
       requestId: number;
       job: JobConfig;
+      includeSimulation?: boolean;
     }
   | {
       type: 'import_svg';
@@ -27,6 +29,9 @@ export type WorkerResponse =
       gcode: string;
       estimatedSeconds: number;
       stepFiles?: Array<Omit<PerStepToolpathFile, 'segments'>>;
+      simWidth?: number;
+      simHeight?: number;
+      simHeights?: Float32Array;
     }
   | {
       type: 'svg_imported';
@@ -66,8 +71,34 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     return;
   }
 
-  const { requestId, job } = msg;
+  const { requestId, job, includeSimulation = true } = msg;
   const result = computeJob(job);
+
+  const transfers: Transferable[] = [
+    result.vertexBuffer.buffer,
+    result.moveTypeBuffer.buffer,
+  ];
+
+  let simWidth: number | undefined;
+  let simHeight: number | undefined;
+  let simHeights: Float32Array | undefined;
+
+  if (includeSimulation) {
+    const batches: ToolSegmentBatch[] =
+      result.stepFiles && job.operations
+        ? result.stepFiles.map((sf) => {
+            const stepTool =
+              job.operations!.find((op) => op.id === sf.stepId)?.tool ?? job.tool;
+            return { tool: stepTool, segments: sf.segments };
+          })
+        : [{ tool: job.tool, segments: result.segments }];
+
+    const sim = simulateStockCarving(job, batches, 160);
+    simWidth = sim.width;
+    simHeight = sim.height;
+    simHeights = sim.heights;
+    transfers.push(sim.heights.buffer);
+  }
 
   const response: WorkerResponse = {
     type: 'compute_result',
@@ -77,9 +108,10 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     gcode: result.gcode,
     estimatedSeconds: result.estimatedSeconds,
     stepFiles: result.stepFiles?.map(({ segments: _segs, ...meta }) => meta),
+    simWidth,
+    simHeight,
+    simHeights,
   };
 
-  self.postMessage(response, {
-    transfer: [result.vertexBuffer.buffer, result.moveTypeBuffer.buffer],
-  });
+  self.postMessage(response, { transfer: transfers });
 };

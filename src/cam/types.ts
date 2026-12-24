@@ -88,12 +88,28 @@ export interface ToolpathTemplate {
 
 export type MultiToolOutputMode = 'separate' | 'combined';
 
+export type WorkOrigin =
+  | 'bottom_left'
+  | 'center'
+  | 'top_left'
+  | 'bottom_right'
+  | 'top_right';
+
+export interface SimulationGrid {
+  width: number;
+  height: number;
+  /** Row-major carved surface Z in millimeters (<= 0, 0 = top of uncarved stock) */
+  heights: Float32Array;
+}
+
 export interface JobConfig {
   stockWidthMm: number;
   stockHeightMm: number;
   stockThicknessMm: number;
   safeZMm: number;
   maxCutDepthMm: number;
+  /** Work coordinate zero (X=0, Y=0) reference point on the stock for GRBL emission */
+  origin?: WorkOrigin;
   tool: ToolBit;
   mode: OperationMode;
   inlay?: InlayParams;

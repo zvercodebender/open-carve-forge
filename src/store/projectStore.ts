@@ -14,6 +14,7 @@ import {
   ToolBit,
   ToolpathTemplate,
 } from '../cam/types';
+import { DisplayUnit } from '../utils/units';
 
 const TEMPLATES_STORAGE_KEY = 'open-vcarve-ts:templates:v1';
 
@@ -23,6 +24,7 @@ const INITIAL_JOB: JobConfig = {
   stockThicknessMm: 19,
   safeZMm: 5,
   maxCutDepthMm: 6,
+  origin: 'bottom_left',
   tool: DEFAULT_TOOLS[0],
   mode: 'inlay_female_pocket',
   inlay: {
@@ -30,6 +32,11 @@ const INITIAL_JOB: JobConfig = {
     glueGapMm: 0.5,
     topAirGapMm: 1.0,
     mirrorAxis: 'x',
+  },
+  profileTabs: {
+    tabWidthMm: 8.0,
+    tabHeightMm: 2.0,
+    tabCount: 4,
   },
   relief: {
     strategy: 'raster_x',
@@ -84,8 +91,11 @@ export interface ProjectState {
   tools: ToolBit[];
   templates: ToolpathTemplate[];
   activeTemplateId: string | null;
+  displayUnit: DisplayUnit;
 
+  setDisplayUnit: (unit: DisplayUnit) => void;
   setJob: (updater: JobConfig | ((prev: JobConfig) => JobConfig)) => void;
+  updateTool: (patch: Partial<ToolBit>) => void;
   setContours: (contours: Contour2D[]) => void;
   setHeightmap: (heightmap: HeightmapGrid) => void;
   setMultiToolOutputMode: (mode: MultiToolOutputMode) => void;
@@ -102,10 +112,21 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   tools: DEFAULT_TOOLS,
   templates: loadSavedTemplates(),
   activeTemplateId: null,
+  displayUnit: 'mm',
+
+  setDisplayUnit: (displayUnit) => set({ displayUnit }),
 
   setJob: (updater) =>
     set((state) => ({
       job: typeof updater === 'function' ? updater(state.job) : updater,
+    })),
+
+  updateTool: (patch) =>
+    set((state) => ({
+      job: {
+        ...state.job,
+        tool: { ...state.job.tool, ...patch },
+      },
     })),
 
   setContours: (contours) =>
