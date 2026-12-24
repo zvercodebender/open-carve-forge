@@ -20,6 +20,11 @@ import {
 } from '../cam/cad';
 import { DEFAULT_TOOLS } from '../cam/presets';
 import {
+  parseProjectFromJson,
+  ProjectSnapshot,
+  serializeProjectToJson,
+} from '../cam/project';
+import {
   BUILTIN_TEMPLATES,
   parseTemplateFromJson,
   serializeTemplateToJson,
@@ -45,6 +50,7 @@ const TEMPLATES_STORAGE_KEY = 'open-carve-forge:templates:v1';
 
 export type WorkspaceView = '2d' | 'split' | '3d';
 export type CanvasTool = 'select' | 'tabs';
+export type AutosaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 const INITIAL_LAYERS: VectorLayer[] = [
   {
@@ -276,6 +282,9 @@ function ensureUniqueContourIds(
 }
 
 export interface ProjectState {
+  projectName: string;
+  lastSavedAt: string | null;
+  autosaveStatus: AutosaveStatus;
   job: JobConfig;
   tools: ToolBit[];
   templates: ToolpathTemplate[];
@@ -289,6 +298,16 @@ export interface ProjectState {
   canvasTool: CanvasTool;
   selectedContourIds: string[];
   selectedOperationId: string | null;
+
+  setProjectName: (name: string) => void;
+  setAutosaveMeta: (status: AutosaveStatus, savedAt?: string | null) => void;
+  upsertTool: (tool: ToolBit) => void;
+  deleteTool: (toolId: string) => void;
+  getProjectSnapshot: () => ProjectSnapshot;
+  loadProjectSnapshot: (snapshot: ProjectSnapshot) => void;
+  exportProjectJson: () => string;
+  importProjectJson: (json: string) => ProjectSnapshot;
+  resetProject: () => void;
 
   setActiveView: (view: WorkspaceView) => void;
   setCanvasTool: (tool: CanvasTool) => void;
@@ -374,6 +393,9 @@ export interface ProjectState {
 }
 
 export const useProjectStore = create<ProjectState>((set, get) => ({
+  projectName: 'Untitled Project',
+  lastSavedAt: null,
+  autosaveStatus: 'idle',
   job: INITIAL_JOB,
   tools: DEFAULT_TOOLS,
   templates: loadSavedTemplates(),
@@ -386,6 +408,142 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   canvasTool: 'select',
   selectedContourIds: ['star-shield'],
   selectedOperationId: null,
+
+  setProjectName: (projectName) => set({ projectName }),
+
+  setAutosaveMeta: (autosaveStatus, savedAt) =>
+    set((state) => ({
+      autosaveStatus,
+      lastSavedAt: savedAt !== undefined ? savedAt : state.lastSavedAt,
+    })),
+
+  upsertTool: (tool) =>
+    set((state) => {
+      const normalized: ToolBit = {
+        ...tool,
+        name: tool.name.trim() || 'Custom Tool',
+      };
+      const exists = state.tools.some((t) => t.id === normalized.id);
+      const nextTools = exists
+        ? state.tools.map((t) => (t.id === normalized.id ? normalized : t))
+        : [...state.tools, normalized];
+      return {
+        tools: nextTools,
+        job: {
+          ...state.job,
+          tool: { ...normalized },
+        },
+      };
+    }),
+
+  deleteTool: (toolId) =>
+    set((state) => {
+      if (state.tools.length <= 1) return state;
+      const nextTools = state.tools.filter((t) => t.id !== toolId);
+      if (nextTools.length === 0) return state;
+      const nextJobTool =
+        state.job.tool.id === toolId ? { ...nextTools[0] } : state.job.tool;
+      const nextClearance =
+        state.job.clearanceTool?.id === toolId ? undefined : state.job.clearanceTool;
+      return {
+        tools: nextTools,
+        job: {
+          ...state.job,
+          tool: nextJobTool,
+          clearanceTool: nextClearance,
+        },
+      };
+    }),
+
+  getProjectSnapshot: () => {
+    const state = get();
+    return {
+      name: state.projectName.trim() || 'Untitled Project',
+      savedAt: new Date().toISOString(),
+      job: state.job,
+      tools: state.tools,
+      templates: state.templates,
+      activeTemplateId: state.activeTemplateId,
+      displayUnit: state.displayUnit,
+      textParams: state.textParams,
+      fontFamily: state.fontFamily,
+      selectedContourIds: state.selectedContourIds,
+    };
+  },
+
+  loadProjectSnapshot: (snapshot) => {
+    persistTemplates(snapshot.templates);
+    const validIds = new Set(snapshot.job.contours.map((c) => c.id));
+    const safeSelected = snapshot.selectedContourIds.filter((id) => validIds.has(id));
+    set({
+      projectName: snapshot.name,
+      lastSavedAt: snapshot.savedAt,
+      job: {
+        ...snapshot.job,
+        layers: syncLayersWithContours(snapshot.job.layers, snapshot.job.contours),
+      },
+      tools: snapshot.tools.map((t) => ({ ...t })),
+      templates: snapshot.templates,
+      activeTemplateId: snapshot.activeTemplateId,
+      displayUnit: snapshot.displayUnit,
+      textParams: { ...snapshot.textParams },
+      fontFamily: snapshot.fontFamily,
+      selectedContourIds:
+        safeSelected.length > 0
+          ? safeSelected
+          : snapshot.job.contours.slice(0, 1).map((c) => c.id),
+      selectedOperationId: snapshot.job.operations?.[0]?.id ?? null,
+    });
+  },
+
+  exportProjectJson: () => serializeProjectToJson(get().getProjectSnapshot()),
+
+  importProjectJson: (json) => {
+    const snapshot = parseProjectFromJson(json);
+    get().loadProjectSnapshot(snapshot);
+    return snapshot;
+  },
+
+  resetProject: () => {
+    const freshTools = DEFAULT_TOOLS.map((t) => ({ ...t }));
+    const freshTemplates = BUILTIN_TEMPLATES.map((tpl) => ({
+      ...tpl,
+      steps: tpl.steps.map((s) => ({ ...s, tool: { ...s.tool } })),
+    }));
+    persistTemplates(freshTemplates);
+    set({
+      projectName: 'Untitled Project',
+      lastSavedAt: null,
+      autosaveStatus: 'idle',
+      job: {
+        ...INITIAL_JOB,
+        tool: { ...freshTools[0] },
+        inlay: INITIAL_JOB.inlay ? { ...INITIAL_JOB.inlay } : undefined,
+        profileTabs: INITIAL_JOB.profileTabs ? { ...INITIAL_JOB.profileTabs } : undefined,
+        relief: INITIAL_JOB.relief
+          ? {
+              ...INITIAL_JOB.relief,
+              roughingTool: INITIAL_JOB.relief.roughingTool
+                ? { ...INITIAL_JOB.relief.roughingTool }
+                : undefined,
+            }
+          : undefined,
+        layers: INITIAL_LAYERS.map((l) => ({ ...l })),
+        contours: INITIAL_JOB.contours.map((c) => ({
+          ...c,
+          points: c.points.map((p) => ({ ...p })),
+        })),
+      },
+      tools: freshTools,
+      templates: freshTemplates,
+      activeTemplateId: null,
+      displayUnit: 'mm',
+      textParams: { ...INITIAL_TEXT_PARAMS },
+      fontFamily: 'OpenCarveForge Block',
+      selectedContourIds: ['star-shield'],
+      selectedOperationId: null,
+    });
+  },
 
   setActiveView: (activeView) => set({ activeView }),
   setCanvasTool: (canvasTool) => set({ canvasTool }),

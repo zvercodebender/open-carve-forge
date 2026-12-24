@@ -1,0 +1,379 @@
+import { describe, expect, it } from 'vitest';
+import { computeJob } from '../src/cam/engine';
+import { DEFAULT_TOOLS } from '../src/cam/presets';
+import {
+  buildProjectFilename,
+  decodeBytesBase64,
+  decodeFloat32ArrayBase64,
+  encodeBytesBase64,
+  encodeFloat32ArrayBase64,
+  parseProjectFromJson,
+  parseProjectFromObject,
+  PROJECT_FILE_FORMAT,
+  PROJECT_FILE_VERSION,
+  ProjectSnapshot,
+  serializeProjectToJson,
+  serializeProjectToObject,
+} from '../src/cam/project';
+import { BUILTIN_TEMPLATES } from '../src/cam/templates';
+import { HeightmapGrid, ToolBit } from '../src/cam/types';
+import {
+  clearProjectFromIndexedDb,
+  isIndexedDbAvailable,
+  loadProjectFromIndexedDb,
+  saveProjectToIndexedDb,
+} from '../src/store/indexedDb';
+import { useProjectStore } from '../src/store/projectStore';
+
+function buildRichSnapshot(): ProjectSnapshot {
+  const heightData = new Float32Array([
+    0,
+    1000 / 65535,
+    1001 / 65535,
+    0.5,
+    0.75,
+    1.0,
+  ]);
+  const heightmap: HeightmapGrid = {
+    width: 3,
+    height: 2,
+    pixelSizeMm: 0.5,
+    minZMm: -6.5,
+    maxZMm: 0,
+    data: heightData,
+  };
+
+  const customTool: ToolBit = {
+    id: 'custom-vbit-45',
+    name: '45° Custom Sign V-Bit',
+    type: 'vbit',
+    diameterMm: 12.7,
+    angleDeg: 45,
+    tipDiameterMm: 0.15,
+    stepdownMm: 1.8,
+    stepoverRatio: 0.12,
+    feedRateMmMin: 1100,
+    plungeRateMmMin: 350,
+    spindleRpm: 17000,
+  };
+
+  return {
+    name: 'Walnut Cutting Board Inlay',
+    savedAt: '2026-12-24T12:00:00.000Z',
+    job: {
+      stockWidthMm: 220,
+      stockHeightMm: 160,
+      stockThicknessMm: 22,
+      safeZMm: 6,
+      maxCutDepthMm: 5.5,
+      origin: 'bottom_left',
+      tool: customTool,
+      mode: 'inlay_female_pocket',
+      inlay: {
+        inlayDepthMm: 4.2,
+        glueGapMm: 0.6,
+        topAirGapMm: 1.2,
+        mirrorAxis: 'x',
+      },
+      profileTabs: {
+        tabWidthMm: 9,
+        tabHeightMm: 2.5,
+        tabCount: 2,
+        manualTabs: [
+          { id: 'tab-1', contourId: 'outer-frame', x: 110, y: 10, widthMm: 9, heightMm: 2.5 },
+        ],
+      },
+      relief: {
+        strategy: 'raster_y',
+        includeRoughing: true,
+        roughingAllowanceMm: 0.4,
+        roughingTool: DEFAULT_TOOLS[2],
+      },
+      arcFitting: { enabled: true, toleranceMm: 0.025 },
+      helicalEntry: true,
+      multiToolOutputMode: 'separate',
+      layers: [
+        { id: 'layer-art', name: 'Inlay Art', visible: true, locked: false, color: '#38bdf8' },
+        { id: 'layer-cut', name: 'Cutout', visible: false, locked: true, color: '#f59e0b' },
+      ],
+      contours: [
+        {
+          id: 'crest-1',
+          name: 'Crest',
+          layerId: 'layer-art',
+          closed: true,
+          points: [
+            { x: 60, y: 60 },
+            { x: 140, y: 60 },
+            { x: 140, y: 120 },
+            { x: 60, y: 120 },
+          ],
+        },
+        {
+          id: 'outer-frame',
+          name: 'Frame',
+          layerId: 'layer-cut',
+          closed: true,
+          points: [
+            { x: 10, y: 10 },
+            { x: 210, y: 10 },
+            { x: 210, y: 150 },
+            { x: 10, y: 150 },
+          ],
+        },
+      ],
+      operations: [
+        {
+          id: 'op-vcarve',
+          name: 'V-Carve Crest',
+          enabled: true,
+          mode: 'vcarve',
+          tool: customTool,
+          maxCutDepthMm: 4.5,
+          contourIds: ['crest-1'],
+        },
+      ],
+      heightmap,
+    },
+    tools: [...DEFAULT_TOOLS, customTool],
+    templates: [
+      ...BUILTIN_TEMPLATES,
+      {
+        id: 'tpl-custom-sign',
+        name: 'Custom Walnut Sign',
+        description: 'User saved multi-op template',
+        steps: [
+          {
+            id: 'step-1',
+            name: 'V-Carve',
+            enabled: true,
+            mode: 'vcarve',
+            tool: customTool,
+            maxCutDepthMm: 4,
+          },
+        ],
+      },
+    ],
+    activeTemplateId: 'tpl-custom-sign',
+    displayUnit: 'in',
+    textParams: {
+      text: 'WALNUT\nBOARD',
+      fontHeightMm: 18,
+      lineSpacingRatio: 1.4,
+      charSpacingMm: 0.8,
+      align: 'center',
+      arcRadiusMm: 90,
+      arcPlacement: 'top',
+      rotationDeg: 5,
+      borderShape: 'box',
+      borderMarginMm: 8,
+      curveToleranceMm: 0.05,
+    },
+    fontFamily: 'Custom Serif',
+    selectedContourIds: ['crest-1'],
+  };
+}
+
+describe('Pure-TS Base64 & Float32Array Heightmap Serialization', () => {
+  it('round-trips arbitrary byte lengths (0, 1, 2, 3, 257 bytes)', () => {
+    for (const len of [0, 1, 2, 3, 4, 17, 257]) {
+      const src = new Uint8Array(len);
+      for (let i = 0; i < len; i++) src[i] = (i * 73 + 19) & 0xff;
+      const b64 = encodeBytesBase64(src);
+      const dst = decodeBytesBase64(b64);
+      expect(Array.from(dst)).toEqual(Array.from(src));
+    }
+  });
+
+  it('losslessly preserves IEEE-754 Float32Array 16-bit heightmap precision', () => {
+    const samples = new Float32Array([
+      0,
+      1 / 65535,
+      1000 / 65535,
+      1001 / 65535,
+      0.5,
+      65534 / 65535,
+      1.0,
+      -0.25,
+    ]);
+    const b64 = encodeFloat32ArrayBase64(samples);
+    const decoded = decodeFloat32ArrayBase64(b64, samples.length);
+    expect(decoded.length).toBe(samples.length);
+    for (let i = 0; i < samples.length; i++) {
+      expect(decoded[i]).toBe(samples[i]);
+    }
+    // Adjacent 16-bit steps remain strictly distinct
+    expect(decoded[3]).toBeGreaterThan(decoded[2]);
+  });
+});
+
+describe('.ovc.json Project Serialization & Validation', () => {
+  it('round-trips complete project snapshots including heightmaps, layers, custom tools, and settings', () => {
+    const original = buildRichSnapshot();
+    const json = serializeProjectToJson(original);
+    const parsedObj = JSON.parse(json) as Record<string, unknown>;
+
+    expect(parsedObj.format).toBe(PROJECT_FILE_FORMAT);
+    expect(parsedObj.version).toBe(PROJECT_FILE_VERSION);
+
+    const restored = parseProjectFromJson(json);
+
+    expect(restored.name).toBe('Walnut Cutting Board Inlay');
+    expect(restored.displayUnit).toBe('in');
+    expect(restored.fontFamily).toBe('Custom Serif');
+    expect(restored.textParams.text).toBe('WALNUT\nBOARD');
+    expect(restored.textParams.arcRadiusMm).toBe(90);
+    expect(restored.activeTemplateId).toBe('tpl-custom-sign');
+    expect(restored.selectedContourIds).toEqual(['crest-1']);
+
+    // Custom tools & templates preserved
+    expect(restored.tools.some((t) => t.id === 'custom-vbit-45')).toBe(true);
+    expect(restored.templates.some((t) => t.id === 'tpl-custom-sign')).toBe(true);
+
+    // Layers, visibility/lock, contours, operations, manual tabs preserved
+    expect(restored.job.contours).toHaveLength(2);
+    expect(restored.job.layers).toHaveLength(2);
+    expect(restored.job.layers?.[1]).toMatchObject({
+      id: 'layer-cut',
+      visible: false,
+      locked: true,
+    });
+    expect(restored.job.operations?.[0]?.contourIds).toEqual(['crest-1']);
+    expect(restored.job.profileTabs?.manualTabs?.[0]?.id).toBe('tab-1');
+    expect(restored.job.origin).toBe('bottom_left');
+    expect(restored.job.multiToolOutputMode).toBe('separate');
+    expect(restored.job.arcFitting?.enabled).toBe(true);
+    expect(restored.job.helicalEntry).toBe(true);
+
+    // Float32Array heightmap restored losslessly
+    expect(restored.job.heightmap).toBeDefined();
+    expect(restored.job.heightmap!.data).toBeInstanceOf(Float32Array);
+    expect(restored.job.heightmap!.width).toBe(3);
+    expect(restored.job.heightmap!.height).toBe(2);
+    expect(restored.job.heightmap!.minZMm).toBe(-6.5);
+    expect(Array.from(restored.job.heightmap!.data)).toEqual(
+      Array.from(original.job.heightmap!.data)
+    );
+  });
+
+  it('hydrates IndexedDB structured-cloned records containing raw Float32Array heightmaps', () => {
+    const original = buildRichSnapshot();
+    const hydrated = parseProjectFromObject({
+      ...original,
+      format: PROJECT_FILE_FORMAT,
+      version: PROJECT_FILE_VERSION,
+    });
+    expect(hydrated.job.heightmap?.data).toBeInstanceOf(Float32Array);
+    expect(Array.from(hydrated.job.heightmap!.data)).toEqual(
+      Array.from(original.job.heightmap!.data)
+    );
+  });
+
+  it('rejects invalid project formats, versions, stock bounds, and corrupted heightmap payloads', () => {
+    const validObj = serializeProjectToObject(buildRichSnapshot());
+
+    expect(() => parseProjectFromJson('{bad json')).toThrow();
+    expect(() =>
+      parseProjectFromObject({ ...validObj, format: 'unknown-format' })
+    ).toThrow(/Unsupported project format/);
+    expect(() => parseProjectFromObject({ ...validObj, version: 99 })).toThrow(
+      /Unsupported project schema version/
+    );
+    expect(() =>
+      parseProjectFromObject({
+        ...validObj,
+        job: { ...validObj.job, stockWidthMm: -10 },
+      })
+    ).toThrow(/positive numbers/);
+    expect(() =>
+      parseProjectFromObject({
+        ...validObj,
+        job: { ...validObj.job, mode: 'laser_etch' },
+      })
+    ).toThrow(/unsupported operation mode/);
+    expect(() =>
+      parseProjectFromObject({
+        ...validObj,
+        job: {
+          ...validObj.job,
+          heightmap: { ...validObj.job.heightmap!, dataBase64: 'AAAA' },
+        },
+      })
+    ).toThrow(/Heightmap byte length mismatch/);
+  });
+
+  it('generates clean .ovc.json filenames', () => {
+    expect(buildProjectFilename('Walnut Cutting Board #1!')).toBe(
+      'walnut-cutting-board-1.ovc.json'
+    );
+    expect(buildProjectFilename('   ')).toBe('open-carve-forge-project.ovc.json');
+  });
+});
+
+describe('Store Persistence, Custom Tool Library & GRBL Safety After Restore', () => {
+  it('saves/deletes custom tools and exports/imports .ovc.json via Zustand store', () => {
+    useProjectStore.getState().resetProject();
+
+    const customBit: ToolBit = {
+      id: 'custom-em-3.175',
+      name: '1/8" Downcut End Mill',
+      type: 'endmill',
+      diameterMm: 3.175,
+      stepdownMm: 1.5,
+      stepoverRatio: 0.4,
+      feedRateMmMin: 1400,
+      plungeRateMmMin: 400,
+      spindleRpm: 16000,
+    };
+
+    useProjectStore.getState().setProjectName('Shop Sign Project');
+    useProjectStore.getState().setDisplayUnit('in');
+    useProjectStore.getState().upsertTool(customBit);
+
+    expect(useProjectStore.getState().tools.some((t) => t.id === 'custom-em-3.175')).toBe(
+      true
+    );
+    expect(useProjectStore.getState().job.tool.id).toBe('custom-em-3.175');
+
+    const exportedJson = useProjectStore.getState().exportProjectJson();
+
+    // Reset clears custom state
+    useProjectStore.getState().resetProject();
+    expect(useProjectStore.getState().projectName).toBe('Untitled Project');
+    expect(useProjectStore.getState().displayUnit).toBe('mm');
+    expect(useProjectStore.getState().tools.some((t) => t.id === 'custom-em-3.175')).toBe(
+      false
+    );
+
+    // Import restores custom tool, project name, unit, and generates GRBL-safe G-code
+    useProjectStore.getState().importProjectJson(exportedJson);
+    const restored = useProjectStore.getState();
+    expect(restored.projectName).toBe('Shop Sign Project');
+    expect(restored.displayUnit).toBe('in');
+    expect(restored.job.tool.id).toBe('custom-em-3.175');
+
+    const result = computeJob(restored.job);
+    expect(result.gcode).toContain('G21');
+    expect(result.gcode).toContain('G90');
+    expect(result.gcode).toContain('G17');
+    expect(result.gcode).toContain('M5');
+    expect(result.segments.length).toBeGreaterThan(0);
+
+    // Deleting the custom tool switches active job.tool cleanly to a remaining tool
+    useProjectStore.getState().deleteTool('custom-em-3.175');
+    expect(useProjectStore.getState().tools.some((t) => t.id === 'custom-em-3.175')).toBe(
+      false
+    );
+    expect(useProjectStore.getState().job.tool.id).not.toBe('custom-em-3.175');
+
+    // Leave store clean
+    useProjectStore.getState().resetProject();
+  });
+
+  it('gracefully degrades IndexedDB helpers in pure Node.js environments', async () => {
+    expect(isIndexedDbAvailable()).toBe(false);
+    expect(await saveProjectToIndexedDb(buildRichSnapshot())).toBe(false);
+    expect(await loadProjectFromIndexedDb()).toBeNull();
+    await expect(clearProjectFromIndexedDb()).resolves.toBeUndefined();
+  });
+});

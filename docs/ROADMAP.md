@@ -26,6 +26,10 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **`G2`/`G3` Arc Fitting & Helical Entries (`src/cam/arcs.ts`, `post/grbl.ts`, `solvers/pocket.ts`)**
   - Tangent circular arc fitting (`MOVE_ARC` -> Error-33-safe `G2`/`G3` with incremental `I`/`J`) across 2D/2.5D solvers and arc-aware 3D wood simulation & preview.
   - 3D helical `G2`/`G3` ramp entries for circular pockets, circular profiles, and island-safe tight plunge zones.
+- [x] **Project Persistence & Custom Tool Presets (`src/cam/project.ts`, `src/store/indexedDb.ts`, `src/store/projectStore.ts`)**
+  - **IndexedDB project autosave** (500 ms debounced + `pagehide`/`visibilitychange` flush) restoring full state across browser reloads.
+  - **Full `.ovc.json` project export/import** preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` heightmaps (lossless IEEE-754 little-endian Base64), layers, holding tabs, custom tool presets, templates, and job settings.
+  - Inline **Save / Update / Delete Custom Tool** presets inside the Tool Geometry & Feeds panel.
 
 ---
 
@@ -35,9 +39,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [ ] **Two-Sided Job Flip & XY Job Tiling**
   - Generate symmetric alignment pin / dowel holes for accurate two-sided stock flips.
   - Split oversized toolpaths into indexed XY tiles for carving boards larger than the CNC bed (e.g., FoxAlien Masuter 3S).
-- [ ] **Project Persistence & Custom Library Management**
-  - **IndexedDB project autosave** plus full `.ovc.json` project export/import (preserving imported SVGs, heightmaps, custom tools, and settings across reloads).
-  - **UI editors for Custom Tools & Custom Templates** — create, edit, delete, import, and export custom tool presets and multi-operation template stacks.
+- [ ] **Custom Multi-Op Template Library UI Editor**
+  - Visual UI editor to create, edit, delete, import, and export custom multi-operation template stacks (backed by existing `saveTemplate` / `importTemplateJson` / `exportTemplateJson` store actions).
 - [ ] **Worker Progress & Cancellation**
   - Stream progress percentage updates during heavy 3D relief or dense-SVG calculations and support cancelling/restarting in-flight worker jobs.
 
@@ -67,7 +70,4 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Undo/redo stack for contour transforms, text edits, and job parameter changes.
 - [ ] **Solver Precision Controls in UI**
   - Expose V-carve medial sample step (`0.25 mm` default) and curve flattening tolerance (`0.05 mm` default) in advanced settings.
-
-
-Read `AGENTS.md`, `.agents/skills/cam-ts-qa/SKILL.md`, and `docs/ARCHITECTURE_CONTEXT.md`, then create and switch to new branch.
 

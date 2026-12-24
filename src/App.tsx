@@ -6,13 +6,17 @@ import {
   Columns2,
   Download,
   FileCode2,
+  FolderOpen,
   Image as ImageIcon,
   Layers,
   Mountain,
   PenTool,
   Pin,
   Play,
+  RotateCcw,
+  Save,
   Sliders,
+  Trash2,
   Type,
   Upload,
   Wrench,
@@ -21,6 +25,8 @@ import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { getVisibleContours } from './cam/cad';
 import { BitmapTraceParams } from './cam/importers/bitmap';
 import { HeightmapLoadOptions } from './cam/importers/heightmap';
+import { DEFAULT_TOOLS } from './cam/presets';
+import { buildProjectFilename } from './cam/project';
 import {
   OperationMode,
   PerStepToolpathFile,
@@ -40,18 +46,34 @@ import {
 import { LayersPanel, OperationsStackPanel } from './components/LayersAndOperationsPanel';
 import { StlHeightmapLoader } from './components/StlHeightmapLoader';
 import { Viewport3D } from './components/Viewport3D';
+import {
+  clearProjectFromIndexedDb,
+  loadProjectFromIndexedDb,
+  saveProjectToIndexedDb,
+} from './store/indexedDb';
 import { useProjectStore } from './store/projectStore';
 import { displayToMm, feedUnitLabel, mmToDisplay, unitLabel } from './utils/units';
 import type { WorkerRequest, WorkerResponse } from './workers/cam.worker';
 
-function downloadTextFile(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+function downloadTextFile(
+  filename: string,
+  content: string,
+  mimeType = 'text/plain;charset=utf-8'
+): void {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function formatSavedTime(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 function isToolRecommendedForMode(toolType: ToolType, mode: OperationMode): boolean {
@@ -71,13 +93,26 @@ function isToolRecommendedForMode(toolType: ToolType, mode: OperationMode): bool
 
 export function App() {
   const {
+    projectName,
+    lastSavedAt,
+    autosaveStatus,
     job,
     tools,
+    templates,
     activeTemplateId,
     displayUnit,
     textParams,
     fontFamily,
+    selectedContourIds,
     activeView,
+    setProjectName,
+    setAutosaveMeta,
+    upsertTool,
+    deleteTool,
+    loadProjectSnapshot,
+    exportProjectJson,
+    importProjectJson,
+    resetProject,
     setActiveView,
     setCanvasTool,
     setDisplayUnit,
@@ -108,12 +143,16 @@ export function App() {
   const [showGcodeModal, setShowGcodeModal] = useState(false);
   const [stockCollapsed, setStockCollapsed] = useState(false);
   const [toolCollapsed, setToolCollapsed] = useState(false);
+  const [showSaveToolForm, setShowSaveToolForm] = useState(false);
+  const [customToolName, setCustomToolName] = useState('');
 
   const appendImportsRef = useRef(appendImports);
   appendImportsRef.current = appendImports;
   const lastHeightmapFilenameRef = useRef('heightmap');
+  const hasHydratedRef = useRef(false);
 
   const workerRef = useRef<Worker | null>(null);
+  const projectFileInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dxfInputRef = useRef<HTMLInputElement | null>(null);
   const fontInputRef = useRef<HTMLInputElement | null>(null);
@@ -240,6 +279,69 @@ export function App() {
     workerRef.current = worker;
     return () => worker.terminate();
   }, [setContours, setFontFamily, setHeightmap]);
+
+  // Hydrate autosaved project from IndexedDB once on mount
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const saved = await loadProjectFromIndexedDb();
+        if (!cancelled && saved) {
+          loadProjectSnapshot(saved);
+          setAutosaveMeta('saved', saved.savedAt);
+        }
+      } finally {
+        if (!cancelled) {
+          hasHydratedRef.current = true;
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadProjectSnapshot, setAutosaveMeta]);
+
+  // Debounced IndexedDB autosave (500 ms) after initial hydration
+  useEffect(() => {
+    if (!hasHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      setAutosaveMeta('saving');
+      const snap = useProjectStore.getState().getProjectSnapshot();
+      void saveProjectToIndexedDb(snap).then((ok) => {
+        setAutosaveMeta(ok ? 'saved' : 'error', ok ? snap.savedAt : undefined);
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [
+    projectName,
+    job,
+    tools,
+    templates,
+    activeTemplateId,
+    displayUnit,
+    textParams,
+    fontFamily,
+    selectedContourIds,
+    setAutosaveMeta,
+  ]);
+
+  // Flush pending autosave when hiding tab or closing page
+  useEffect(() => {
+    const flushSave = () => {
+      if (!hasHydratedRef.current) return;
+      const snap = useProjectStore.getState().getProjectSnapshot();
+      void saveProjectToIndexedDb(snap);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    window.addEventListener('pagehide', flushSave);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushSave);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     if (!workerRef.current) return;
@@ -380,6 +482,54 @@ export function App() {
     workerRef.current.postMessage(msg);
   };
 
+  const handleExportProject = () => {
+    const json = exportProjectJson();
+    const filename = buildProjectFilename(projectName);
+    downloadTextFile(filename, json, 'application/json;charset=utf-8');
+    setImportStatus(`Exported ${filename}`);
+  };
+
+  const handleImportProjectFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const json = await file.text();
+      const snapshot = importProjectJson(json);
+      if (!snapshot.job.heightmap) {
+        setLastHeightmapMeta(null);
+      }
+      setImportStatus(`Opened project: ${snapshot.name}`);
+      const ok = await saveProjectToIndexedDb(useProjectStore.getState().getProjectSnapshot());
+      setAutosaveMeta(ok ? 'saved' : 'error', ok ? snapshot.savedAt : undefined);
+    } catch (err) {
+      setImportStatus(
+        err instanceof Error ? `Project import failed: ${err.message}` : 'Invalid .ovc.json file'
+      );
+    }
+  };
+
+  const handleResetProject = () => {
+    resetProject();
+    setLastHeightmapMeta(null);
+    setShowSaveToolForm(false);
+    void clearProjectFromIndexedDb();
+    setImportStatus('Started new project');
+  };
+
+  const handleSaveCustomTool = () => {
+    const cleanName = customToolName.trim() || `${job.tool.name} Custom`;
+    const newTool = {
+      ...job.tool,
+      id: `custom-${Date.now().toString(36)}`,
+      name: cleanName,
+    };
+    upsertTool(newTool);
+    setShowSaveToolForm(false);
+    setCustomToolName('');
+    setImportStatus(`Saved custom tool: ${cleanName}`);
+  };
+
   const handleDownloadNc = () => {
     if (job.multiToolOutputMode === 'separate' && stepFiles.length > 0) {
       for (const sf of stepFiles) {
@@ -415,9 +565,12 @@ export function App() {
   const showStockMaxDepth = !hasMultiOpStack && !isSingleInlay;
   const showStepover = job.mode !== 'profile';
 
+  const builtinToolIds = useMemo(() => new Set(DEFAULT_TOOLS.map((t) => t.id)), []);
+  const isCustomTool = !builtinToolIds.has(job.tool.id);
   const recommendedTools = tools.filter((t) => isToolRecommendedForMode(t.type, job.mode));
   const otherTools = tools.filter((t) => !isToolRecommendedForMode(t.type, job.mode));
   const isCurrentToolRecommended = isToolRecommendedForMode(job.tool.type, job.mode);
+  const savedTimeLabel = formatSavedTime(lastSavedAt);
 
   const visibleContours = useMemo(
     () => getVisibleContours(job.contours, job.layers),
@@ -454,6 +607,74 @@ export function App() {
               }`}
             >
               in
+            </button>
+          </div>
+        </div>
+
+        {/* Project Persistence & Autosave Bar */}
+        <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950/60 p-2">
+          <input
+            ref={projectFileInputRef}
+            type="file"
+            accept=".ovc.json,.json,application/json"
+            onChange={handleImportProjectFileChange}
+            className="hidden"
+          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              aria-label="Project name"
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              placeholder="Project name"
+              className="min-w-0 flex-1 rounded bg-slate-900 border border-slate-700/80 px-2 py-1 text-xs font-medium text-slate-100 focus:border-sky-500 focus:outline-none"
+            />
+            <span
+              className={`shrink-0 text-[10px] font-mono ${
+                autosaveStatus === 'error'
+                  ? 'text-amber-400'
+                  : autosaveStatus === 'saving'
+                    ? 'text-sky-400'
+                    : 'text-slate-500'
+              }`}
+              title="Browser IndexedDB autosave status"
+            >
+              {autosaveStatus === 'saving'
+                ? 'Saving…'
+                : autosaveStatus === 'error'
+                  ? 'Unsaved'
+                  : savedTimeLabel
+                    ? `Saved ${savedTimeLabel}`
+                    : 'Local'}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportProject}
+              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1 text-[11px] font-medium text-slate-100 transition"
+              title="Export full project archive (.ovc.json) including contours, heightmaps, custom tools, and settings"
+            >
+              <Save className="h-3 w-3 text-sky-400" />
+              Save .ovc
+            </button>
+            <button
+              type="button"
+              onClick={() => projectFileInputRef.current?.click()}
+              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1 text-[11px] font-medium text-slate-100 transition"
+              title="Import a saved .ovc.json project archive"
+            >
+              <FolderOpen className="h-3 w-3 text-amber-400" />
+              Open .ovc
+            </button>
+            <button
+              type="button"
+              onClick={handleResetProject}
+              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1 text-[11px] font-medium text-slate-300 transition"
+              title="Start a fresh default project and clear IndexedDB autosave"
+            >
+              <RotateCcw className="h-3 w-3 text-slate-400" />
+              Reset
             </button>
           </div>
         </div>
@@ -1091,6 +1312,74 @@ export function App() {
                         className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
                       />
                     </label>
+                  </div>
+
+                  {/* Custom Tool Preset Controls */}
+                  <div className="pt-1.5 border-t border-slate-800 space-y-1.5">
+                    {showSaveToolForm ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={customToolName}
+                          onChange={(e) => setCustomToolName(e.target.value)}
+                          placeholder="Custom tool name"
+                          className="min-w-0 flex-1 rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-[11px] text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveCustomTool}
+                          className="rounded bg-sky-600 hover:bg-sky-500 px-2 py-1 text-[11px] font-medium text-white"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowSaveToolForm(false)}
+                          className="rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1 text-[11px] text-slate-300"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        {isCustomTool && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              upsertTool(job.tool);
+                              setImportStatus(`Updated custom tool: ${job.tool.name}`);
+                            }}
+                            className="flex-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] font-medium text-sky-300 transition"
+                          >
+                            Update Preset
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomToolName(`${job.tool.name} Custom`);
+                            setShowSaveToolForm(true);
+                          }}
+                          className="flex-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-200 transition"
+                        >
+                          Save Custom Tool
+                        </button>
+                        {isCustomTool && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const removedName = job.tool.name;
+                              deleteTool(job.tool.id);
+                              setImportStatus(`Deleted custom tool: ${removedName}`);
+                            }}
+                            className="rounded bg-slate-800 hover:bg-red-950/60 border border-slate-700 hover:border-red-800/70 p-1 text-slate-400 hover:text-red-300 transition"
+                            title="Delete selected custom tool preset"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </>
               )}
