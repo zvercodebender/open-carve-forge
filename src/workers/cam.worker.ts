@@ -3,11 +3,13 @@ import { computeJob } from '../cam/engine';
 import { BitmapTraceParams, traceBitmapToContours } from '../cam/importers/bitmap';
 import { getBuiltinCncFont } from '../cam/importers/builtinFont';
 import { parseDxf } from '../cam/importers/dxf';
+import { HeightmapLoadOptions, parseHeightmapBuffer } from '../cam/importers/heightmap';
 import { fitContoursToStock, parseSvgToContours } from '../cam/importers/svg';
 import { fontToContours } from '../cam/importers/text';
 import { simulateStockCarving, ToolSegmentBatch } from '../cam/simulation';
 import {
   Contour2D,
+  HeightmapGrid,
   JobConfig,
   PerStepToolpathFile,
   TextEngravingParams,
@@ -48,6 +50,12 @@ export type WorkerRequest =
       params: Partial<BitmapTraceParams>;
       stockWidthMm: number;
       stockHeightMm: number;
+    }
+  | {
+      type: 'import_heightmap';
+      requestId: number;
+      fileBuffer: ArrayBuffer;
+      options: HeightmapLoadOptions;
     }
   | {
       type: 'load_font';
@@ -93,6 +101,17 @@ export type WorkerResponse =
       type: 'bitmap_traced';
       requestId: number;
       contours: Contour2D[];
+      error?: string;
+    }
+  | {
+      type: 'heightmap_imported';
+      requestId: number;
+      grid?: HeightmapGrid;
+      format?: 'png' | 'tiff';
+      sourceWidth?: number;
+      sourceHeight?: number;
+      bitDepth?: number;
+      channels?: number;
       error?: string;
     }
   | {
@@ -164,6 +183,31 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         contours: [],
         fontFamily: resolveActiveFont().fontFamily,
         error: err instanceof Error ? err.message : 'Failed to generate text contours.',
+      };
+      self.postMessage(response);
+    }
+    return;
+  }
+
+  if (msg.type === 'import_heightmap') {
+    try {
+      const decoded = parseHeightmapBuffer(msg.fileBuffer, msg.options);
+      const response: WorkerResponse = {
+        type: 'heightmap_imported',
+        requestId: msg.requestId,
+        grid: decoded.grid,
+        format: decoded.format,
+        sourceWidth: decoded.sourceWidth,
+        sourceHeight: decoded.sourceHeight,
+        bitDepth: decoded.bitDepth,
+        channels: decoded.channels,
+      };
+      self.postMessage(response, { transfer: [decoded.grid.data.buffer] });
+    } catch (err) {
+      const response: WorkerResponse = {
+        type: 'heightmap_imported',
+        requestId: msg.requestId,
+        error: err instanceof Error ? err.message : 'Failed to decode heightmap file.',
       };
       self.postMessage(response);
     }

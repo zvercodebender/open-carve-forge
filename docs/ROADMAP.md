@@ -21,15 +21,14 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **DXF & Bitmap Image Importers (`src/cam/importers/dxf.ts`, `bitmap.ts`, `BitmapTracePanel.tsx`)**
   - **DXF vector importer** (`.dxf` CAD drawings in pure TypeScript with `$INSUNITS`, bulge arcs, NURBS splines, `BLOCKS`/`INSERT`, layer preservation, and open-segment stitching).
   - **Bitmap / Image tracing** (PNG/JPG black-and-white Marching Squares tracing into closed contours with threshold preview, despeckling, smoothing, and simplification).
+- [x] **Direct 16-Bit Grayscale Heightmap Loader (`src/cam/importers/heightmap.ts`, `inflate.ts`, `HeightmapLoaderPanel.tsx`)**
+  - Direct binary 16-bit PNG & 16/32-bit TIFF decoder (Uncompressed, LZW, Deflate, PackBits, horizontal predictor, float64 downsampling, invert, and Z-range normalization) wired into `cam.worker.ts` and the UI.
 
 ---
 
 ## Remaining Features
 
 ### 1. Planned Roadmap Items
-
-- [ ] **Direct 16-Bit Grayscale Heightmap Loader**
-  - **Direct 16-bit grayscale heightmap PNG/TIFF loader** for 3D relief carving (engine `HeightmapGrid` already supports it; only `.stl` is wired in the UI).
 - [ ] **`G2`/`G3` Arc Fitting & Helical Entries**
   - Fit tangent circular arcs (`MOVE_ARC` -> `G2`/`G3`) in solvers and `src/cam/post/grbl.ts` to reduce `.nc` file size and smooth curved hardwood cuts.
   - Add helical ramp entries for circular pockets and tight plunge zones.

@@ -6,6 +6,7 @@ import {
   FileCode2,
   Image as ImageIcon,
   Layers,
+  Mountain,
   PenTool,
   Pin,
   Play,
@@ -17,6 +18,7 @@ import {
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { getVisibleContours } from './cam/cad';
 import { BitmapTraceParams } from './cam/importers/bitmap';
+import { HeightmapLoadOptions } from './cam/importers/heightmap';
 import {
   OperationMode,
   PerStepToolpathFile,
@@ -29,6 +31,10 @@ import {
 } from './cam/types';
 import { BitmapTracePanel } from './components/BitmapTracePanel';
 import { Canvas2D } from './components/Canvas2D';
+import {
+  HeightmapLoaderPanel,
+  HeightmapMetadata,
+} from './components/HeightmapLoaderPanel';
 import { LayersPanel, OperationsStackPanel } from './components/LayersAndOperationsPanel';
 import { StlHeightmapLoader } from './components/StlHeightmapLoader';
 import { Viewport3D } from './components/Viewport3D';
@@ -80,10 +86,13 @@ export function App() {
   const [appendImports, setAppendImports] = useState(false);
   const [showTextEditor, setShowTextEditor] = useState(false);
   const [showBitmapTracer, setShowBitmapTracer] = useState(false);
+  const [showHeightmapLoader, setShowHeightmapLoader] = useState(false);
+  const [lastHeightmapMeta, setLastHeightmapMeta] = useState<HeightmapMetadata | null>(null);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
 
   const appendImportsRef = useRef(appendImports);
   appendImportsRef.current = appendImports;
+  const lastHeightmapFilenameRef = useRef('heightmap');
 
   const workerRef = useRef<Worker | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -93,6 +102,7 @@ export function App() {
   const svgReqIdRef = useRef(0);
   const dxfReqIdRef = useRef(0);
   const bitmapReqIdRef = useRef(0);
+  const heightmapReqIdRef = useRef(0);
   const textReqIdRef = useRef(0);
   const fontReqIdRef = useRef(0);
 
@@ -136,6 +146,29 @@ export function App() {
         }
         setImportStatus(`Traced ${data.contours.length} contour(s) from image`);
         setContours(data.contours, { append: appendImportsRef.current });
+        return;
+      }
+
+      if (data.type === 'heightmap_imported') {
+        if (data.requestId !== heightmapReqIdRef.current) return;
+        if (data.error || !data.grid) {
+          setImportStatus(data.error ?? 'Failed to decode heightmap.');
+          return;
+        }
+        const fmt = (data.format ?? 'png').toUpperCase();
+        setImportStatus(
+          `Loaded ${data.bitDepth ?? 16}-bit ${fmt} (${data.grid.width}×${data.grid.height})`
+        );
+        setLastHeightmapMeta({
+          filename: lastHeightmapFilenameRef.current,
+          format: data.format ?? 'png',
+          sourceWidth: data.sourceWidth ?? data.grid.width,
+          sourceHeight: data.sourceHeight ?? data.grid.height,
+          bitDepth: data.bitDepth ?? 16,
+          channels: data.channels ?? 1,
+          grid: data.grid,
+        });
+        setHeightmap(data.grid);
         return;
       }
 
@@ -187,7 +220,7 @@ export function App() {
     };
     workerRef.current = worker;
     return () => worker.terminate();
-  }, [setContours, setFontFamily]);
+  }, [setContours, setFontFamily, setHeightmap]);
 
   useEffect(() => {
     if (!workerRef.current) return;
@@ -275,6 +308,24 @@ export function App() {
       stockHeightMm: job.stockHeightMm,
     };
     workerRef.current.postMessage(msg, [rgbaBuffer]);
+  };
+
+  const handleImportHeightmap = (
+    fileBuffer: ArrayBuffer,
+    options: HeightmapLoadOptions,
+    filename: string
+  ) => {
+    if (!workerRef.current) return;
+    heightmapReqIdRef.current += 1;
+    lastHeightmapFilenameRef.current = filename;
+    setImportStatus(`Decoding ${filename}...`);
+    const msg: WorkerRequest = {
+      type: 'import_heightmap',
+      requestId: heightmapReqIdRef.current,
+      fileBuffer,
+      options,
+    };
+    workerRef.current.postMessage(msg, [fileBuffer]);
   };
 
   const handleFontFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -416,6 +467,7 @@ export function App() {
               onClick={() => {
                 setShowTextEditor((v) => !v);
                 setShowBitmapTracer(false);
+                setShowHeightmapLoader(false);
               }}
               className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
                 showTextEditor
@@ -444,12 +496,13 @@ export function App() {
               DXF
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => {
                 setShowBitmapTracer((v) => !v);
                 setShowTextEditor(false);
+                setShowHeightmapLoader(false);
               }}
               className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
                 showBitmapTracer
@@ -459,7 +512,24 @@ export function App() {
               title="Trace PNG/JPG black-and-white artwork into closed CNC contours"
             >
               <ImageIcon className="h-3.5 w-3.5 text-emerald-400" />
-              Trace Image
+              Trace
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowHeightmapLoader((v) => !v);
+                setShowTextEditor(false);
+                setShowBitmapTracer(false);
+              }}
+              className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
+                showHeightmapLoader
+                  ? 'bg-amber-600/30 border-amber-500 text-amber-200'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'
+              }`}
+              title="Load 16-bit grayscale PNG or 16/32-bit TIFF heightmap directly for 3D relief carving"
+            >
+              <Mountain className="h-3.5 w-3.5 text-amber-400" />
+              16-bit
             </button>
             <StlHeightmapLoader
               stockWidthMm={job.stockWidthMm}
@@ -475,6 +545,17 @@ export function App() {
               displayUnit={displayUnit}
               stockWidthMm={job.stockWidthMm}
               onTrace={handleTraceBitmap}
+            />
+          )}
+
+          {showHeightmapLoader && (
+            <HeightmapLoaderPanel
+              displayUnit={displayUnit}
+              stockWidthMm={job.stockWidthMm}
+              stockHeightMm={job.stockHeightMm}
+              defaultReliefDepthMm={job.maxCutDepthMm}
+              lastDecoded={lastHeightmapMeta}
+              onImportHeightmap={handleImportHeightmap}
             />
           )}
 
