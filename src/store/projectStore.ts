@@ -128,7 +128,7 @@ function persistTemplates(templates: ToolpathTemplate[]): void {
 }
 
 const INITIAL_TEXT_PARAMS: TextEngravingParams = {
-  text: 'OPEN\nVCARVE',
+  text: 'OPEN\nCARVE\nFORGE',
   fontHeightMm: 16,
   lineSpacingRatio: 1.35,
   charSpacingMm: 0.5,

@@ -4,6 +4,7 @@ import { getBuiltinCncFont } from '../src/cam/importers/builtinFont';
 import { fontToContours, textToContours } from '../src/cam/importers/text';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
 import { Contour2D, JobConfig, TextEngravingParams } from '../src/cam/types';
+import { useProjectStore } from '../src/store/projectStore';
 
 function contoursBounds(contours: Contour2D[]) {
   let minX = Infinity;
@@ -195,6 +196,21 @@ describe('TTF Text Engraving Engine (opentype.js)', () => {
       expect(res.gcode).toContain('Origin: center');
       expect(res.gcode).toContain('M5 ; Spindle stop');
       expect(res.gcode.trim().endsWith('M2 ; Program end')).toBe(true);
+    }
+  });
+
+  it('defaults projectStore textParams to "OPEN\\nCARVE\\nFORGE" and fits inside default 100x100mm stock', () => {
+    const { textParams, job } = useProjectStore.getState();
+    expect(textParams.text).toBe('OPEN\nCARVE\nFORGE');
+    const { contours } = textToContours(textParams, job.stockWidthMm, job.stockHeightMm);
+    expect(contours.length).toBeGreaterThan(10);
+    for (const c of contours) {
+      for (const p of c.points) {
+        expect(p.x).toBeGreaterThan(0);
+        expect(p.x).toBeLessThan(job.stockWidthMm);
+        expect(p.y).toBeGreaterThan(0);
+        expect(p.y).toBeLessThan(job.stockHeightMm);
+      }
     }
   });
 });
