@@ -13,6 +13,19 @@ Zero-install, browser-only 2.5D CAD/CAM application inspired by Vectric VCarve a
 ### TTF Text Engraving & Medial-Axis V-Carve with `G2`/`G3` Arcs
 ![OpenCarveForge TTF Text Engraving & Medial-Axis V-Carve](docs/screenshots/text-vcarve-3d.png)
 
+## Operation Mode How-To & Parameter Guides
+
+Step-by-step workflows and complete parameter references for every operation mode:
+
+| Operation Mode | Internal `mode` | Recommended Bit(s) | Guide |
+| --- | --- | --- | --- |
+| **V-Carve (Medial Axis)** | `vcarve` | `60°` / `30° V-Bit` (+ optional flat clearance bit) | [docs/guides/vcarve.md](docs/guides/vcarve.md) |
+| **V-Carve Inlay (Female Pocket)** | `inlay_female_pocket` | `60°` / `30° V-Bit` (+ optional flat cleanup bit) | [docs/guides/inlay-female-pocket.md](docs/guides/inlay-female-pocket.md) |
+| **V-Carve Inlay (Mirrored Male Plug)** | `inlay_male_plug` | Matching `60°` / `30° V-Bit` (+ optional flat cleanup bit) | [docs/guides/inlay-male-plug.md](docs/guides/inlay-male-plug.md) |
+| **2D Pocket (+ Rest Machining)** | `pocket` | `1/4"` / `1/16"` End Mill or `24mm` Surfacing Bit | [docs/guides/pocket.md](docs/guides/pocket.md) |
+| **2D Profile Cutout (+ Holding Tabs)** | `profile` | `1/4"` / `1/16"` End Mill | [docs/guides/profile.md](docs/guides/profile.md) |
+| **3D Relief Carving** | `relief` | `0.5mm` Tapered Ball Nose (+ `1/4"` Roughing Bit) | [docs/guides/relief.md](docs/guides/relief.md) |
+
 ## Implemented Features
 
 - **2D Vector & Text Importers (`src/cam/importers/`):**
@@ -90,7 +103,8 @@ flowchart LR
 - `.agents/skills/docs-sync/SKILL.md` — Automated documentation, Mermaid diagram, and TSDoc parity checklist
 - `docs/ARCHITECTURE_CONTEXT.md` — Architectural decisions, default tool presets, and system data-flow diagram
 - `docs/ROADMAP.md` — Completed capabilities and remaining feature roadmap
-- `docs/screenshots/` — Captured workspace screenshots referenced in `README.md`
+- `docs/guides/` — Step-by-step how-to guides & parameter references for every operation mode
+- `docs/screenshots/` — Captured workspace screenshots referenced in `README.md` and `docs/guides/`
 - `src/cam/` — Pure TypeScript geometry, importers, solvers, arc fitter, stock simulator, and GRBL post-processor (zero React/Three/DOM imports)
 - `src/workers/cam.worker.ts` — Off-main-thread Web Worker with zero-copy `ArrayBuffer` transfers
 - `src/store/projectStore.ts` — Zustand state store for jobs, layers, selections, transforms, templates, and holding tabs
