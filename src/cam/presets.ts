@@ -62,4 +62,15 @@ export const DEFAULT_TOOLS: ToolBit[] = [
     plungeRateMmMin: 600,
     spindleRpm: 18000,
   },
+  {
+    id: 'surfacing-24',
+    name: '24mm Spoilboard Surfacing Bit',
+    type: 'surfacing',
+    diameterMm: 24.0,
+    stepdownMm: 1.0,
+    stepoverRatio: 0.65,
+    feedRateMmMin: 2400,
+    plungeRateMmMin: 400,
+    spindleRpm: 14000,
+  },
 ];

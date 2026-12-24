@@ -1,6 +1,6 @@
 import { computeJob } from '../cam/engine';
 import { fitContoursToStock, parseSvgToContours } from '../cam/importers/svg';
-import { Contour2D, JobConfig } from '../cam/types';
+import { Contour2D, JobConfig, PerStepToolpathFile } from '../cam/types';
 
 export type WorkerRequest =
   | {
@@ -26,6 +26,7 @@ export type WorkerResponse =
       moveTypeBuffer: Uint8Array;
       gcode: string;
       estimatedSeconds: number;
+      stepFiles?: Array<Omit<PerStepToolpathFile, 'segments'>>;
     }
   | {
       type: 'svg_imported';
@@ -75,6 +76,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     moveTypeBuffer: result.moveTypeBuffer,
     gcode: result.gcode,
     estimatedSeconds: result.estimatedSeconds,
+    stepFiles: result.stepFiles?.map(({ segments: _segs, ...meta }) => meta),
   };
 
   self.postMessage(response, {

@@ -1,44 +1,37 @@
 import { Download, Layers, Play, Upload } from 'lucide-react';
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
-import { DEFAULT_TOOLS } from './cam/presets';
-import { JobConfig, OperationMode } from './cam/types';
+import { MultiToolOutputMode, OperationMode, PerStepToolpathFile, ReliefParams } from './cam/types';
+import { StlHeightmapLoader } from './components/StlHeightmapLoader';
 import { Viewport3D } from './components/Viewport3D';
+import { useProjectStore } from './store/projectStore';
 import type { WorkerRequest, WorkerResponse } from './workers/cam.worker';
 
-const SAMPLE_JOB: JobConfig = {
-  stockWidthMm: 100,
-  stockHeightMm: 100,
-  stockThicknessMm: 19,
-  safeZMm: 5,
-  maxCutDepthMm: 6,
-  tool: DEFAULT_TOOLS[0],
-  mode: 'inlay_female_pocket',
-  inlay: {
-    inlayDepthMm: 4.0,
-    glueGapMm: 0.5,
-    topAirGapMm: 1.0,
-    mirrorAxis: 'x',
-  },
-  contours: [
-    {
-      id: 'star-shield',
-      closed: true,
-      points: [
-        { x: 50, y: 82 },
-        { x: 78, y: 65 },
-        { x: 70, y: 24 },
-        { x: 50, y: 15 },
-        { x: 30, y: 24 },
-        { x: 22, y: 65 },
-      ],
-    },
-  ],
-};
+function downloadTextFile(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export function App() {
-  const [job, setJob] = useState<JobConfig>(SAMPLE_JOB);
+  const {
+    job,
+    tools,
+    templates,
+    activeTemplateId,
+    setJob,
+    setContours,
+    setHeightmap,
+    setMultiToolOutputMode,
+    applyTemplate,
+  } = useProjectStore();
+
   const [vertexBuffer, setVertexBuffer] = useState<Float32Array | null>(null);
   const [gcode, setGcode] = useState<string>('');
+  const [stepFiles, setStepFiles] = useState<Array<Omit<PerStepToolpathFile, 'segments'>>>([]);
   const [estSeconds, setEstSeconds] = useState<number>(0);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
@@ -59,7 +52,7 @@ export function App() {
           return;
         }
         setImportStatus(`Loaded ${data.contours.length} contour(s)`);
-        setJob((prev) => ({ ...prev, contours: data.contours }));
+        setContours(data.contours);
         return;
       }
 
@@ -67,11 +60,12 @@ export function App() {
         setVertexBuffer(data.vertexBuffer);
         setGcode(data.gcode);
         setEstSeconds(data.estimatedSeconds);
+        setStepFiles(data.stepFiles ?? []);
       }
     };
     workerRef.current = worker;
     return () => worker.terminate();
-  }, []);
+  }, [setContours]);
 
   useEffect(() => {
     if (!workerRef.current) return;
@@ -113,13 +107,13 @@ export function App() {
   };
 
   const handleDownloadNc = () => {
-    const blob = new Blob([gcode], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `open-vcarve-${job.mode}.nc`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (job.multiToolOutputMode === 'separate' && stepFiles.length > 0) {
+      for (const sf of stepFiles) {
+        downloadTextFile(sf.filename, sf.gcode);
+      }
+      return;
+    }
+    downloadTextFile(`open-vcarve-${activeTemplateId ?? job.mode}.nc`, gcode);
   };
 
   return (
@@ -133,7 +127,7 @@ export function App() {
 
         <div className="space-y-2">
           <label className="block text-xs uppercase tracking-wider text-slate-400">
-            Vector Geometry
+            Geometry Input
           </label>
           <input
             ref={fileInputRef}
@@ -151,46 +145,149 @@ export function App() {
             Import SVG
           </button>
           {importStatus && <p className="text-xs text-slate-400 truncate">{importStatus}</p>}
+          <StlHeightmapLoader
+            stockWidthMm={job.stockWidthMm}
+            stockHeightMm={job.stockHeightMm}
+            reliefDepthMm={job.maxCutDepthMm}
+            onHeightmapLoaded={(grid) => setHeightmap(grid)}
+          />
         </div>
 
         <div className="space-y-2">
           <label className="block text-xs uppercase tracking-wider text-slate-400">
-            Operation Mode
+            Multi-Op Template
           </label>
           <select
-            value={job.mode}
-            onChange={(e) => setJob({ ...job, mode: e.target.value as OperationMode })}
+            value={activeTemplateId ?? ''}
+            onChange={(e) => applyTemplate(e.target.value || null)}
             className="w-full rounded bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-sm"
           >
-            <option value="vcarve">V-Carve</option>
-            <option value="inlay_female_pocket">V-Carve Inlay (Female Pocket)</option>
-            <option value="inlay_male_plug">V-Carve Inlay (Mirrored Male Plug)</option>
-            <option value="pocket">2D Pocket</option>
-            <option value="profile">2D Profile Cutout</option>
-          </select>
-        </div>
-
-        <div className="space-y-2">
-          <label className="block text-xs uppercase tracking-wider text-slate-400">
-            Tool Preset
-          </label>
-          <select
-            value={job.tool.id}
-            onChange={(e) => {
-              const selected = DEFAULT_TOOLS.find((t) => t.id === e.target.value);
-              if (selected) setJob({ ...job, tool: selected });
-            }}
-            className="w-full rounded bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-sm"
-          >
-            {DEFAULT_TOOLS.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
+            <option value="">Single Operation (Manual)</option>
+            {templates.map((tpl) => (
+              <option key={tpl.id} value={tpl.id}>
+                {tpl.name}
               </option>
             ))}
           </select>
+          {activeTemplateId && (
+            <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950/60 p-2.5">
+              <label className="flex justify-between items-center text-xs text-slate-300">
+                <span>Export Mode</span>
+                <select
+                  value={job.multiToolOutputMode ?? 'combined'}
+                  onChange={(e) =>
+                    setMultiToolOutputMode(e.target.value as MultiToolOutputMode)
+                  }
+                  className="rounded bg-slate-800 px-1.5 py-0.5 text-xs"
+                >
+                  <option value="combined">Combined (M0 Pause)</option>
+                  <option value="separate">Separate .nc per Tool</option>
+                </select>
+              </label>
+              <div className="text-[11px] text-slate-400">
+                {stepFiles.length} step(s) ready
+              </div>
+            </div>
+          )}
         </div>
 
-        {job.mode.startsWith('inlay_') && job.inlay && (
+        {!activeTemplateId && (
+          <>
+            <div className="space-y-2">
+              <label className="block text-xs uppercase tracking-wider text-slate-400">
+                Operation Mode
+              </label>
+              <select
+                value={job.mode}
+                onChange={(e) => setJob({ ...job, mode: e.target.value as OperationMode })}
+                className="w-full rounded bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-sm"
+              >
+                <option value="vcarve">V-Carve</option>
+                <option value="inlay_female_pocket">V-Carve Inlay (Female Pocket)</option>
+                <option value="inlay_male_plug">V-Carve Inlay (Mirrored Male Plug)</option>
+                <option value="pocket">2D Pocket</option>
+                <option value="profile">2D Profile Cutout</option>
+                <option value="relief">3D Relief Carving</option>
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs uppercase tracking-wider text-slate-400">
+                Tool Preset
+              </label>
+              <select
+                value={job.tool.id}
+                onChange={(e) => {
+                  const selected = tools.find((t) => t.id === e.target.value);
+                  if (selected) setJob({ ...job, tool: selected });
+                }}
+                className="w-full rounded bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-sm"
+              >
+                {tools.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
+
+        {!activeTemplateId && job.mode === 'relief' && job.relief && (
+          <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-xs font-medium text-amber-400">3D Relief Strategy</div>
+            <label className="flex justify-between items-center text-xs text-slate-300">
+              <span>Raster Direction</span>
+              <select
+                value={job.relief.strategy}
+                onChange={(e) =>
+                  setJob({
+                    ...job,
+                    relief: {
+                      ...job.relief!,
+                      strategy: e.target.value as ReliefParams['strategy'],
+                    },
+                  })
+                }
+                className="rounded bg-slate-800 px-1.5 py-0.5 text-xs"
+              >
+                <option value="raster_x">Raster X</option>
+                <option value="raster_y">Raster Y</option>
+                <option value="raster_45">Raster 45°</option>
+              </select>
+            </label>
+            <label className="flex justify-between items-center text-xs text-slate-300">
+              <span>Include Roughing</span>
+              <input
+                type="checkbox"
+                checked={job.relief.includeRoughing}
+                onChange={(e) =>
+                  setJob({
+                    ...job,
+                    relief: { ...job.relief!, includeRoughing: e.target.checked },
+                  })
+                }
+              />
+            </label>
+            <label className="flex justify-between text-xs text-slate-300">
+              <span>Allowance (mm)</span>
+              <input
+                type="number"
+                step="0.1"
+                value={job.relief.roughingAllowanceMm}
+                onChange={(e) =>
+                  setJob({
+                    ...job,
+                    relief: { ...job.relief!, roughingAllowanceMm: Number(e.target.value) },
+                  })
+                }
+                className="w-20 rounded bg-slate-800 px-1.5 py-0.5 text-right"
+              />
+            </label>
+          </div>
+        )}
+
+        {!activeTemplateId && job.mode.startsWith('inlay_') && job.inlay && (
           <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
             <div className="text-xs font-medium text-sky-400">Prismatic Inlay Allowances</div>
             <label className="flex justify-between text-xs text-slate-300">
@@ -269,7 +366,9 @@ export function App() {
             className="w-full flex items-center justify-center gap-2 rounded bg-sky-600 hover:bg-sky-500 px-3 py-2 text-sm font-medium text-white transition"
           >
             <Download className="h-4 w-4" />
-            Export GRBL (.nc)
+            {job.multiToolOutputMode === 'separate' && stepFiles.length > 0
+              ? `Export ${stepFiles.length} GRBL Files (.nc)`
+              : 'Export GRBL (.nc)'}
           </button>
         </div>
       </aside>

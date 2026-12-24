@@ -31,7 +31,8 @@ export type OperationMode =
   | 'inlay_female_pocket'
   | 'inlay_male_plug'
   | 'pocket'
-  | 'profile';
+  | 'profile'
+  | 'relief';
 
 export interface InlayParams {
   inlayDepthMm: number;
@@ -46,6 +47,47 @@ export interface HoldingTabParams {
   tabCount: number;
 }
 
+export interface HeightmapGrid {
+  width: number;
+  height: number;
+  pixelSizeMm: number;
+  /** Deepest relief floor in mm (<= 0) */
+  minZMm: number;
+  /** Top of relief in mm (typically 0) */
+  maxZMm: number;
+  /** Row-major normalized height values in [0, 1] at index y * width + x */
+  data: Float32Array;
+}
+
+export interface ReliefParams {
+  strategy: 'raster_x' | 'raster_y' | 'raster_45';
+  includeRoughing: boolean;
+  roughingAllowanceMm: number;
+  roughingTool?: ToolBit;
+}
+
+export interface OperationStep {
+  id: string;
+  name: string;
+  enabled?: boolean;
+  mode: OperationMode;
+  tool: ToolBit;
+  maxCutDepthMm?: number;
+  inlay?: InlayParams;
+  profileTabs?: HoldingTabParams;
+  clearanceTool?: ToolBit;
+  relief?: ReliefParams;
+}
+
+export interface ToolpathTemplate {
+  id: string;
+  name: string;
+  description: string;
+  steps: OperationStep[];
+}
+
+export type MultiToolOutputMode = 'separate' | 'combined';
+
 export interface JobConfig {
   stockWidthMm: number;
   stockHeightMm: number;
@@ -57,6 +99,11 @@ export interface JobConfig {
   inlay?: InlayParams;
   profileTabs?: HoldingTabParams;
   clearanceTool?: ToolBit;
+  heightmap?: HeightmapGrid;
+  relief?: ReliefParams;
+  /** Optional ordered multi-operation toolpath stack (e.g. from a reusable template) */
+  operations?: OperationStep[];
+  multiToolOutputMode?: MultiToolOutputMode;
   contours: Contour2D[];
 }
 
@@ -75,6 +122,18 @@ export interface ToolpathSegment {
   feedRate: number;
 }
 
+export interface PerStepToolpathFile {
+  stepId: string;
+  stepName: string;
+  toolId: string;
+  toolName: string;
+  mode: OperationMode;
+  filename: string;
+  segments: ToolpathSegment[];
+  gcode: string;
+  estimatedSeconds: number;
+}
+
 export interface ToolpathResult {
   segments: ToolpathSegment[];
   /** Interleaved [x1, y1, z1, x2, y2, z2, ...] for Three.js LineSegments */
@@ -83,4 +142,6 @@ export interface ToolpathResult {
   moveTypeBuffer: Uint8Array;
   gcode: string;
   estimatedSeconds: number;
+  /** Individual per-tool GRBL files when running a multi-operation stack */
+  stepFiles?: PerStepToolpathFile[];
 }
