@@ -17,7 +17,7 @@ import {
 } from '../cam/types';
 import { DisplayUnit } from '../utils/units';
 
-const TEMPLATES_STORAGE_KEY = 'open-vcarve-ts:templates:v1';
+const TEMPLATES_STORAGE_KEY = 'open-carve-forge:templates:v1';
 
 const INITIAL_JOB: JobConfig = {
   stockWidthMm: 100,
@@ -133,7 +133,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   activeTemplateId: null,
   displayUnit: 'mm',
   textParams: INITIAL_TEXT_PARAMS,
-  fontFamily: 'Open-VCarve Block',
+  fontFamily: 'OpenCarveForge Block',
 
   setDisplayUnit: (displayUnit) => set({ displayUnit }),
 

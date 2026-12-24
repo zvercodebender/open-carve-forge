@@ -802,7 +802,7 @@ export function getBuiltinCncFont(): Font {
   }
 
   const built = new Font({
-    familyName: 'Open-VCarve Block',
+    familyName: 'OpenCarveForge Block',
     styleName: 'Regular',
     unitsPerEm: 1000,
     ascender: 800,

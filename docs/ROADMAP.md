@@ -1,0 +1,69 @@
+# OpenCarveForge — Feature Roadmap & Remaining Gaps
+
+This document tracks implemented capabilities on `main` alongside remaining roadmap features, F-Engrave parity gaps, and CAM/UX polish items.
+
+---
+
+## Completed on `main`
+
+- [x] **Headless SVG Importer (`src/cam/importers/svg.ts`)** — Pure TypeScript parser (`viewBox`, `mm`/`in`/`px` at 96 DPI, Y-flip to CNC Cartesian, all SVG path commands & primitives, Bezier/arc flattening, nested `<g>` transforms).
+- [x] **TTF Text Engraving Engine (`src/cam/importers/text.ts`, `builtinFont.ts`)** — `opentype.js` multi-line text, custom `.ttf`/`.otf`/`.woff` upload + built-in geometric CNC font, kerning, alignment, circular arc text (`top`/`bottom`), rotation, and box/circle borders.
+- [x] **Medial-Axis V-Carve Solver (`src/cam/solvers/vcarve.ts`)** — `d3-delaunay` Voronoi extraction, variable V-bit depth math, multi-pass stepdowns, flat-bottom clearing, and two-bit flat cleanup + V-bit rest corners.
+- [x] **True Medial-Axis Prismatic Inlay (`src/cam/solvers/inlay.ts`)** — F-Engrave female pocket & mirrored male plug with `inlayDepthMm`, `glueGapMm`, `topAirGapMm`, medial-axis thin-stroke & sharp-corner ramping, plug box/circle borders, and separate two-bit roughing/cleanup `.nc` files.
+- [x] **2D Pocketing, Rest Machining & Profile Tabs (`src/cam/solvers/pocket.ts`)** — `clipper2-ts` island-aware pocketing, sloped ramp entries, multi-tool rest machining, and trapezoidal holding tabs.
+- [x] **3D Relief Carving (`src/cam/solvers/relief.ts`, `StlHeightmapLoader.tsx`)** — Tapered ball-nose & end-mill collision dilation, Z-level roughing, `raster_x`/`raster_y`/`raster_45` serpentine finishing with `0.002 mm` collinear simplification, and Three.js orthographic STL-to-heightmap rasterizer.
+- [x] **Multi-Operation Templates & GRBL Post-Processor (`src/cam/templates.ts`, `post/grbl.ts`)** — Reusable JSON template stacks, combined `(MSG, Change tool ...)` + `M0` pause output, separate per-tool `.nc` export, and configurable Work Origin (`center` default).
+- [x] **Full F-Engrave Sidebar & Rich 3D Viewport (`src/App.tsx`, `Viewport3D.tsx`, `simulation.ts`)** — `mm`/`in` UI toggle, full stock/tool/operation controls, worker-side 3D carved wood simulation, depth-colored cuts, dashed orange `G0` rapids, 2D vector overlay, origin gizmo, and inline G-code inspector.
+
+---
+
+## Remaining Features
+
+### 1. Planned Roadmap Items
+
+- [ ] **Interactive 2D CAD / Vector Layout Canvas**
+  - Drag, scale, rotate, mirror, and align/distribute imported contours on the stock.
+  - Toggle layer visibility and assign operations to selected subsets of contours (instead of applying every operation to all contours).
+  - Interactively place and drag holding tabs along profile paths.
+- [ ] **Additional File Importers**
+  - **DXF vector importer** (`.dxf` CAD drawings in pure TypeScript).
+  - **Bitmap / Image tracing** (PNG/JPG black-and-white tracing into closed contours, matching F-Engrave's image import).
+  - **Direct 16-bit grayscale heightmap PNG/TIFF loader** for 3D relief carving (engine `HeightmapGrid` already supports it; only `.stl` is wired in the UI).
+- [ ] **`G2`/`G3` Arc Fitting & Helical Entries**
+  - Fit tangent circular arcs (`MOVE_ARC` -> `G2`/`G3`) in solvers and `src/cam/post/grbl.ts` to reduce `.nc` file size and smooth curved hardwood cuts.
+  - Add helical ramp entries for circular pockets and tight plunge zones.
+- [ ] **Two-Sided Job Flip & XY Job Tiling**
+  - Generate symmetric alignment pin / dowel holes for accurate two-sided stock flips.
+  - Split oversized toolpaths into indexed XY tiles for carving boards larger than the CNC bed (e.g., FoxAlien Masuter 3S).
+- [ ] **Project Persistence & Custom Library Management**
+  - **IndexedDB project autosave** plus full `.ovc.json` project export/import (preserving imported SVGs, heightmaps, custom tools, and settings across reloads).
+  - **UI editors for Custom Tools & Custom Templates** — create, edit, delete, import, and export custom tool presets and multi-operation template stacks.
+- [ ] **Worker Progress & Cancellation**
+  - Stream progress percentage updates during heavy 3D relief or dense-SVG calculations and support cancelling/restarting in-flight worker jobs.
+
+### 2. Remaining F-Engrave Parity Gaps
+
+- [ ] **Single-Line Stick Fonts (`.cxf` / Hershey)**
+  - Parse single-stroke `.cxf` engraving fonts for fast centerline scoring without double-wall outlines.
+- [ ] **One-Click "Invert / Raised Text" Mode**
+  - Automatically frame and invert contours so letters/artwork stand proud above a pocketed background.
+- [ ] **Cleanup Pass Direction Control (`X` / `Y` / `Crosshatch`)**
+  - Support linear X, linear Y, and crosshatch flat-bottom cleanup passes in addition to concentric offset rings.
+- [ ] **Inlay Mating Cross-Section Diagram**
+  - 2D interactive cross-section preview showing female pocket walls, flipped male plug, glue gap, and top air gap before cutting.
+- [ ] **Post-Processor Customization**
+  - Editable GRBL header/footer preamble/postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands, and per-axis rapid speed estimation.
+
+### 3. CAM Optimization & 3D Workspace Polish
+
+- [ ] **Rapid-Travel Optimization (Nearest-Neighbor Path Ordering)**
+  - Order disconnected contours, letters, pocket rings, and medial-axis chains to minimize total `G0` air-travel distance.
+- [ ] **Toolpath Playback / Animated Bit Preview**
+  - Play/pause scrubber in `Viewport3D` showing a 3D spinning bit following the toolpath step-by-step.
+  - Quick camera preset buttons (`Top`, `Front`, `Side`, `Iso`, `Fit Stock`).
+- [ ] **Per-Operation & Roughing-vs-Finishing Color Coding**
+  - Visually distinguish roughing passes, finishing passes, and multi-op template steps in the 3D viewport.
+- [ ] **Undo / Redo History**
+  - Undo/redo stack for contour transforms, text edits, and job parameter changes.
+- [ ] **Solver Precision Controls in UI**
+  - Expose V-carve medial sample step (`0.25 mm` default) and curve flattening tolerance (`0.05 mm` default) in advanced settings.

@@ -214,7 +214,7 @@ export function App() {
       }
       return;
     }
-    downloadTextFile(`open-vcarve-${activeTemplateId ?? job.mode}.nc`, gcode);
+    downloadTextFile(`open-carve-forge-${activeTemplateId ?? job.mode}.nc`, gcode);
   };
 
   const uLabel = unitLabel(displayUnit);
@@ -239,7 +239,7 @@ export function App() {
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <Layers className="h-5 w-5 text-sky-400" />
-            <h1 className="font-semibold text-base tracking-tight">Open-VCarve TS</h1>
+            <h1 className="font-semibold text-base tracking-tight">OpenCarveForge</h1>
           </div>
           <div className="flex rounded border border-slate-700 bg-slate-950 p-0.5 text-xs">
             <button

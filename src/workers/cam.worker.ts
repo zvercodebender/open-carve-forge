@@ -80,7 +80,7 @@ function resolveActiveFont(): { font: Font; fontFamily: string } {
   const fontFamily =
     font.names?.fontFamily?.en ??
     Object.values(font.names?.fontFamily ?? {})[0] ??
-    'Open-VCarve Block';
+    'OpenCarveForge Block';
   return { font, fontFamily };
 }
 

@@ -1,4 +1,4 @@
-# AGENTS.md — Open-VCarve (100% TypeScript + React + Three.js)
+# AGENTS.md — OpenCarveForge (100% TypeScript + React + Three.js)
 
 ## Project Mission
 Build a zero-install, browser-only 2.5D CAM application in TypeScript that ports the V-carving and prismatic V-carve inlay algorithms of Scorch Works' F-Engrave alongside 2D pocketing (`clipper2-ts`) and heightmap/STL relief rastering, outputting deterministic GRBL G-code (`.nc`) for CNCjs.

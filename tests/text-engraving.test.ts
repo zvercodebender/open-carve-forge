@@ -51,7 +51,7 @@ describe('TTF Text Engraving Engine (opentype.js)', () => {
     expect(ttfArrayBuffer.byteLength).toBeGreaterThan(1000);
 
     const { contours, fontFamily } = textToContours(baseParams, 120, 80, ttfArrayBuffer);
-    expect(fontFamily).toBe('Open-VCarve Block');
+    expect(fontFamily).toBe('OpenCarveForge Block');
     // 'O' and 'P' each have outer + inner hole contours, 'E' and 'N' have 1 each => >= 6 contours
     expect(contours.length).toBeGreaterThanOrEqual(6);
 
