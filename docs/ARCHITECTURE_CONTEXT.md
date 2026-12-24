@@ -26,7 +26,45 @@ This document captures the architectural decisions and roadmap established prior
   - `24 mm Surfacing Bit` (spoilboard & stock flattening)
 
 ## Phased Implementation Roadmap
-- **Milestone 1 (`feat/vcarve-and-inlay`):** Port F-Engrave's prismatic V-carve inlay solver (`src/cam/solvers/inlay.ts`) and medial-axis V-carve solver (`src/cam/solvers/vcarve.ts`) with Vitest golden tests.
-- **Milestone 2 (`feat/pocketing-and-rest`):** Implement `clipper2-ts` pocket clearing, islands, holding tabs, and multi-tool rest machining (`src/cam/solvers/pocket.ts`).
-- **Milestone 3 (`feat/relief-carving`):** Implement 16-bit heightmap / STL orthographic Z-buffer relief roughing & tapered ball-nose finishing (`src/cam/solvers/relief.ts`).
-- **Milestone 4 (`feat/cad-and-templates`):** Add SVG/DXF/TTF font import (`opentype.js`), interactive 2D layout canvas, reusable multi-bit templates, and XY job tiling.
+- **Milestone 1 (`feat/vcarve-and-inlay` — Complete):** Ported F-Engrave's prismatic V-carve inlay solver (`src/cam/solvers/inlay.ts`) and medial-axis V-carve solver (`src/cam/solvers/vcarve.ts`) with Vitest golden tests.
+- **Milestone 2 (`feat/pocketing-and-rest` — Complete):** Implemented `clipper2-ts` pocket clearing, islands, interactive holding tabs, helical ramp entries, `G2`/`G3` arc fitting (`src/cam/arcs.ts`), and multi-tool rest machining (`src/cam/solvers/pocket.ts`).
+- **Milestone 3 (`feat/relief-carving` — Complete):** Implemented direct 16-bit PNG & 16/32-bit TIFF decoding (`src/cam/importers/heightmap.ts`), STL orthographic Z-buffer rasterization (`src/components/StlHeightmapLoader.tsx`), and relief roughing/tapered ball-nose finishing (`src/cam/solvers/relief.ts`).
+- **Milestone 4 (`feat/cad-and-templates` — In Progress):** Implemented SVG/DXF/TTF/Bitmap importers, interactive 2D CAD layout canvas (`Canvas2D.tsx`), layer/operation contour assignment, and reusable multi-bit templates (`src/cam/templates.ts`); remaining items (two-sided flip, XY job tiling, IndexedDB autosave) are tracked in `docs/ROADMAP.md`.
+
+## System Architecture & Data Flow
+
+```mermaid
+flowchart LR
+  subgraph UI["Main Thread (React + Zustand + Three.js)"]
+    App["App.tsx / Mode-Aware Sidebar"]
+    Store["store/projectStore.ts"]
+    Panels["Layers, Bitmap Trace, 16-Bit & STL Panels"]
+    Canvas2D["Canvas2D.tsx (2D CAD & Tabs)"]
+    View3D["Viewport3D.tsx (R3F Carved Wood & Toolpath)"]
+    Export["GRBL .nc Export & Preview"]
+  end
+
+  subgraph Worker["Web Worker (workers/cam.worker.ts)"]
+    Importers["cam/importers/* (SVG, DXF, TTF Text, Bitmap, 16-Bit PNG/TIFF)"]
+    Engine["cam/engine.ts + templates.ts + cad.ts"]
+    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief)"]
+    Arcs["cam/arcs.ts (G2/G3 Arc Fitting & Tessellation)"]
+    Sim["cam/simulation.ts (3D Carved Stock Heightfield)"]
+    Post["cam/post/grbl.ts (GRBL 1.1+ Post-Processor)"]
+  end
+
+  App --> Store
+  Panels --> Store
+  Canvas2D --> Store
+  App -- "WorkerRequest (Import / Trace / Decode)" --> Importers
+  Importers -- "Contour2D[] / HeightmapGrid" --> Store
+  Store -- "WorkerRequest (JobConfig)" --> Engine
+  Engine --> Solvers
+  Solvers --> Arcs
+  Arcs --> Post
+  Arcs --> Sim
+  Engine -- "Transferable Float32Array + Uint8Array" --> Canvas2D
+  Engine -- "Transferable Float32Array + Uint8Array" --> View3D
+  Sim -- "Transferable simHeights Float32Array" --> View3D
+  Post -- "GRBL 1.1+ .nc String(s)" --> Export
+```

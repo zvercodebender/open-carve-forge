@@ -9,6 +9,7 @@ Build a zero-install, browser-only 2.5D CAM application in TypeScript that ports
 3. **Zero Main-Thread Geometry Execution:** The React UI thread must NEVER invoke `src/cam/` solvers synchronously on user designs. All toolpath calculations run inside `src/workers/cam.worker.ts` and transfer flat `Float32Array` / `Uint8Array` buffers back to Three.js.
 4. **Deterministic GRBL G-Code Output:** Post-processors (`src/cam/post/grbl.ts`) must emit valid GRBL 1.1+ G-code (`G21`, `G90`, `G17`, safe Z-retract before every lateral `G0` rapid, explicit `F` feed rates, `M5` spindle stop at end) with zero unsupported dialect commands (e.g., no `G64`).
 5. **Typed-Array Buffer Contracts:** Toolpath previews sent from the Web Worker to Three.js must use transferable `Float32Array` vertex buffers and `Uint8Array` move-type flags (`0 = Rapid G0`, `1 = Feed G1`, `2 = Arc G2/G3`).
+6. **Documentation-as-Code Parity (`.agents/skills/docs-sync/SKILL.md`):** No feature or refactor branch may be marked complete if `README.md`, `docs/ARCHITECTURE_CONTEXT.md`, `docs/ROADMAP.md`, Mermaid diagrams, or exported `src/cam/` TSDoc comments are out of sync with code changes. Any agent modifying `src/` or `package.json` must invoke the `docs-sync` skill before finishing.
 
 ## Agent Roles & Boundaries
 
@@ -41,6 +42,14 @@ Build a zero-install, browser-only 2.5D CAM application in TypeScript that ports
 - **Responsibilities:**
   - Run `npm test` and `npm run typecheck` before completing any feature branch (`feat/*`).
   - Enforce automated G-code safety assertions on every solver output (safe Z clearance before lateral rapids, max depth bounds, valid GRBL headers/footers).
+  
+### 5. `@docs-maintainer` (Documentation & Diagram Synchronization)
+- **Scope:** `README.md`, `docs/`, TSDoc blocks (`/** ... */`) across `src/`
+- **Responsibilities:**
+  - Execute `.agents/skills/docs-sync/SKILL.md` after every feature or solver implementation.
+  - Keep `README.md` feature lists, setup commands, `docs/ROADMAP.md` status, and `docs/ARCHITECTURE_CONTEXT.md` Mermaid diagrams synchronized with actual `src/cam/`, `src/workers/`, and `src/components/` modules.
+  - Maintain accurate TSDoc comments (explicitly stating `mm` units, `Z=0` conventions, and typed-array layouts) on all exported CAM functions and types.
+- **Forbidden:** Altering runtime logic, solver math, or test assertions while updating documentation.
 
 ## Build & Verification Commands
 - Typecheck: `npm run typecheck`

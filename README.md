@@ -1,29 +1,98 @@
 # OpenCarveForge (100% TypeScript React + Three.js CAM)
 
-Zero-install, client-side 2.5D CAD/CAM tool inspired by Vectric VCarve and Scorch Works' F-Engrave. Computes medial-axis V-carves, prismatic V-carve inlays (female pocket + mirrored male plug), 2D pockets/profiles, and 3D heightmap/STL relief toolpaths inside a Web Worker and exports deterministic GRBL G-code (`.nc`) ready for CNCjs.
+Zero-install, browser-only 2.5D CAD/CAM application inspired by Vectric VCarve and Scorch Works' F-Engrave. Computes medial-axis V-carves, prismatic V-carve inlays (female pocket + mirrored male plug), 2D pockets/profiles with helical entries and interactive holding tabs, and 3D heightmap/STL relief toolpaths inside a Web Worker, exporting deterministic GRBL 1.1+ G-code (`.nc`) ready for CNCjs.
 
-## Quick Start (macOS / Linux)
+## Screenshots
+
+### Split 2D CAD Layout & 3D Carved Wood Preview (Prismatic V-Carve Inlay)
+![OpenCarveForge Split 2D/3D Workspace — Prismatic V-Carve Inlay](docs/screenshots/workspace-split-inlay.png)
+
+### Interactive Holding Tabs & Mode-Aware Profile Cutout
+![OpenCarveForge 2D Profile Cutout with Interactive Holding Tabs](docs/screenshots/profile-holding-tabs.png)
+
+### TTF Text Engraving & Medial-Axis V-Carve with `G2`/`G3` Arcs
+![OpenCarveForge TTF Text Engraving & Medial-Axis V-Carve](docs/screenshots/text-vcarve-3d.png)
+
+## Implemented Features
+
+- **2D Vector & Text Importers (`src/cam/importers/`):**
+  - **SVG (`svg.ts`):** Headless pure-TypeScript parser (`viewBox`, `mm`/`in`/`px` at 96 DPI, Beziers/arcs, nested `<g>` transforms & layer labels).
+  - **DXF (`dxf.ts`):** Pure-TypeScript ASCII DXF parser (`$INSUNITS`, `LINE`, `LWPOLYLINE` bulge arcs, `POLYLINE`, `CIRCLE`, `ARC`, `ELLIPSE`, NURBS `SPLINE`, `BLOCKS`/`INSERT`, layer preservation, and open-segment stitching).
+  - **TTF/OTF Text Engraving (`text.ts`, `builtinFont.ts`):** `opentype.js` multi-line text with kerning, alignment, circular arc layout, rotation, box/circle borders, custom font upload, and a built-in geometric CNC font.
+  - **Bitmap / Image Tracing (`bitmap.ts`, `BitmapTracePanel.tsx`):** PNG/JPG black-and-white Marching Squares contour tracer with live threshold preview, invert, despeckling, smoothing, and RDP simplification.
+- **3D Relief Importers:**
+  - **Direct 16-Bit PNG & 16/32-Bit TIFF Loader (`heightmap.ts`, `inflate.ts`, `HeightmapLoaderPanel.tsx`):** Pure-TypeScript binary decoder preserving all 65,536 Z levels (Uncompressed, LZW, Deflate, PackBits, horizontal predictor, float64 downsampling, invert, and Z-range normalization).
+  - **STL Mesh Rasterizer (`StlHeightmapLoader.tsx`):** Orthographic WebGL Z-depth heightmap rasterizer for `.stl` models.
+- **CAM Toolpath Solvers (`src/cam/solvers/`, `src/cam/arcs.ts`):**
+  - **Medial-Axis V-Carving (`vcarve.ts`):** `d3-delaunay` Voronoi extraction, variable V-bit depth math, multi-pass stepdowns, flat-bottom clearing, and two-bit roughing/cleanup.
+  - **Prismatic V-Carve Inlays (`inlay.ts`):** F-Engrave female pocket & mirrored male plug with `inlayDepth`, `glueGap`, `topAirGap`, medial-axis corner ramping, plug borders, and two-bit flat cleanup.
+  - **2D Pocketing, Rest Machining & Profile Cutouts (`pocket.ts`):** `clipper2-ts` island-aware pocketing, multi-tool rest machining, 3D helical ramp entries for circular pockets & tight plunge zones, and interactive draggable holding tabs.
+  - **3D Relief Carving (`relief.ts`):** Tapered ball-nose/endmill collision dilation, Z-level roughing, and `raster_x`/`raster_y`/`raster_45` serpentine finishing.
+  - **`G2`/`G3` Arc Fitting (`arcs.ts`, `post/grbl.ts`):** Tangent circular arc fitting (`MOVE_ARC`) emitting GRBL 1.1+ Error-33-safe `G2`/`G3` with incremental `I`/`J` offsets.
+- **Interactive 2D/3D Workspace (`Canvas2D.tsx`, `Viewport3D.tsx`, `LayersAndOperationsPanel.tsx`):**
+  - Split 2D/3D workspace with drag, scale, rotate, mirror, align/distribute, layer visibility/locking, per-operation contour subset assignment, draggable holding tabs, worker-side 3D carved wood simulation (`simulation.ts`), `mm`/`in` display toggle, configurable Work Origin, and single/combined/separate-file GRBL `.nc` export.
+
+## Quick Start
 
 ```bash
-unzip open-carve-forge.zip
-cd open-carve-forge
 npm install
 npm run dev
 ```
 
-## Working with Google Antigravity in VS Code
+### Verification & Build Commands
 
-1. Open the `open-carve-forge` folder in VS Code.
-2. Review `AGENTS.md` (multi-agent rules & invariants) and `docs/ARCHITECTURE_CONTEXT.md` (full design decisions & roadmap).
-3. Launch Antigravity in VS Code and prompt your first agent task—for example:
-   > "Read `AGENTS.md` and `docs/ARCHITECTURE_CONTEXT.md`. Implement the prismatic V-carve inlay offset math in `src/cam/solvers/inlay.ts` with Vitest unit tests."
+```bash
+npm run typecheck   # TypeScript strict type check (tsc --noEmit)
+npm test            # Vitest pure-Node unit & GRBL safety suite
+npm run build       # Typecheck + Vite production bundle (including cam.worker.ts)
+```
+
+## System Architecture
+
+```mermaid
+flowchart LR
+  subgraph UI["Main Thread (React + Zustand + Three.js)"]
+    App["App.tsx / Mode-Aware Sidebar"]
+    Store["store/projectStore.ts"]
+    Canvas2D["Canvas2D.tsx (2D CAD & Tabs)"]
+    View3D["Viewport3D.tsx (R3F Carved Wood & Toolpath)"]
+    Export["GRBL .nc Export"]
+  end
+
+  subgraph Worker["Web Worker (workers/cam.worker.ts)"]
+    Importers["cam/importers/* (SVG, DXF, TTF, Bitmap, 16-Bit PNG/TIFF)"]
+    Engine["cam/engine.ts + templates.ts + cad.ts"]
+    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief)"]
+    Arcs["cam/arcs.ts (G2/G3 Arc Fitting & Tessellation)"]
+    Sim["cam/simulation.ts (3D Carved Stock)"]
+    Post["cam/post/grbl.ts (GRBL 1.1+)"]
+  end
+
+  App --> Store
+  Canvas2D --> Store
+  App -- "Import / Trace / Decode" --> Importers
+  Importers -- "Contour2D[] / HeightmapGrid" --> Store
+  Store -- "WorkerRequest (JobConfig)" --> Engine
+  Engine --> Solvers
+  Solvers --> Arcs
+  Arcs --> Post
+  Arcs --> Sim
+  Engine -- "Transferable Float32Array + Uint8Array" --> Canvas2D
+  Engine -- "Transferable Float32Array + Uint8Array" --> View3D
+  Sim -- "Transferable simHeights Float32Array" --> View3D
+  Post -- "GRBL 1.1+ .nc String(s)" --> Export
+```
 
 ## Project Structure
 
-- `AGENTS.md` — Multi-agent roles, coordinate invariants, and build gates
-- `.agents/skills/cam-ts-qa/SKILL.md` — Automated GRBL G-code safety & geometry verification skill
-- `docs/ARCHITECTURE_CONTEXT.md` — Captured architectural decisions, F-Engrave parity goals, and phased milestones
-- `src/cam/` — Pure TypeScript geometry & GRBL G-code engine (runs inside `cam.worker.ts`)
-- `src/workers/cam.worker.ts` — Off-main-thread Web Worker bridge
-- `src/components/` — React + Tailwind + React Three Fiber 2D/3D workspace
-- `tests/` — Vitest unit & GRBL G-code safety test suite
+- `AGENTS.md` — Multi-agent roles, coordinate/isolation invariants, and build gates
+- `.agents/skills/cam-ts-qa/SKILL.md` — Automated GRBL G-code safety & geometry verification checklist
+- `.agents/skills/docs-sync/SKILL.md` — Automated documentation, Mermaid diagram, and TSDoc parity checklist
+- `docs/ARCHITECTURE_CONTEXT.md` — Architectural decisions, default tool presets, and system data-flow diagram
+- `docs/ROADMAP.md` — Completed capabilities and remaining feature roadmap
+- `docs/screenshots/` — Captured workspace screenshots referenced in `README.md`
+- `src/cam/` — Pure TypeScript geometry, importers, solvers, arc fitter, stock simulator, and GRBL post-processor (zero React/Three/DOM imports)
+- `src/workers/cam.worker.ts` — Off-main-thread Web Worker with zero-copy `ArrayBuffer` transfers
+- `src/store/projectStore.ts` — Zustand state store for jobs, layers, selections, transforms, templates, and holding tabs
+- `src/components/` — React + Tailwind + React Three Fiber 2D/3D workspace & importer panels
+- `tests/` — Vitest pure-Node unit & GRBL G-code safety test suite
