@@ -1,4 +1,5 @@
 import {
+  difference,
   EndType,
   FillRule,
   inflatePaths,
@@ -366,32 +367,37 @@ function emitClosedPathsAtZ(
 }
 
 /**
- * Solves medial-axis V-carving using `d3-delaunay` Voronoi extraction,
- * variable V-bit depth math, multi-pass hardwood stepdowns, and `clipper2-ts`
- * flat-bottom clearing where stroke width exceeds `maxCutDepthMm`.
+ * Extracts pruned interior medial-axis V-carve segments (multi-pass stepped down)
+ * for normalized Clipper2 `paths64` polygons.
  *
- * Pure TypeScript — zero DOM, React, or Three.js dependencies.
+ * When `maxRadiusFilterMm` is provided, only medial-axis edges touching regions
+ * narrower than `maxRadiusFilterMm` (sharp corners and thin strokes) are emitted,
+ * with every ramp segment oriented shallow-to-deep (`z1 >= z2`).
  */
-export function solveMedialAxisVCarve(
-  job: JobConfig,
+export function extractMedialAxisFromPaths(
+  paths64: Paths64,
+  angleDeg: number,
+  tipDiameterMm: number,
+  maxDepthMm: number,
+  stepdownMm: number,
+  feedRateMmMin: number,
   sampleStepMm = DEFAULT_SAMPLE_STEP_MM,
-  clearanceTool?: ToolBit
+  maxRadiusFilterMm?: number
 ): ToolpathSegment[] {
-  const { paths64, polygons } = normalizeContours(job);
-  if (polygons.length === 0) return [];
+  const polygons: Point2D[][] = paths64
+    .filter((p) => p.length >= 3)
+    .map((path) =>
+      path.map((pt) => ({
+        x: pt.x / CLIPPER_SCALE,
+        y: pt.y / CLIPPER_SCALE,
+      }))
+    );
 
-  const angleDeg = job.tool.angleDeg ?? 60;
-  const tipDiameterMm = job.tool.tipDiameterMm ?? 0;
-  const maxDepthMm = Math.abs(job.maxCutDepthMm);
-  const stepdownMm = Math.max(0.2, job.tool.stepdownMm);
-  const halfAngleRad = ((angleDeg / 2) * Math.PI) / 180;
-  const tanHalf = Math.tan(halfAngleRad);
-  const rMaxMm = maxDepthMm * tanHalf + tipDiameterMm / 2;
+  if (polygons.length === 0) return [];
 
   const { sites, edgesByContour } = samplePolygonBoundaries(polygons, sampleStepMm);
   if (sites.length < 3) return [];
 
-  // Compute bounding box for Voronoi diagram
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -414,7 +420,6 @@ export function solveMedialAxisVCarve(
   const { circumcenters } = voronoi;
   const numTriangles = triangles.length / 3;
 
-  // Evaluate each Voronoi vertex (Delaunay circumcenter) for interior containment & depth
   const validVertices = new Map<number, MedialVertex>();
   for (let t = 0; t < numTriangles; t++) {
     const cx = circumcenters[2 * t];
@@ -432,7 +437,6 @@ export function solveMedialAxisVCarve(
     validVertices.set(t, { x: cx, y: cy, radiusMm, zTarget });
   }
 
-  // Extract valid interior medial-axis Voronoi edges
   const medialEdges: Array<[number, number]> = [];
   for (let e = 0; e < halfedges.length; e++) {
     const opp = halfedges[e];
@@ -444,12 +448,18 @@ export function solveMedialAxisVCarve(
     const v2 = validVertices.get(t2);
     if (!v1 || !v2) continue;
 
-    // Filter Voronoi ridges separating adjacent samples on the same smooth boundary edge
+    if (
+      maxRadiusFilterMm !== undefined &&
+      v1.radiusMm > maxRadiusFilterMm &&
+      v2.radiusMm > maxRadiusFilterMm
+    ) {
+      continue;
+    }
+
     const siteA = sites[triangles[e]];
     const siteB = sites[triangles[opp]];
     if (shareSameBoundaryEdge(siteA, siteB)) continue;
 
-    // Ensure midpoint is also strictly inside the region (guards concave bridges / islands)
     const midX = 0.5 * (v1.x + v2.x);
     const midY = 0.5 * (v1.y + v2.y);
     if (!isPointInsidePolygons(midX, midY, polygons)) continue;
@@ -462,7 +472,6 @@ export function solveMedialAxisVCarve(
   const chains = buildMedialChains(medialEdges, validVertices);
   const segments: ToolpathSegment[] = [];
 
-  // Determine deepest medial-axis Z to schedule progressive stepdown passes
   let deepestZ = 0;
   for (const chain of chains) {
     for (const v of chain) {
@@ -470,43 +479,97 @@ export function solveMedialAxisVCarve(
     }
   }
 
-  if (chains.length > 0 && deepestZ < -1e-4) {
-    const passes = Math.max(1, Math.ceil(Math.abs(deepestZ) / stepdownMm));
+  if (chains.length === 0 || deepestZ >= -1e-4) {
+    return segments;
+  }
 
-    for (let pass = 1; pass <= passes; pass++) {
-      const prevFloorZ = pass === 1 ? 0 : Math.max(-maxDepthMm, -(pass - 1) * stepdownMm);
-      const passFloorZ = Math.max(-maxDepthMm, -pass * stepdownMm);
+  const stepdown = Math.max(0.2, stepdownMm);
+  const passes = Math.max(1, Math.ceil(Math.abs(deepestZ) / stepdown));
 
-      for (const chain of chains) {
-        for (let i = 0; i < chain.length - 1; i++) {
-          const a = chain[i];
-          const b = chain[i + 1];
+  for (let pass = 1; pass <= passes; pass++) {
+    const prevFloorZ = pass === 1 ? 0 : Math.max(-maxDepthMm, -(pass - 1) * stepdown);
+    const passFloorZ = Math.max(-maxDepthMm, -pass * stepdown);
 
-          // Skip sub-segments that already reached final target depth in an earlier pass
-          if (pass > 1 && Math.min(a.zTarget, b.zTarget) >= prevFloorZ - 1e-4) {
-            continue;
-          }
+    for (const chain of chains) {
+      for (let i = 0; i < chain.length - 1; i++) {
+        let a = chain[i];
+        let b = chain[i + 1];
 
-          const z1 = Math.max(passFloorZ, a.zTarget);
-          const z2 = Math.max(passFloorZ, b.zTarget);
-          if (z1 >= -1e-5 && z2 >= -1e-5) continue;
-
-          segments.push({
-            type: MOVE_FEED,
-            x1: a.x,
-            y1: a.y,
-            z1,
-            x2: b.x,
-            y2: b.y,
-            z2,
-            feedRate: job.tool.feedRateMmMin,
-          });
+        if (pass > 1 && Math.min(a.zTarget, b.zTarget) >= prevFloorZ - 1e-4) {
+          continue;
         }
+
+        let z1 = Math.max(passFloorZ, a.zTarget);
+        let z2 = Math.max(passFloorZ, b.zTarget);
+        if (z1 >= -1e-5 && z2 >= -1e-5) continue;
+
+        // When filtering corner/thin-stroke ramps, orient shallow -> deep (z1 >= z2)
+        if (maxRadiusFilterMm !== undefined && z1 < z2) {
+          const tmpV = a;
+          a = b;
+          b = tmpV;
+          const tmpZ = z1;
+          z1 = z2;
+          z2 = tmpZ;
+        }
+
+        segments.push({
+          type: MOVE_FEED,
+          x1: a.x,
+          y1: a.y,
+          z1,
+          x2: b.x,
+          y2: b.y,
+          z2,
+          feedRate: feedRateMmMin,
+        });
       }
     }
   }
 
-  // Flat-bottom clearing where medial radius exceeds rMax = |z_max| * tan(theta/2) + d_tip/2
+  return segments;
+}
+
+export interface TwoBitVCarveResult {
+  /** Flat end-mill roughing/floor clearing segments (empty if no clearanceTool or no wide flat region) */
+  clearanceSegments: ToolpathSegment[];
+  /** V-bit medial-axis + remaining corner cleanup segments */
+  vbitSegments: ToolpathSegment[];
+}
+
+/**
+ * Solves two-bit V-carving: bulk flat-bottom clearing with `clearanceTool` (if provided)
+ * plus V-bit medial-axis strokes and rest-corner floor cleanup.
+ */
+export function solveVCarveTwoBit(
+  job: JobConfig,
+  sampleStepMm = DEFAULT_SAMPLE_STEP_MM,
+  clearanceTool?: ToolBit
+): TwoBitVCarveResult {
+  const { paths64, polygons } = normalizeContours(job);
+  if (polygons.length === 0) {
+    return { clearanceSegments: [], vbitSegments: [] };
+  }
+
+  const angleDeg = job.tool.angleDeg ?? 60;
+  const tipDiameterMm = job.tool.tipDiameterMm ?? 0;
+  const maxDepthMm = Math.abs(job.maxCutDepthMm);
+  const stepdownMm = Math.max(0.2, job.tool.stepdownMm);
+  const halfAngleRad = ((angleDeg / 2) * Math.PI) / 180;
+  const tanHalf = Math.tan(halfAngleRad);
+  const rMaxMm = maxDepthMm * tanHalf + tipDiameterMm / 2;
+
+  const vbitSegments = extractMedialAxisFromPaths(
+    paths64,
+    angleDeg,
+    tipDiameterMm,
+    maxDepthMm,
+    stepdownMm,
+    job.tool.feedRateMmMin,
+    sampleStepMm
+  );
+
+  const clearanceSegments: ToolpathSegment[] = [];
   const arcTol = ARC_TOLERANCE_MM * CLIPPER_SCALE;
   const flatRegion = inflatePaths(
     paths64,
@@ -518,39 +581,141 @@ export function solveMedialAxisVCarve(
   );
 
   if (flatRegion.length > 0) {
-    const clearBit = clearanceTool ?? job.clearanceTool ?? job.tool;
-    const clearStepdown = Math.max(0.2, clearBit.stepdownMm);
-    const clearStepover = Math.max(
-      0.25,
-      clearBit.diameterMm * Math.max(0.05, clearBit.stepoverRatio)
-    );
-    const clearPasses = Math.max(1, Math.ceil(maxDepthMm / clearStepdown));
+    const clearBit = clearanceTool ?? job.clearanceTool;
+    const useSeparateFlatBit = Boolean(clearBit && clearBit.id !== job.tool.id);
 
-    // Precompute concentric clearing rings directly from flatRegion
-    const clearRings: Paths64[] = [];
-    for (let k = 0; k < MAX_OFFSET_RINGS; k++) {
-      const ring =
-        k === 0
-          ? flatRegion
-          : inflatePaths(
-              flatRegion,
-              -k * clearStepover * CLIPPER_SCALE,
-              JoinType.Miter,
-              EndType.Polygon,
-              MITER_LIMIT,
-              arcTol
-            );
-      if (ring.length === 0) break;
-      clearRings.push(ring);
-    }
+    if (useSeparateFlatBit && clearBit) {
+      const flatR = clearBit.diameterMm / 2;
+      const flatCenters = inflatePaths(
+        flatRegion,
+        -flatR * CLIPPER_SCALE,
+        JoinType.Miter,
+        EndType.Polygon,
+        MITER_LIMIT,
+        arcTol
+      );
 
-    for (let pass = 1; pass <= clearPasses; pass++) {
-      const z = -Math.min(maxDepthMm, pass * clearStepdown);
-      for (const ring of clearRings) {
-        emitClosedPathsAtZ(ring, z, clearBit.feedRateMmMin, segments);
+      if (flatCenters.length > 0) {
+        const clearStepdown = Math.max(0.2, clearBit.stepdownMm);
+        const clearStepover = Math.max(
+          0.25,
+          clearBit.diameterMm * Math.max(0.05, clearBit.stepoverRatio)
+        );
+        const clearPasses = Math.max(1, Math.ceil(maxDepthMm / clearStepdown));
+
+        const flatRings: Paths64[] = [];
+        for (let k = 0; k < MAX_OFFSET_RINGS; k++) {
+          const ring =
+            k === 0
+              ? flatCenters
+              : inflatePaths(
+                  flatCenters,
+                  -k * clearStepover * CLIPPER_SCALE,
+                  JoinType.Miter,
+                  EndType.Polygon,
+                  MITER_LIMIT,
+                  arcTol
+                );
+          if (ring.length === 0) break;
+          flatRings.push(ring);
+        }
+
+        for (let pass = 1; pass <= clearPasses; pass++) {
+          const z = -Math.min(maxDepthMm, pass * clearStepdown);
+          for (const ring of flatRings) {
+            emitClosedPathsAtZ(ring, z, clearBit.feedRateMmMin, clearanceSegments);
+          }
+        }
+
+        // V-bit rest cleanup for any flat-floor corners unreachable by the larger flat end mill
+        const flatCleared = inflatePaths(
+          flatCenters,
+          Math.max(0, flatR - 0.15) * CLIPPER_SCALE,
+          JoinType.Round,
+          EndType.Polygon,
+          MITER_LIMIT,
+          arcTol
+        );
+        const vbitRestFloor = difference(flatRegion, flatCleared, FillRule.EvenOdd);
+        if (vbitRestFloor.length > 0) {
+          const vStepover = Math.max(
+            0.25,
+            job.tool.diameterMm * Math.max(0.05, job.tool.stepoverRatio)
+          );
+          const vPasses = Math.max(1, Math.ceil(maxDepthMm / stepdownMm));
+          for (let pass = 1; pass <= vPasses; pass++) {
+            const z = -Math.min(maxDepthMm, pass * stepdownMm);
+            for (let k = 0; k < MAX_OFFSET_RINGS; k++) {
+              const r =
+                k === 0
+                  ? vbitRestFloor
+                  : inflatePaths(
+                      vbitRestFloor,
+                      -k * vStepover * CLIPPER_SCALE,
+                      JoinType.Miter,
+                      EndType.Polygon,
+                      MITER_LIMIT,
+                      arcTol
+                    );
+              if (r.length === 0) break;
+              emitClosedPathsAtZ(r, z, job.tool.feedRateMmMin, vbitSegments);
+            }
+          }
+        }
+      }
+    } else {
+      const clearStepdown = Math.max(0.2, job.tool.stepdownMm);
+      const clearStepover = Math.max(
+        0.25,
+        job.tool.diameterMm * Math.max(0.05, job.tool.stepoverRatio)
+      );
+      const clearPasses = Math.max(1, Math.ceil(maxDepthMm / clearStepdown));
+
+      const clearRings: Paths64[] = [];
+      for (let k = 0; k < MAX_OFFSET_RINGS; k++) {
+        const ring =
+          k === 0
+            ? flatRegion
+            : inflatePaths(
+                flatRegion,
+                -k * clearStepover * CLIPPER_SCALE,
+                JoinType.Miter,
+                EndType.Polygon,
+                MITER_LIMIT,
+                arcTol
+              );
+        if (ring.length === 0) break;
+        clearRings.push(ring);
+      }
+
+      for (let pass = 1; pass <= clearPasses; pass++) {
+        const z = -Math.min(maxDepthMm, pass * clearStepdown);
+        for (const ring of clearRings) {
+          emitClosedPathsAtZ(ring, z, job.tool.feedRateMmMin, vbitSegments);
+        }
       }
     }
   }
 
-  return segments;
+  return { clearanceSegments, vbitSegments };
+}
+
+/**
+ * Solves medial-axis V-carving using `d3-delaunay` Voronoi extraction,
+ * variable V-bit depth math, multi-pass hardwood stepdowns, and `clipper2-ts`
+ * flat-bottom clearing where stroke width exceeds `maxCutDepthMm`.
+ *
+ * Pure TypeScript — zero DOM, React, or Three.js dependencies.
+ */
+export function solveMedialAxisVCarve(
+  job: JobConfig,
+  sampleStepMm = DEFAULT_SAMPLE_STEP_MM,
+  clearanceTool?: ToolBit
+): ToolpathSegment[] {
+  const { clearanceSegments, vbitSegments } = solveVCarveTwoBit(
+    job,
+    sampleStepMm,
+    clearanceTool
+  );
+  return [...clearanceSegments, ...vbitSegments];
 }

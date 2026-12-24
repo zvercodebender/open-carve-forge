@@ -4,15 +4,16 @@ import {
   getWorkOriginOffsetMm,
   SolvedOperationStep,
 } from './post/grbl';
-import { solvePrismaticInlay } from './solvers/inlay';
+import { solvePrismaticInlay, solvePrismaticInlayTwoBit } from './solvers/inlay';
 import { solvePocket } from './solvers/pocket';
 import { solveRelief } from './solvers/relief';
-import { solveMedialAxisVCarve } from './solvers/vcarve';
+import { solveMedialAxisVCarve, solveVCarveTwoBit } from './solvers/vcarve';
 import { buildStepFilename, createJobForStep } from './templates';
 import {
   JobConfig,
   MOVE_FEED,
   MOVE_RAPID,
+  OperationStep,
   PerStepToolpathFile,
   ToolpathResult,
   ToolpathSegment,
@@ -140,6 +141,15 @@ function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): To
   return out;
 }
 
+function estimateSegmentsSeconds(segments: ToolpathSegment[]): number {
+  let total = 0;
+  for (const seg of segments) {
+    const dist = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1, seg.z2 - seg.z1);
+    total += (dist / Math.max(1, seg.feedRate)) * 60;
+  }
+  return total;
+}
+
 function packSegments(segments: ToolpathSegment[]): {
   vertexBuffer: Float32Array;
   moveTypeBuffer: Uint8Array;
@@ -147,7 +157,6 @@ function packSegments(segments: ToolpathSegment[]): {
 } {
   const vertexBuffer = new Float32Array(segments.length * 6);
   const moveTypeBuffer = new Uint8Array(segments.length);
-  let totalSeconds = 0;
 
   segments.forEach((seg, idx) => {
     const offset = idx * 6;
@@ -158,65 +167,127 @@ function packSegments(segments: ToolpathSegment[]): {
     vertexBuffer[offset + 4] = seg.y2;
     vertexBuffer[offset + 5] = seg.z2;
     moveTypeBuffer[idx] = seg.type;
-
-    const dist = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1, seg.z2 - seg.z1);
-    totalSeconds += (dist / Math.max(1, seg.feedRate)) * 60;
   });
 
-  return { vertexBuffer, moveTypeBuffer, estimatedSeconds: totalSeconds };
+  return {
+    vertexBuffer,
+    moveTypeBuffer,
+    estimatedSeconds: estimateSegmentsSeconds(segments),
+  };
+}
+
+function buildMultiStepResult(
+  baseJob: JobConfig,
+  solvedSteps: SolvedOperationStep[]
+): ToolpathResult {
+  const stepFiles: PerStepToolpathFile[] = [];
+  const allSegments: ToolpathSegment[] = [];
+
+  solvedSteps.forEach(({ step, job: stepJob, segments }, idx) => {
+    const stepGcode = emitGrblGcode(stepJob, segments);
+    stepFiles.push({
+      stepId: step.id,
+      stepName: step.name,
+      toolId: step.tool.id,
+      toolName: step.tool.name,
+      mode: step.mode,
+      filename: buildStepFilename(idx, step),
+      segments,
+      gcode: stepGcode,
+      estimatedSeconds: estimateSegmentsSeconds(segments),
+    });
+    allSegments.push(...segments);
+  });
+
+  const packed = packSegments(allSegments);
+  const combinedGcode =
+    baseJob.multiToolOutputMode === 'separate' && stepFiles.length > 0
+      ? stepFiles[0].gcode
+      : emitMultiStepGrblGcode(baseJob, solvedSteps);
+
+  return {
+    segments: allSegments,
+    vertexBuffer: packed.vertexBuffer,
+    moveTypeBuffer: packed.moveTypeBuffer,
+    gcode: combinedGcode,
+    estimatedSeconds: packed.estimatedSeconds,
+    stepFiles,
+  };
 }
 
 /**
  * Main CAM pipeline entry point.
- * Dispatches single-operation jobs or ordered multi-operation template stacks
- * (`job.operations`), injects explicit safe-Z rapid transitions, packs transferable
- * TypedArrays for Three.js, and emits deterministic GRBL 1.1+ G-code.
+ * Dispatches single-operation jobs, two-bit V-carve/inlay cleanup jobs (flat clearance bit + V-bit),
+ * or ordered multi-operation template stacks (`job.operations`), injects explicit safe-Z rapid
+ * transitions, packs transferable TypedArrays for Three.js, and emits deterministic GRBL 1.1+ G-code.
  */
 export function computeJob(job: JobConfig): ToolpathResult {
   const enabledOps = job.operations?.filter((s) => s.enabled !== false) ?? [];
 
   if (enabledOps.length > 0) {
-    const solvedSteps: SolvedOperationStep[] = [];
-    const stepFiles: PerStepToolpathFile[] = [];
-    const allSegments: ToolpathSegment[] = [];
-
-    enabledOps.forEach((step, idx) => {
+    const solvedSteps: SolvedOperationStep[] = enabledOps.map((step) => {
       const stepJob = createJobForStep(job, step);
       const stepSegments = withSafeTransitions(stepJob, dispatchSolver(stepJob));
-      const stepGcode = emitGrblGcode(stepJob, stepSegments);
-      const stepEstSeconds = stepSegments.reduce((acc, seg) => {
-        const dist = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1, seg.z2 - seg.z1);
-        return acc + (dist / Math.max(1, seg.feedRate)) * 60;
-      }, 0);
-
-      solvedSteps.push({ step, job: stepJob, segments: stepSegments });
-      stepFiles.push({
-        stepId: step.id,
-        stepName: step.name,
-        toolId: step.tool.id,
-        toolName: step.tool.name,
-        mode: step.mode,
-        filename: buildStepFilename(idx, step),
-        segments: stepSegments,
-        gcode: stepGcode,
-        estimatedSeconds: stepEstSeconds,
-      });
-      allSegments.push(...stepSegments);
+      return { step, job: stepJob, segments: stepSegments };
     });
+    return buildMultiStepResult(job, solvedSteps);
+  }
 
-    const packed = packSegments(allSegments);
-    const combinedGcode =
-      job.multiToolOutputMode === 'separate' && stepFiles.length > 0
-        ? stepFiles[0].gcode
-        : emitMultiStepGrblGcode(job, solvedSteps);
+  // Two-bit roughing/cleanup export for inlays and V-carving when a flat clearance bit is configured
+  const isTwoBitEligible =
+    (job.mode === 'inlay_female_pocket' ||
+      job.mode === 'inlay_male_plug' ||
+      job.mode === 'vcarve') &&
+    Boolean(job.clearanceTool && job.clearanceTool.id !== job.tool.id);
 
+  if (isTwoBitEligible && job.clearanceTool) {
+    const twoBit =
+      job.mode === 'vcarve'
+        ? solveVCarveTwoBit(job, undefined, job.clearanceTool)
+        : solvePrismaticInlayTwoBit(job, job.clearanceTool);
+
+    if (twoBit.clearanceSegments.length > 0) {
+      const clearanceJob: JobConfig = {
+        ...job,
+        tool: job.clearanceTool,
+      };
+      const clearanceStep: OperationStep = {
+        id: 'two-bit-clearance',
+        name: 'Flat Clearance Roughing',
+        mode: job.mode,
+        tool: job.clearanceTool,
+      };
+      const vbitStep: OperationStep = {
+        id: 'two-bit-vbit',
+        name: job.mode === 'vcarve' ? 'V-Bit Carve & Cleanup' : 'V-Bit Prismatic Inlay & Cleanup',
+        mode: job.mode,
+        tool: job.tool,
+      };
+
+      const solvedSteps: SolvedOperationStep[] = [
+        {
+          step: clearanceStep,
+          job: clearanceJob,
+          segments: withSafeTransitions(clearanceJob, twoBit.clearanceSegments),
+        },
+        {
+          step: vbitStep,
+          job,
+          segments: withSafeTransitions(job, twoBit.vbitSegments),
+        },
+      ];
+      return buildMultiStepResult(job, solvedSteps);
+    }
+
+    // Clearance bit could not fit inside narrow geometry -> fall through with V-bit only
+    const segments = withSafeTransitions(job, twoBit.vbitSegments);
+    const packed = packSegments(segments);
     return {
-      segments: allSegments,
+      segments,
       vertexBuffer: packed.vertexBuffer,
       moveTypeBuffer: packed.moveTypeBuffer,
-      gcode: combinedGcode,
+      gcode: emitGrblGcode(job, segments),
       estimatedSeconds: packed.estimatedSeconds,
-      stepFiles,
     };
   }
 

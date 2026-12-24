@@ -24,7 +24,7 @@ const INITIAL_JOB: JobConfig = {
   stockThicknessMm: 19,
   safeZMm: 5,
   maxCutDepthMm: 6,
-  origin: 'bottom_left',
+  origin: 'center',
   tool: DEFAULT_TOOLS[0],
   mode: 'inlay_female_pocket',
   inlay: {

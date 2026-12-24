@@ -85,11 +85,14 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
   if (includeSimulation) {
     const batches: ToolSegmentBatch[] =
-      result.stepFiles && job.operations
+      result.stepFiles && result.stepFiles.length > 0
         ? result.stepFiles.map((sf) => {
-            const stepTool =
-              job.operations!.find((op) => op.id === sf.stepId)?.tool ?? job.tool;
-            return { tool: stepTool, segments: sf.segments };
+            const fromOp = job.operations?.find((op) => op.id === sf.stepId)?.tool;
+            const fromClearance =
+              job.clearanceTool && sf.toolId === job.clearanceTool.id
+                ? job.clearanceTool
+                : undefined;
+            return { tool: fromOp ?? fromClearance ?? job.tool, segments: sf.segments };
           })
         : [{ tool: job.tool, segments: result.segments }];
 

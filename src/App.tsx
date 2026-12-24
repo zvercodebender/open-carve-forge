@@ -4,6 +4,7 @@ import {
   MultiToolOutputMode,
   OperationMode,
   PerStepToolpathFile,
+  PlugBorderShape,
   ReliefParams,
   ToolType,
   WorkOrigin,
@@ -280,7 +281,7 @@ export function App() {
           <label className="flex justify-between items-center text-xs text-slate-300 pt-0.5">
             <span>Work Origin (X0, Y0)</span>
             <select
-              value={job.origin ?? 'bottom_left'}
+              value={job.origin ?? 'center'}
               onChange={(e) => setJob({ ...job, origin: e.target.value as WorkOrigin })}
               className="rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
             >
@@ -689,7 +690,7 @@ export function App() {
               </div>
             )}
 
-            {/* Prismatic Inlay Allowances */}
+            {/* Prismatic Inlay Allowances + Medial Axis + Plug Border + Two-Bit Cleanup */}
             {job.mode.startsWith('inlay_') && job.inlay && (
               <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
                 <div className="text-xs font-medium text-sky-400">Prismatic Inlay Allowances</div>
@@ -754,13 +755,110 @@ export function App() {
                     <option value="y">Y</option>
                   </select>
                 </label>
+                <label className="flex justify-between items-center text-xs text-slate-300">
+                  <span>Medial-Axis Corner Ramps</span>
+                  <input
+                    type="checkbox"
+                    checked={job.inlay.useMedialAxis !== false}
+                    onChange={(e) =>
+                      setJob({
+                        ...job,
+                        inlay: { ...job.inlay!, useMedialAxis: e.target.checked },
+                      })
+                    }
+                  />
+                </label>
+                {job.mode === 'inlay_male_plug' && (
+                  <>
+                    <label className="flex justify-between items-center text-xs text-slate-300">
+                      <span>Plug Relief Border</span>
+                      <select
+                        value={job.inlay.plugBorderShape ?? 'none'}
+                        onChange={(e) =>
+                          setJob({
+                            ...job,
+                            inlay: {
+                              ...job.inlay!,
+                              plugBorderShape: e.target.value as PlugBorderShape,
+                            },
+                          })
+                        }
+                        className="w-28 rounded bg-slate-800 px-1.5 py-0.5 text-xs"
+                      >
+                        <option value="none">Contour Trench</option>
+                        <option value="box">Bounding Box</option>
+                        <option value="circle">Bounding Circle</option>
+                      </select>
+                    </label>
+                    <label className="flex justify-between text-xs text-slate-300">
+                      <span>Border Margin ({uLabel})</span>
+                      <input
+                        type="number"
+                        step={fineStep}
+                        value={toDisp(
+                          job.inlay.plugBorderMarginMm ?? Math.max(job.tool.diameterMm, 6.0)
+                        )}
+                        onChange={(e) =>
+                          setJob({
+                            ...job,
+                            inlay: {
+                              ...job.inlay!,
+                              plugBorderMarginMm: fromDisp(e.target.value, 1.0),
+                            },
+                          })
+                        }
+                        className="w-20 rounded bg-slate-800 px-1.5 py-0.5 text-right"
+                      />
+                    </label>
+                  </>
+                )}
+                <div className="pt-1 border-t border-slate-800 space-y-1">
+                  <div className="text-[11px] font-medium text-emerald-400">
+                    Two-Bit Flat Cleanup Bit
+                  </div>
+                  <select
+                    value={job.clearanceTool?.id ?? ''}
+                    onChange={(e) => {
+                      const selected = tools.find((t) => t.id === e.target.value);
+                      setJob({ ...job, clearanceTool: selected ? { ...selected } : undefined });
+                    }}
+                    className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
+                  >
+                    <option value="">None (V-Bit Only)</option>
+                    {tools
+                      .filter((t) => t.type === 'endmill' || t.type === 'surfacing')
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
               </div>
             )}
           </>
         )}
 
-        {/* Footer: Stats, G-code Preview, Export */}
+        {/* Footer: Stats, Per-Tool Downloads, G-code Preview, Export */}
         <div className="mt-auto space-y-2 border-t border-slate-800 pt-3">
+          {stepFiles.length > 1 && (
+            <div className="space-y-1 rounded border border-slate-800 bg-slate-950/60 p-2">
+              <div className="text-[11px] font-medium text-slate-400">
+                Separate Per-Tool Files (.nc)
+              </div>
+              {stepFiles.map((sf) => (
+                <button
+                  key={sf.stepId}
+                  type="button"
+                  onClick={() => downloadTextFile(sf.filename, sf.gcode)}
+                  className="w-full flex items-center justify-between gap-2 rounded bg-slate-800/80 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200 transition"
+                >
+                  <span className="truncate">{sf.stepName}</span>
+                  <Download className="h-3 w-3 shrink-0 text-sky-400" />
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span className="flex items-center gap-1">
               <Play className="h-3.5 w-3.5 text-emerald-400" /> Est. Runtime
@@ -798,7 +896,7 @@ export function App() {
           stockHeightMm={job.stockHeightMm}
           stockThicknessMm={job.stockThicknessMm}
           maxCutDepthMm={job.maxCutDepthMm}
-          origin={job.origin ?? 'bottom_left'}
+          origin={job.origin ?? 'center'}
           contours={job.contours}
           vertexBuffer={vertexBuffer}
           moveTypeBuffer={moveTypeBuffer}
@@ -811,7 +909,7 @@ export function App() {
           <div className="absolute bottom-14 left-4 right-4 max-h-72 flex flex-col rounded-lg border border-slate-700 bg-slate-950/95 backdrop-blur shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5 text-xs text-slate-300">
               <span className="font-semibold">
-                GRBL 1.1 Preview ({gcodeLineCount} lines · Origin: {job.origin ?? 'bottom_left'})
+                GRBL 1.1 Preview ({gcodeLineCount} lines · Origin: {job.origin ?? 'center'})
               </span>
               <button
                 type="button"

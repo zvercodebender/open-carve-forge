@@ -4,6 +4,7 @@ import { getWorkOriginOffsetMm } from '../src/cam/post/grbl';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
 import { simulateStockCarving } from '../src/cam/simulation';
 import { JobConfig, MOVE_FEED, MOVE_RAPID } from '../src/cam/types';
+import { useProjectStore } from '../src/store/projectStore';
 import { displayToMm, mmToDisplay } from '../src/utils/units';
 
 describe('Work Origin, Safe Rapid Buffers, Stock Simulation & Display Units', () => {
@@ -105,6 +106,10 @@ describe('Work Origin, Safe Rapid Buffers, Stock Simulation & Display Units', ()
     expect(minSimulatedZ).toBeLessThan(-2.0);
     expect(minSimulatedZ).toBeGreaterThanOrEqual(-5.001);
     expect(vSim.heights[cornerIdx]).toBeCloseTo(0.0, 4);
+  });
+
+  it('defaults Work Origin to center in projectStore', () => {
+    expect(useProjectStore.getState().job.origin).toBe('center');
   });
 
   it('converts mm <-> in display units accurately without drifting internal mm values', () => {

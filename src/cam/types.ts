@@ -34,11 +34,19 @@ export type OperationMode =
   | 'profile'
   | 'relief';
 
+export type PlugBorderShape = 'none' | 'box' | 'circle';
+
 export interface InlayParams {
   inlayDepthMm: number;
   glueGapMm: number;
   topAirGapMm: number;
   mirrorAxis: 'x' | 'y';
+  /** Optional F-Engrave-style outer frame carved around the proud male plug */
+  plugBorderShape?: PlugBorderShape;
+  /** Margin (mm) outside the expanded male plug for the relief trench or border */
+  plugBorderMarginMm?: number;
+  /** Enable medial-axis thin-stroke tapering and sharp-corner ramping (default: true) */
+  useMedialAxis?: boolean;
 }
 
 export interface HoldingTabParams {
