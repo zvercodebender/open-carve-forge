@@ -1,5 +1,7 @@
 import {
   Box,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Columns2,
   Download,
@@ -52,6 +54,21 @@ function downloadTextFile(filename: string, content: string): void {
   URL.revokeObjectURL(url);
 }
 
+function isToolRecommendedForMode(toolType: ToolType, mode: OperationMode): boolean {
+  switch (mode) {
+    case 'vcarve':
+    case 'inlay_female_pocket':
+    case 'inlay_male_plug':
+      return toolType === 'vbit';
+    case 'pocket':
+      return toolType === 'endmill' || toolType === 'surfacing';
+    case 'profile':
+      return toolType === 'endmill';
+    case 'relief':
+      return toolType === 'tapered_ballnose' || toolType === 'endmill';
+  }
+}
+
 export function App() {
   const {
     job,
@@ -89,6 +106,8 @@ export function App() {
   const [showHeightmapLoader, setShowHeightmapLoader] = useState(false);
   const [lastHeightmapMeta, setLastHeightmapMeta] = useState<HeightmapMetadata | null>(null);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
+  const [stockCollapsed, setStockCollapsed] = useState(false);
+  const [toolCollapsed, setToolCollapsed] = useState(false);
 
   const appendImportsRef = useRef(appendImports);
   appendImportsRef.current = appendImports;
@@ -386,6 +405,20 @@ export function App() {
       (job.profileTabs.tabCount > 0 || (job.profileTabs.manualTabs?.length ?? 0) > 0)
   );
   const hasMultiOpStack = Boolean(job.operations && job.operations.length > 0);
+  const activeModes: OperationMode[] = hasMultiOpStack
+    ? job.operations!.filter((op) => op.enabled !== false).map((op) => op.mode)
+    : [job.mode];
+  const isSingleInlay = !hasMultiOpStack && job.mode.startsWith('inlay_');
+  const usesVectors = activeModes.some((m) => m !== 'relief');
+  const usesArcFitting = activeModes.some((m) => m !== 'relief');
+  const usesHelicalEntry = activeModes.some((m) => m === 'pocket' || m === 'profile');
+  const showStockMaxDepth = !hasMultiOpStack && !isSingleInlay;
+  const showStepover = job.mode !== 'profile';
+
+  const recommendedTools = tools.filter((t) => isToolRecommendedForMode(t.type, job.mode));
+  const otherTools = tools.filter((t) => !isToolRecommendedForMode(t.type, job.mode));
+  const isCurrentToolRecommended = isToolRecommendedForMode(job.tool.type, job.mode);
+
   const visibleContours = useMemo(
     () => getVisibleContours(job.contours, job.layers),
     [job.contours, job.layers]
@@ -429,7 +462,7 @@ export function App() {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-              Geometry Input
+              2D Vectors
             </label>
             <label className="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer">
               <input
@@ -461,7 +494,7 @@ export function App() {
             onChange={handleFontFileChange}
             className="hidden"
           />
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
               onClick={() => {
@@ -469,7 +502,7 @@ export function App() {
                 setShowBitmapTracer(false);
                 setShowHeightmapLoader(false);
               }}
-              className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
+              className={`flex items-center justify-center gap-1 rounded border px-1.5 py-1.5 text-xs font-medium transition ${
                 showTextEditor
                   ? 'bg-sky-600/30 border-sky-500 text-sky-200'
                   : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'
@@ -481,7 +514,7 @@ export function App() {
             <button
               type="button"
               onClick={handleImportSvgClick}
-              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-2 text-xs font-medium text-slate-100 transition"
+              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1.5 text-xs font-medium text-slate-100 transition"
             >
               <Upload className="h-3.5 w-3.5 text-sky-400" />
               SVG
@@ -489,14 +522,12 @@ export function App() {
             <button
               type="button"
               onClick={() => dxfInputRef.current?.click()}
-              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-2 text-xs font-medium text-slate-100 transition"
+              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1.5 text-xs font-medium text-slate-100 transition"
               title="Import ASCII .dxf CAD vector drawing"
             >
               <FileCode2 className="h-3.5 w-3.5 text-amber-400" />
               DXF
             </button>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => {
@@ -504,7 +535,7 @@ export function App() {
                 setShowTextEditor(false);
                 setShowHeightmapLoader(false);
               }}
-              className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
+              className={`flex items-center justify-center gap-1 rounded border px-1.5 py-1.5 text-xs font-medium transition ${
                 showBitmapTracer
                   ? 'bg-emerald-600/30 border-emerald-500 text-emerald-200'
                   : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'
@@ -514,29 +545,36 @@ export function App() {
               <ImageIcon className="h-3.5 w-3.5 text-emerald-400" />
               Trace
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowHeightmapLoader((v) => !v);
-                setShowTextEditor(false);
-                setShowBitmapTracer(false);
-              }}
-              className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
-                showHeightmapLoader
-                  ? 'bg-amber-600/30 border-amber-500 text-amber-200'
-                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'
-              }`}
-              title="Load 16-bit grayscale PNG or 16/32-bit TIFF heightmap directly for 3D relief carving"
-            >
-              <Mountain className="h-3.5 w-3.5 text-amber-400" />
-              16-bit
-            </button>
-            <StlHeightmapLoader
-              stockWidthMm={job.stockWidthMm}
-              stockHeightMm={job.stockHeightMm}
-              reliefDepthMm={job.maxCutDepthMm}
-              onHeightmapLoaded={(grid) => setHeightmap(grid)}
-            />
+          </div>
+          <div className="space-y-1">
+            <span className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+              3D Relief Input
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHeightmapLoader((v) => !v);
+                  setShowTextEditor(false);
+                  setShowBitmapTracer(false);
+                }}
+                className={`flex items-center justify-center gap-1 rounded border px-2 py-1.5 text-xs font-medium transition ${
+                  showHeightmapLoader
+                    ? 'bg-amber-600/30 border-amber-500 text-amber-200'
+                    : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'
+                }`}
+                title="Load 16-bit grayscale PNG or 16/32-bit TIFF heightmap directly for 3D relief carving"
+              >
+                <Mountain className="h-3.5 w-3.5 text-amber-400" />
+                16-bit PNG/TIFF
+              </button>
+              <StlHeightmapLoader
+                stockWidthMm={job.stockWidthMm}
+                stockHeightMm={job.stockHeightMm}
+                reliefDepthMm={job.maxCutDepthMm}
+                onHeightmapLoaded={(grid) => setHeightmap(grid)}
+              />
+            </div>
           </div>
           {importStatus && <p className="text-xs text-slate-400 truncate">{importStatus}</p>}
 
@@ -705,111 +743,144 @@ export function App() {
 
         {/* Stock & Machine Setup */}
         <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
-            <Sliders className="h-3.5 w-3.5 text-sky-400" />
-            Stock &amp; Machine ({uLabel})
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <label className="block text-[11px] text-slate-400">
-              <span>Width</span>
-              <input
-                type="number"
-                step={lenStep}
-                value={toDisp(job.stockWidthMm)}
-                onChange={(e) => setJob({ ...job, stockWidthMm: fromDisp(e.target.value, 5) })}
-                className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-              />
-            </label>
-            <label className="block text-[11px] text-slate-400">
-              <span>Height</span>
-              <input
-                type="number"
-                step={lenStep}
-                value={toDisp(job.stockHeightMm)}
-                onChange={(e) => setJob({ ...job, stockHeightMm: fromDisp(e.target.value, 5) })}
-                className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-              />
-            </label>
-            <label className="block text-[11px] text-slate-400">
-              <span>Thick</span>
-              <input
-                type="number"
-                step={lenStep}
-                value={toDisp(job.stockThicknessMm)}
-                onChange={(e) => setJob({ ...job, stockThicknessMm: fromDisp(e.target.value, 1) })}
-                className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-              />
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block text-[11px] text-slate-400">
-              <span>Safe Z ({uLabel})</span>
-              <input
-                type="number"
-                step={fineStep}
-                value={toDisp(job.safeZMm)}
-                onChange={(e) => setJob({ ...job, safeZMm: fromDisp(e.target.value, 0.5) })}
-                className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-              />
-            </label>
-            <label className="block text-[11px] text-slate-400">
-              <span>Max Depth ({uLabel})</span>
-              <input
-                type="number"
-                step={fineStep}
-                value={toDisp(job.maxCutDepthMm)}
-                onChange={(e) => setJob({ ...job, maxCutDepthMm: fromDisp(e.target.value, 0.1) })}
-                className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-              />
-            </label>
-          </div>
-          <label className="flex justify-between items-center text-xs text-slate-300 pt-0.5">
-            <span>Work Origin (X0, Y0)</span>
-            <select
-              value={job.origin ?? 'center'}
-              onChange={(e) => setJob({ ...job, origin: e.target.value as WorkOrigin })}
-              className="rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
-            >
-              <option value="bottom_left">Bottom-Left</option>
-              <option value="center">Center</option>
-              <option value="top_left">Top-Left</option>
-              <option value="bottom_right">Bottom-Right</option>
-              <option value="top_right">Top-Right</option>
-            </select>
-          </label>
-          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800">
-            <label
-              className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
-              title="Compress curved G1 chains into tangent G2/G3 circular arcs to shrink .nc files and smooth hardwood cuts"
-            >
-              <span>G2/G3 Arcs</span>
-              <input
-                type="checkbox"
-                checked={job.arcFitting?.enabled !== false}
-                onChange={(e) =>
-                  setJob({
-                    ...job,
-                    arcFitting: { ...job.arcFitting, enabled: e.target.checked },
-                  })
-                }
-              />
-            </label>
-            <label
-              className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
-              title="Use 3D helical G2/G3 ramp entries for circular pockets and tight plunge zones"
-            >
-              <span>Helical Entry</span>
-              <input
-                type="checkbox"
-                checked={job.helicalEntry !== false}
-                onChange={(e) => setJob({ ...job, helicalEntry: e.target.checked })}
-              />
-            </label>
-          </div>
+          <button
+            type="button"
+            onClick={() => setStockCollapsed((v) => !v)}
+            className="w-full flex items-center justify-between text-xs font-medium text-slate-200 hover:text-white"
+          >
+            <span className="flex items-center gap-1.5">
+              {stockCollapsed ? (
+                <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              )}
+              <Sliders className="h-3.5 w-3.5 text-sky-400" />
+              Stock &amp; Machine ({uLabel})
+            </span>
+            {stockCollapsed && (
+              <span className="font-mono text-[10px] text-slate-400">
+                {toDisp(job.stockWidthMm)}×{toDisp(job.stockHeightMm)}×{toDisp(job.stockThicknessMm)}
+              </span>
+            )}
+          </button>
+
+          {!stockCollapsed && (
+            <>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block text-[11px] text-slate-400">
+                  <span>Width</span>
+                  <input
+                    type="number"
+                    step={lenStep}
+                    value={toDisp(job.stockWidthMm)}
+                    onChange={(e) => setJob({ ...job, stockWidthMm: fromDisp(e.target.value, 5) })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+                <label className="block text-[11px] text-slate-400">
+                  <span>Height</span>
+                  <input
+                    type="number"
+                    step={lenStep}
+                    value={toDisp(job.stockHeightMm)}
+                    onChange={(e) => setJob({ ...job, stockHeightMm: fromDisp(e.target.value, 5) })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+                <label className="block text-[11px] text-slate-400">
+                  <span>Thick</span>
+                  <input
+                    type="number"
+                    step={lenStep}
+                    value={toDisp(job.stockThicknessMm)}
+                    onChange={(e) => setJob({ ...job, stockThicknessMm: fromDisp(e.target.value, 1) })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+              </div>
+              <div className={`grid ${showStockMaxDepth ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                <label className="block text-[11px] text-slate-400">
+                  <span>Safe Z ({uLabel})</span>
+                  <input
+                    type="number"
+                    step={fineStep}
+                    value={toDisp(job.safeZMm)}
+                    onChange={(e) => setJob({ ...job, safeZMm: fromDisp(e.target.value, 0.5) })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+                {showStockMaxDepth && (
+                  <label className="block text-[11px] text-slate-400">
+                    <span>Max Depth ({uLabel})</span>
+                    <input
+                      type="number"
+                      step={fineStep}
+                      value={toDisp(job.maxCutDepthMm)}
+                      onChange={(e) => setJob({ ...job, maxCutDepthMm: fromDisp(e.target.value, 0.1) })}
+                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                    />
+                  </label>
+                )}
+              </div>
+              <label className="flex justify-between items-center text-xs text-slate-300 pt-0.5">
+                <span>Work Origin (X0, Y0)</span>
+                <select
+                  value={job.origin ?? 'center'}
+                  onChange={(e) => setJob({ ...job, origin: e.target.value as WorkOrigin })}
+                  className="rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
+                >
+                  <option value="bottom_left">Bottom-Left</option>
+                  <option value="center">Center</option>
+                  <option value="top_left">Top-Left</option>
+                  <option value="bottom_right">Bottom-Right</option>
+                  <option value="top_right">Top-Right</option>
+                </select>
+              </label>
+              {(usesArcFitting || usesHelicalEntry) && (
+                <div
+                  className={`grid ${
+                    usesArcFitting && usesHelicalEntry ? 'grid-cols-2' : 'grid-cols-1'
+                  } gap-2 pt-1 border-t border-slate-800`}
+                >
+                  {usesArcFitting && (
+                    <label
+                      className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
+                      title="Compress curved G1 chains into tangent G2/G3 circular arcs to shrink .nc files and smooth hardwood cuts"
+                    >
+                      <span>G2/G3 Arcs</span>
+                      <input
+                        type="checkbox"
+                        checked={job.arcFitting?.enabled !== false}
+                        onChange={(e) =>
+                          setJob({
+                            ...job,
+                            arcFitting: { ...job.arcFitting, enabled: e.target.checked },
+                          })
+                        }
+                      />
+                    </label>
+                  )}
+                  {usesHelicalEntry && (
+                    <label
+                      className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
+                      title="Use 3D helical G2/G3 ramp entries for circular pockets and tight plunge zones"
+                    >
+                      <span>Helical Entry</span>
+                      <input
+                        type="checkbox"
+                        checked={job.helicalEntry !== false}
+                        onChange={(e) => setJob({ ...job, helicalEntry: e.target.checked })}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+            </>
+          )}
         </div>
 
-        {/* Layers & Contours Visibility / Grouping */}
-        <LayersPanel />
+        {/* Layers & Contours Visibility / Grouping (2D/2.5D modes only) */}
+        {usesVectors && <LayersPanel />}
 
         {/* Multi-Op Stack & Per-Operation Contour Subset Assignment */}
         <OperationsStackPanel stepCount={stepFiles.length} />
@@ -837,141 +908,192 @@ export function App() {
 
             {/* Full Tool Editor */}
             <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
-                <Wrench className="h-3.5 w-3.5 text-sky-400" />
-                Tool Geometry &amp; Feeds
-              </div>
-              <select
-                value={job.tool.id}
-                onChange={(e) => {
-                  const selected = tools.find((t) => t.id === e.target.value);
-                  if (selected) setJob({ ...job, tool: { ...selected } });
-                }}
-                className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
+              <button
+                type="button"
+                onClick={() => setToolCollapsed((v) => !v)}
+                className="w-full flex items-center justify-between text-xs font-medium text-slate-200 hover:text-white"
               >
-                {tools.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                <span className="flex items-center gap-1.5">
+                  {toolCollapsed ? (
+                    <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                  )}
+                  <Wrench className="h-3.5 w-3.5 text-sky-400" />
+                  Tool Geometry &amp; Feeds
+                </span>
+                {toolCollapsed && (
+                  <span className="truncate max-w-[130px] text-[10px] text-slate-400">
+                    {job.tool.name}
+                  </span>
+                )}
+              </button>
 
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block text-[11px] text-slate-400">
-                  <span>Bit Type</span>
+              {!toolCollapsed && (
+                <>
                   <select
-                    value={job.tool.type}
-                    onChange={(e) => updateTool({ type: e.target.value as ToolType })}
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
+                    value={job.tool.id}
+                    onChange={(e) => {
+                      const selected = tools.find((t) => t.id === e.target.value);
+                      if (selected) setJob({ ...job, tool: { ...selected } });
+                    }}
+                    className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
                   >
-                    <option value="vbit">V-Bit</option>
-                    <option value="endmill">End Mill</option>
-                    <option value="tapered_ballnose">Tapered Ball</option>
-                    <option value="surfacing">Surfacing</option>
+                    {recommendedTools.length > 0 && (
+                      <optgroup label="Recommended for this mode">
+                        {recommendedTools.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {otherTools.length > 0 && (
+                      <optgroup label="Other Tools">
+                        {otherTools.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
-                </label>
-                <label className="block text-[11px] text-slate-400">
-                  <span>Diameter ({uLabel})</span>
-                  <input
-                    type="number"
-                    step={fineStep}
-                    value={toDisp(job.tool.diameterMm)}
-                    onChange={(e) => updateTool({ diameterMm: fromDisp(e.target.value, 0.2) })}
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                  />
-                </label>
-              </div>
 
-              {isVOrTapered && (
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block text-[11px] text-slate-400">
-                    <span>Angle (°)</span>
-                    <input
-                      type="number"
-                      step="1"
-                      value={job.tool.angleDeg ?? 60}
-                      onChange={(e) =>
-                        updateTool({ angleDeg: Math.max(1, Number(e.target.value) || 60) })
-                      }
-                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                    />
-                  </label>
-                  <label className="block text-[11px] text-slate-400">
-                    <span>Tip Dia ({uLabel})</span>
-                    <input
-                      type="number"
-                      step={fineStep}
-                      value={toDisp(job.tool.tipDiameterMm ?? 0.1)}
-                      onChange={(e) => updateTool({ tipDiameterMm: fromDisp(e.target.value, 0) })}
-                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                    />
-                  </label>
-                </div>
+                  {!isCurrentToolRecommended && recommendedTools[0] && (
+                    <div className="flex items-center justify-between gap-2 rounded border border-amber-800/60 bg-amber-950/40 px-2 py-1 text-[10px] text-amber-200">
+                      <span className="truncate">
+                        Tip: {recommendedTools[0].name} fits this mode better
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setJob({ ...job, tool: { ...recommendedTools[0] } })}
+                        className="shrink-0 rounded bg-amber-700/70 hover:bg-amber-600 px-1.5 py-0.5 font-medium text-white"
+                      >
+                        Switch
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-[11px] text-slate-400">
+                      <span>Bit Type</span>
+                      <select
+                        value={job.tool.type}
+                        onChange={(e) => updateTool({ type: e.target.value as ToolType })}
+                        className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
+                      >
+                        <option value="vbit">V-Bit</option>
+                        <option value="endmill">End Mill</option>
+                        <option value="tapered_ballnose">Tapered Ball</option>
+                        <option value="surfacing">Surfacing</option>
+                      </select>
+                    </label>
+                    <label className="block text-[11px] text-slate-400">
+                      <span>Diameter ({uLabel})</span>
+                      <input
+                        type="number"
+                        step={fineStep}
+                        value={toDisp(job.tool.diameterMm)}
+                        onChange={(e) => updateTool({ diameterMm: fromDisp(e.target.value, 0.2) })}
+                        className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                      />
+                    </label>
+                  </div>
+
+                  {isVOrTapered && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block text-[11px] text-slate-400">
+                        <span>Angle (°)</span>
+                        <input
+                          type="number"
+                          step="1"
+                          value={job.tool.angleDeg ?? 60}
+                          onChange={(e) =>
+                            updateTool({ angleDeg: Math.max(1, Number(e.target.value) || 60) })
+                          }
+                          className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                        />
+                      </label>
+                      <label className="block text-[11px] text-slate-400">
+                        <span>Tip Dia ({uLabel})</span>
+                        <input
+                          type="number"
+                          step={fineStep}
+                          value={toDisp(job.tool.tipDiameterMm ?? 0.1)}
+                          onChange={(e) => updateTool({ tipDiameterMm: fromDisp(e.target.value, 0) })}
+                          className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <div className={`grid ${showStepover ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                    <label className="block text-[11px] text-slate-400">
+                      <span>Stepdown ({uLabel})</span>
+                      <input
+                        type="number"
+                        step={fineStep}
+                        value={toDisp(job.tool.stepdownMm)}
+                        onChange={(e) => updateTool({ stepdownMm: fromDisp(e.target.value, 0.1) })}
+                        className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                      />
+                    </label>
+                    {showStepover && (
+                      <label className="block text-[11px] text-slate-400">
+                        <span>Stepover (%)</span>
+                        <input
+                          type="number"
+                          step="5"
+                          min="5"
+                          max="95"
+                          value={Math.round(job.tool.stepoverRatio * 100)}
+                          onChange={(e) =>
+                            updateTool({
+                              stepoverRatio: Math.max(0.05, Math.min(0.95, (Number(e.target.value) || 15) / 100)),
+                            })
+                          }
+                          className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="block text-[11px] text-slate-400">
+                      <span>Feed ({fLabel})</span>
+                      <input
+                        type="number"
+                        step={feedStep}
+                        value={Math.round(toDisp(job.tool.feedRateMmMin))}
+                        onChange={(e) => updateTool({ feedRateMmMin: fromDisp(e.target.value, 50) })}
+                        className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                      />
+                    </label>
+                    <label className="block text-[11px] text-slate-400">
+                      <span>Plunge</span>
+                      <input
+                        type="number"
+                        step={feedStep}
+                        value={Math.round(toDisp(job.tool.plungeRateMmMin))}
+                        onChange={(e) => updateTool({ plungeRateMmMin: fromDisp(e.target.value, 25) })}
+                        className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                      />
+                    </label>
+                    <label className="block text-[11px] text-slate-400">
+                      <span>RPM</span>
+                      <input
+                        type="number"
+                        step="500"
+                        value={job.tool.spindleRpm}
+                        onChange={(e) =>
+                          updateTool({ spindleRpm: Math.max(1000, Number(e.target.value) || 16000) })
+                        }
+                        className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                      />
+                    </label>
+                  </div>
+                </>
               )}
-
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block text-[11px] text-slate-400">
-                  <span>Stepdown ({uLabel})</span>
-                  <input
-                    type="number"
-                    step={fineStep}
-                    value={toDisp(job.tool.stepdownMm)}
-                    onChange={(e) => updateTool({ stepdownMm: fromDisp(e.target.value, 0.1) })}
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                  />
-                </label>
-                <label className="block text-[11px] text-slate-400">
-                  <span>Stepover (%)</span>
-                  <input
-                    type="number"
-                    step="5"
-                    min="5"
-                    max="95"
-                    value={Math.round(job.tool.stepoverRatio * 100)}
-                    onChange={(e) =>
-                      updateTool({
-                        stepoverRatio: Math.max(0.05, Math.min(0.95, (Number(e.target.value) || 15) / 100)),
-                      })
-                    }
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <label className="block text-[11px] text-slate-400">
-                  <span>Feed ({fLabel})</span>
-                  <input
-                    type="number"
-                    step={feedStep}
-                    value={Math.round(toDisp(job.tool.feedRateMmMin))}
-                    onChange={(e) => updateTool({ feedRateMmMin: fromDisp(e.target.value, 50) })}
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                  />
-                </label>
-                <label className="block text-[11px] text-slate-400">
-                  <span>Plunge</span>
-                  <input
-                    type="number"
-                    step={feedStep}
-                    value={Math.round(toDisp(job.tool.plungeRateMmMin))}
-                    onChange={(e) => updateTool({ plungeRateMmMin: fromDisp(e.target.value, 25) })}
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                  />
-                </label>
-                <label className="block text-[11px] text-slate-400">
-                  <span>RPM</span>
-                  <input
-                    type="number"
-                    step="500"
-                    value={job.tool.spindleRpm}
-                    onChange={(e) =>
-                      updateTool({ spindleRpm: Math.max(1000, Number(e.target.value) || 16000) })
-                    }
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                  />
-                </label>
-              </div>
             </div>
 
             {/* Rest-Machining / Flat Clearance Bit Selector (Pocket & V-Carve) */}
@@ -1262,21 +1384,20 @@ export function App() {
                     className="w-20 rounded bg-slate-800 px-1.5 py-0.5 text-right"
                   />
                 </label>
-                <label className="flex justify-between items-center text-xs text-slate-300">
-                  <span>Mirror Axis</span>
-                  <select
-                    value={job.inlay.mirrorAxis}
+                <label
+                  className="flex justify-between text-xs text-slate-300"
+                  title="Maximum safety cut depth clamp across all inlay passes"
+                >
+                  <span>Max Depth Clamp ({uLabel})</span>
+                  <input
+                    type="number"
+                    step={fineStep}
+                    value={toDisp(job.maxCutDepthMm)}
                     onChange={(e) =>
-                      setJob({
-                        ...job,
-                        inlay: { ...job.inlay!, mirrorAxis: e.target.value as 'x' | 'y' },
-                      })
+                      setJob({ ...job, maxCutDepthMm: fromDisp(e.target.value, 0.2) })
                     }
                     className="w-20 rounded bg-slate-800 px-1.5 py-0.5 text-right"
-                  >
-                    <option value="x">X</option>
-                    <option value="y">Y</option>
-                  </select>
+                  />
                 </label>
                 <label className="flex justify-between items-center text-xs text-slate-300">
                   <span>Medial-Axis Corner Ramps</span>
@@ -1293,6 +1414,22 @@ export function App() {
                 </label>
                 {job.mode === 'inlay_male_plug' && (
                   <>
+                    <label className="flex justify-between items-center text-xs text-slate-300">
+                      <span>Mirror Axis</span>
+                      <select
+                        value={job.inlay.mirrorAxis}
+                        onChange={(e) =>
+                          setJob({
+                            ...job,
+                            inlay: { ...job.inlay!, mirrorAxis: e.target.value as 'x' | 'y' },
+                          })
+                        }
+                        className="w-20 rounded bg-slate-800 px-1.5 py-0.5 text-right"
+                      >
+                        <option value="x">X</option>
+                        <option value="y">Y</option>
+                      </select>
+                    </label>
                     <label className="flex justify-between items-center text-xs text-slate-300">
                       <span>Plug Relief Border</span>
                       <select

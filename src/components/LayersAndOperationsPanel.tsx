@@ -59,20 +59,33 @@ export function LayersPanel() {
     addStockBorderContour,
   } = useProjectStore();
 
+  const [collapsed, setCollapsed] = useState(false);
   const [expandedLayers, setExpandedLayers] = useState<Record<string, boolean>>({});
   const layers = job.layers ?? [];
   const selectedSet = new Set(selectedContourIds);
+  const visibleLayerCount = layers.filter((l) => l.visible).length;
 
   const toggleExpand = (id: string) =>
     setExpandedLayers((prev) => ({ ...prev, [id]: !prev[id] }));
 
   return (
     <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
+      <div className="flex items-center justify-between gap-1">
+        <button
+          type="button"
+          onClick={() => setCollapsed((v) => !v)}
+          className="flex items-center gap-1.5 text-xs font-medium text-slate-200 hover:text-white"
+        >
+          {collapsed ? (
+            <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          )}
           <Layers className="h-3.5 w-3.5 text-sky-400" />
-          Layers &amp; Contours ({job.contours.length})
-        </div>
+          <span>
+            Layers ({visibleLayerCount}/{layers.length}) · {job.contours.length}
+          </span>
+        </button>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -95,6 +108,7 @@ export function LayersPanel() {
         </div>
       </div>
 
+      {!collapsed && (
       <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
         {layers.map((layer) => {
           const layerContours = job.contours.filter(
@@ -229,6 +243,7 @@ export function LayersPanel() {
           );
         })}
       </div>
+      )}
     </div>
   );
 }
@@ -309,8 +324,8 @@ export function OperationsStackPanel({ stepCount }: { stepCount: number }) {
         ))}
       </select>
 
-      {/* Single-Operation Contour Subset Selector */}
-      {!hasStack && (
+      {/* Single-Operation Contour Subset Selector (2D/2.5D modes only) */}
+      {!hasStack && job.mode !== 'relief' && (
         <div className="rounded border border-slate-800 bg-slate-900/70 p-2 space-y-1.5">
           <div className="flex items-center justify-between text-[11px]">
             <span className="flex items-center gap-1 text-slate-300">
@@ -445,48 +460,54 @@ export function OperationsStackPanel({ stepCount }: { stepCount: number }) {
                     </button>
                   </div>
 
-                  {/* Contour Subset Assignment Row */}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
-                    <span className="rounded bg-slate-950 border border-slate-800 px-1.5 py-0.5 text-slate-300">
-                      {targetSummary}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={selectedContourIds.length === 0}
-                      onClick={() =>
-                        assignContoursToOperation(op.id, selectedContourIds)
-                      }
-                      className="rounded border border-sky-700/60 bg-sky-900/30 px-1.5 py-0.5 text-sky-200 hover:bg-sky-800/50 disabled:opacity-35"
-                      title="Assign currently selected canvas contours to this operation"
-                    >
-                      Assign Sel ({selectedContourIds.length})
-                    </button>
-                    {(op.contourIds || op.layerIds) && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedContourIds(resolved.map((c) => c.id))
-                          }
-                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-slate-300 hover:bg-slate-700"
-                          title="Select this operation's assigned contours on canvas"
-                        >
-                          Select
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            assignContoursToOperation(op.id, undefined);
-                            assignLayersToOperation(op.id, undefined);
-                          }}
-                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-slate-400 hover:text-slate-200"
-                          title="Clear subset filter (apply to all visible contours)"
-                        >
-                          All
-                        </button>
-                      </>
-                    )}
-                  </div>
+                  {/* Contour Subset Assignment Row (hidden for heightmap-based relief steps) */}
+                  {op.mode !== 'relief' ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px]">
+                      <span className="rounded bg-slate-950 border border-slate-800 px-1.5 py-0.5 text-slate-300">
+                        {targetSummary}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={selectedContourIds.length === 0}
+                        onClick={() =>
+                          assignContoursToOperation(op.id, selectedContourIds)
+                        }
+                        className="rounded border border-sky-700/60 bg-sky-900/30 px-1.5 py-0.5 text-sky-200 hover:bg-sky-800/50 disabled:opacity-35"
+                        title="Assign currently selected canvas contours to this operation"
+                      >
+                        Assign Sel ({selectedContourIds.length})
+                      </button>
+                      {(op.contourIds || op.layerIds) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedContourIds(resolved.map((c) => c.id))
+                            }
+                            className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-slate-300 hover:bg-slate-700"
+                            title="Select this operation's assigned contours on canvas"
+                          >
+                            Select
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              assignContoursToOperation(op.id, undefined);
+                              assignLayersToOperation(op.id, undefined);
+                            }}
+                            className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-slate-400 hover:text-slate-200"
+                            title="Clear subset filter (apply to all visible contours)"
+                          >
+                            All
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mt-1.5 text-[10px] text-amber-300/80">
+                      Uses loaded 3D heightmap / STL
+                    </div>
+                  )}
 
                   {/* Expanded Operation Step Editor */}
                   {isSelected && (
@@ -536,7 +557,7 @@ export function OperationsStackPanel({ stepCount }: { stepCount: number }) {
                         </label>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className={`grid ${op.mode === 'relief' ? 'grid-cols-1' : 'grid-cols-2'} gap-1.5`}>
                         <label className="block text-slate-400">
                           <span>Tool</span>
                           <select
@@ -554,30 +575,32 @@ export function OperationsStackPanel({ stepCount }: { stepCount: number }) {
                             ))}
                           </select>
                         </label>
-                        <label className="block text-slate-400">
-                          <span>Assign Layer</span>
-                          <select
-                            value={
-                              op.layerIds && op.layerIds.length === 1
-                                ? op.layerIds[0]
-                                : ''
-                            }
-                            onChange={(e) =>
-                              assignLayersToOperation(
-                                op.id,
-                                e.target.value ? [e.target.value] : undefined
-                              )
-                            }
-                            className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1 py-0.5 text-slate-100"
-                          >
-                            <option value="">All / Custom Contours</option>
-                            {layers.map((l) => (
-                              <option key={l.id} value={l.id}>
-                                Layer: {l.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        {op.mode !== 'relief' && (
+                          <label className="block text-slate-400">
+                            <span>Assign Layer</span>
+                            <select
+                              value={
+                                op.layerIds && op.layerIds.length === 1
+                                  ? op.layerIds[0]
+                                  : ''
+                              }
+                              onChange={(e) =>
+                                assignLayersToOperation(
+                                  op.id,
+                                  e.target.value ? [e.target.value] : undefined
+                                )
+                              }
+                              className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1 py-0.5 text-slate-100"
+                            >
+                              <option value="">All / Custom Contours</option>
+                              {layers.map((l) => (
+                                <option key={l.id} value={l.id}>
+                                  Layer: {l.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                       </div>
 
                       {op.mode === 'profile' && (
