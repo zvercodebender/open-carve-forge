@@ -1,7 +1,19 @@
-import { JobConfig, MOVE_RAPID, OperationStep, ToolpathSegment, WorkOrigin } from '../types';
+import { tessellateArcSegment } from '../arcs';
+import {
+  JobConfig,
+  MOVE_ARC,
+  MOVE_RAPID,
+  OperationStep,
+  ToolpathSegment,
+  WorkOrigin,
+} from '../types';
 
 function fmt(n: number): string {
   return Number.isFinite(n) ? n.toFixed(3) : '0.000';
+}
+
+function round3(n: number): number {
+  return Number.isFinite(n) ? Math.round(n * 1000) / 1000 : 0;
 }
 
 /**
@@ -88,6 +100,61 @@ function appendSegmentLines(
       } else if (zMove) {
         lines.push(`G0 Z${fmt(seg.z2)}`);
       }
+    } else if (
+      seg.type === MOVE_ARC &&
+      seg.cx !== undefined &&
+      seg.cy !== undefined &&
+      seg.clockwise !== undefined
+    ) {
+      const feed = Math.round(seg.feedRate);
+      const feedToken = feed !== state.lastFeed ? ` F${feed}` : '';
+      const rx1 = round3(state.curX);
+      const ry1 = round3(state.curY);
+      const rx2 = round3(sx2);
+      const ry2 = round3(sy2);
+      const rz2 = round3(seg.z2);
+
+      let scx = seg.cx - offsetX;
+      let scy = seg.cy - offsetY;
+
+      // Project center onto exact perpendicular bisector of rounded endpoints for GRBL Error-33 safety
+      const chordDx = rx2 - rx1;
+      const chordDy = ry2 - ry1;
+      const chordLen = Math.hypot(chordDx, chordDy);
+      if (chordLen > 1e-4) {
+        const mx = 0.5 * (rx1 + rx2);
+        const my = 0.5 * (ry1 + ry2);
+        const nx = -chordDy / chordLen;
+        const ny = chordDx / chordLen;
+        const h = (scx - mx) * nx + (scy - my) * ny;
+        scx = mx + h * nx;
+        scy = my + h * ny;
+      }
+
+      const iVal = round3(scx - rx1);
+      const jVal = round3(scy - ry1);
+      const rStart = Math.hypot(iVal, jVal);
+      const rEnd = Math.hypot(rx2 - (rx1 + iVal), ry2 - (ry1 + jVal));
+      const radErr = Math.abs(rStart - rEnd);
+
+      if (rStart >= 0.05 && radErr <= 0.004) {
+        const gCode = seg.clockwise ? 'G2' : 'G3';
+        lines.push(
+          `${gCode} X${fmt(rx2)} Y${fmt(ry2)} Z${fmt(rz2)} I${fmt(iVal)} J${fmt(jVal)}${feedToken}`
+        );
+        state.lastFeed = feed;
+      } else {
+        // Degenerate or microscopic arc fallback -> smooth G1 chords
+        const chords = tessellateArcSegment(seg, 0.05);
+        for (const ch of chords) {
+          const cx2 = round3(ch.x2 - offsetX);
+          const cy2 = round3(ch.y2 - offsetY);
+          const cz2 = round3(ch.z2);
+          const ft = feed !== state.lastFeed ? ` F${feed}` : '';
+          lines.push(`G1 X${fmt(cx2)} Y${fmt(cy2)} Z${fmt(cz2)}${ft}`);
+          state.lastFeed = feed;
+        }
+      }
     } else {
       const feed = Math.round(seg.feedRate);
       const feedToken = feed !== state.lastFeed ? ` F${feed}` : '';
@@ -100,9 +167,9 @@ function appendSegmentLines(
       state.lastFeed = feed;
     }
 
-    state.curX = sx2;
-    state.curY = sy2;
-    state.curZ = seg.z2;
+    state.curX = round3(sx2);
+    state.curY = round3(sy2);
+    state.curZ = round3(seg.z2);
   }
 }
 

@@ -23,15 +23,15 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - **Bitmap / Image tracing** (PNG/JPG black-and-white Marching Squares tracing into closed contours with threshold preview, despeckling, smoothing, and simplification).
 - [x] **Direct 16-Bit Grayscale Heightmap Loader (`src/cam/importers/heightmap.ts`, `inflate.ts`, `HeightmapLoaderPanel.tsx`)**
   - Direct binary 16-bit PNG & 16/32-bit TIFF decoder (Uncompressed, LZW, Deflate, PackBits, horizontal predictor, float64 downsampling, invert, and Z-range normalization) wired into `cam.worker.ts` and the UI.
+- [x] **`G2`/`G3` Arc Fitting & Helical Entries (`src/cam/arcs.ts`, `post/grbl.ts`, `solvers/pocket.ts`)**
+  - Tangent circular arc fitting (`MOVE_ARC` -> Error-33-safe `G2`/`G3` with incremental `I`/`J`) across 2D/2.5D solvers and arc-aware 3D wood simulation & preview.
+  - 3D helical `G2`/`G3` ramp entries for circular pockets, circular profiles, and island-safe tight plunge zones.
 
 ---
 
 ## Remaining Features
 
 ### 1. Planned Roadmap Items
-- [ ] **`G2`/`G3` Arc Fitting & Helical Entries**
-  - Fit tangent circular arcs (`MOVE_ARC` -> `G2`/`G3`) in solvers and `src/cam/post/grbl.ts` to reduce `.nc` file size and smooth curved hardwood cuts.
-  - Add helical ramp entries for circular pockets and tight plunge zones.
 - [ ] **Two-Sided Job Flip & XY Job Tiling**
   - Generate symmetric alignment pin / dowel holes for accurate two-sided stock flips.
   - Split oversized toolpaths into indexed XY tiles for carving boards larger than the CNC bed (e.g., FoxAlien Masuter 3S).

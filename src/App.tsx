@@ -777,6 +777,35 @@ export function App() {
               <option value="top_right">Top-Right</option>
             </select>
           </label>
+          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800">
+            <label
+              className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
+              title="Compress curved G1 chains into tangent G2/G3 circular arcs to shrink .nc files and smooth hardwood cuts"
+            >
+              <span>G2/G3 Arcs</span>
+              <input
+                type="checkbox"
+                checked={job.arcFitting?.enabled !== false}
+                onChange={(e) =>
+                  setJob({
+                    ...job,
+                    arcFitting: { ...job.arcFitting, enabled: e.target.checked },
+                  })
+                }
+              />
+            </label>
+            <label
+              className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
+              title="Use 3D helical G2/G3 ramp entries for circular pockets and tight plunge zones"
+            >
+              <span>Helical Entry</span>
+              <input
+                type="checkbox"
+                checked={job.helicalEntry !== false}
+                onChange={(e) => setJob({ ...job, helicalEntry: e.target.checked })}
+              />
+            </label>
+          </div>
         </div>
 
         {/* Layers & Contours Visibility / Grouping */}

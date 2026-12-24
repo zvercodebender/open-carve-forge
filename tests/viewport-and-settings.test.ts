@@ -50,18 +50,27 @@ describe('Work Origin, Safe Rapid Buffers, Stock Simulation & Display Units', ()
     let rapidCount = 0;
     let feedCount = 0;
 
-    for (let i = 0; i < result.segments.length; i++) {
-      const seg = result.segments[i];
-      expect(result.moveTypeBuffer[i]).toBe(seg.type);
+    expect(result.vertexBuffer.length).toBe(result.moveTypeBuffer.length * 6);
+    expect(result.moveTypeBuffer.length).toBeGreaterThanOrEqual(result.segments.length);
 
-      if (seg.type === MOVE_RAPID) {
+    for (let i = 0; i < result.moveTypeBuffer.length; i++) {
+      const flag = result.moveTypeBuffer[i];
+      const off = i * 6;
+      const x1 = result.vertexBuffer[off];
+      const y1 = result.vertexBuffer[off + 1];
+      const z1 = result.vertexBuffer[off + 2];
+      const x2 = result.vertexBuffer[off + 3];
+      const y2 = result.vertexBuffer[off + 4];
+      const z2 = result.vertexBuffer[off + 5];
+
+      if (flag === MOVE_RAPID) {
         rapidCount++;
-        const isLateral = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) > 1e-4;
+        const isLateral = Math.hypot(x2 - x1, y2 - y1) > 1e-4;
         if (isLateral) {
-          expect(seg.z1).toBeGreaterThanOrEqual(squareJob.safeZMm - 1e-4);
-          expect(seg.z2).toBeGreaterThanOrEqual(squareJob.safeZMm - 1e-4);
+          expect(z1).toBeGreaterThanOrEqual(squareJob.safeZMm - 1e-4);
+          expect(z2).toBeGreaterThanOrEqual(squareJob.safeZMm - 1e-4);
         }
-      } else if (seg.type === MOVE_FEED) {
+      } else if (flag === MOVE_FEED) {
         feedCount++;
       }
     }

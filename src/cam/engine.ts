@@ -1,3 +1,4 @@
+import { fitArcsToSegments, segmentLengthMm, tessellateArcSegment } from './arcs';
 import { resolveOperationContours } from './cad';
 import {
   emitGrblGcode,
@@ -23,18 +24,23 @@ import {
 const RAPID_RATE_MM_MIN = 3000;
 
 function dispatchSolver(job: JobConfig): ToolpathSegment[] {
+  let raw: ToolpathSegment[];
   switch (job.mode) {
     case 'inlay_female_pocket':
     case 'inlay_male_plug':
-      return solvePrismaticInlay(job);
+      raw = solvePrismaticInlay(job);
+      break;
     case 'vcarve':
-      return solveMedialAxisVCarve(job);
+      raw = solveMedialAxisVCarve(job);
+      break;
     case 'pocket':
     case 'profile':
-      return solvePocket(job);
+      raw = solvePocket(job);
+      break;
     case 'relief':
       return solveRelief(job);
   }
+  return fitArcsToSegments(raw, job.arcFitting);
 }
 
 /**
@@ -145,7 +151,7 @@ function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): To
 function estimateSegmentsSeconds(segments: ToolpathSegment[]): number {
   let total = 0;
   for (const seg of segments) {
-    const dist = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1, seg.z2 - seg.z1);
+    const dist = segmentLengthMm(seg);
     total += (dist / Math.max(1, seg.feedRate)) * 60;
   }
   return total;
@@ -156,10 +162,20 @@ function packSegments(segments: ToolpathSegment[]): {
   moveTypeBuffer: Uint8Array;
   estimatedSeconds: number;
 } {
-  const vertexBuffer = new Float32Array(segments.length * 6);
-  const moveTypeBuffer = new Uint8Array(segments.length);
+  // Expand MOVE_ARC segments into smooth tessellated preview chords while preserving MOVE_ARC flag (2)
+  const displaySegments: ToolpathSegment[] = [];
+  for (const seg of segments) {
+    if (seg.type === 2 && seg.cx !== undefined && seg.cy !== undefined) {
+      displaySegments.push(...tessellateArcSegment(seg, 0.12));
+    } else {
+      displaySegments.push(seg);
+    }
+  }
 
-  segments.forEach((seg, idx) => {
+  const vertexBuffer = new Float32Array(displaySegments.length * 6);
+  const moveTypeBuffer = new Uint8Array(displaySegments.length);
+
+  displaySegments.forEach((seg, idx) => {
     const offset = idx * 6;
     vertexBuffer[offset] = seg.x1;
     vertexBuffer[offset + 1] = seg.y1;
@@ -281,19 +297,28 @@ export function computeJob(job: JobConfig): ToolpathResult {
         {
           step: clearanceStep,
           job: clearanceJob,
-          segments: withSafeTransitions(clearanceJob, twoBit.clearanceSegments),
+          segments: withSafeTransitions(
+            clearanceJob,
+            fitArcsToSegments(twoBit.clearanceSegments, activeJob.arcFitting)
+          ),
         },
         {
           step: vbitStep,
           job: activeJob,
-          segments: withSafeTransitions(activeJob, twoBit.vbitSegments),
+          segments: withSafeTransitions(
+            activeJob,
+            fitArcsToSegments(twoBit.vbitSegments, activeJob.arcFitting)
+          ),
         },
       ];
       return buildMultiStepResult(activeJob, solvedSteps);
     }
 
     // Clearance bit could not fit inside narrow geometry -> fall through with V-bit only
-    const segments = withSafeTransitions(activeJob, twoBit.vbitSegments);
+    const segments = withSafeTransitions(
+      activeJob,
+      fitArcsToSegments(twoBit.vbitSegments, activeJob.arcFitting)
+    );
     const packed = packSegments(segments);
     return {
       segments,

@@ -9,10 +9,12 @@ import {
   Paths64,
   union,
 } from 'clipper2-ts';
+import { pointInPolygon } from '../cad';
 import {
   HoldingTabParams,
   JobConfig,
   ManualHoldingTab,
+  MOVE_ARC,
   MOVE_FEED,
   Point2D,
   ToolBit,
@@ -26,6 +28,240 @@ const ARC_TOLERANCE_MM = 0.05;
 const DEFAULT_RAMP_ANGLE_DEG = 5;
 const MIN_RAMP_LENGTH_MM = 2.0;
 const DEFAULT_REST_OVERLAP_MM = 0.15;
+const MIN_HELIX_RADIUS_MM = 0.25;
+const MAX_HELIX_HALF_TURNS = 40;
+
+interface DetectedCircle {
+  cx: number;
+  cy: number;
+  r: number;
+  clockwise: boolean;
+}
+
+/**
+ * Detects whether a closed polygon loop represents a circular bore / pocket / profile.
+ */
+function detectCircleLoop(pts: Point2D[]): DetectedCircle | null {
+  if (pts.length < 12) return null;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let area2 = 0;
+
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    if (a.x < minX) minX = a.x;
+    if (a.y < minY) minY = a.y;
+    if (a.x > maxX) maxX = a.x;
+    if (a.y > maxY) maxY = a.y;
+    area2 += a.x * b.y - b.x * a.y;
+  }
+
+  const rx = 0.5 * (maxX - minX);
+  const ry = 0.5 * (maxY - minY);
+  const maxR = Math.max(rx, ry);
+  if (maxR < MIN_HELIX_RADIUS_MM) return null;
+  if (Math.abs(rx - ry) / maxR > 0.04) return null;
+
+  const cx = 0.5 * (minX + maxX);
+  const cy = 0.5 * (minY + maxY);
+
+  let sumR = 0;
+  for (const p of pts) {
+    sumR += Math.hypot(p.x - cx, p.y - cy);
+  }
+  const meanR = sumR / pts.length;
+  if (meanR < MIN_HELIX_RADIUS_MM) return null;
+
+  const tol = Math.max(0.12, meanR * 0.025);
+  for (const p of pts) {
+    if (Math.abs(Math.hypot(p.x - cx, p.y - cy) - meanR) > tol) {
+      return null;
+    }
+  }
+
+  return { cx, cy, r: meanR, clockwise: area2 < 0 };
+}
+
+/**
+ * Computes minimum Euclidean distance from point `pt` to any boundary edge in `domainLoops`.
+ */
+function minDistanceToDomain(pt: Point2D, domainLoops: Point2D[][]): number {
+  let minDistSq = Infinity;
+  for (const loop of domainLoops) {
+    const n = loop.length;
+    if (n < 2) continue;
+    for (let i = 0; i < n; i++) {
+      const a = loop[i];
+      const b = loop[(i + 1) % n];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const lenSq = dx * dx + dy * dy;
+      let t = 0;
+      if (lenSq > 1e-12) {
+        t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq));
+      }
+      const px = a.x + dx * t;
+      const py = a.y + dy * t;
+      const dSq = (pt.x - px) ** 2 + (pt.y - py) ** 2;
+      if (dSq < minDistSq) minDistSq = dSq;
+    }
+  }
+  return Math.sqrt(minDistSq);
+}
+
+/**
+ * Emits a smooth 3D helical ramp entry using 180° `MOVE_ARC` (`G2`/`G3`) half-turns
+ * from `zStart` down to `zTarget` at `<= DEFAULT_RAMP_ANGLE_DEG`, followed by a full
+ * 360° flat cleanup circle at `zTarget`. Returns the final XY coordinate on the helix.
+ */
+function emitHelicalDescent(
+  cx: number,
+  cy: number,
+  r: number,
+  startAngleRad: number,
+  zStart: number,
+  zTarget: number,
+  clockwise: boolean,
+  rampFeedRate: number,
+  cutFeedRate: number,
+  out: ToolpathSegment[]
+): Point2D {
+  const dz = Math.abs(zTarget - zStart);
+  const tanRamp = Math.tan((DEFAULT_RAMP_ANGLE_DEG * Math.PI) / 180);
+  const maxDropPerTurn = Math.max(0.05, 2 * Math.PI * r * tanRamp);
+  const halfTurns =
+    dz > 1e-4
+      ? Math.min(MAX_HELIX_HALF_TURNS, Math.max(2, Math.ceil((dz / maxDropPerTurn) * 2)))
+      : 0;
+
+  const p0: Point2D = {
+    x: cx + r * Math.cos(startAngleRad),
+    y: cy + r * Math.sin(startAngleRad),
+  };
+  const pOpp: Point2D = {
+    x: cx - r * Math.cos(startAngleRad),
+    y: cy - r * Math.sin(startAngleRad),
+  };
+
+  let curPt = p0;
+  let curZ = zStart;
+
+  // 1. Helical downward spiral in 180° G2/G3 half-turns
+  for (let h = 1; h <= halfTurns; h++) {
+    const nextPt = curPt === p0 ? pOpp : p0;
+    const nextZ = zStart + ((zTarget - zStart) * h) / halfTurns;
+    out.push({
+      type: MOVE_ARC,
+      x1: curPt.x,
+      y1: curPt.y,
+      z1: curZ,
+      x2: nextPt.x,
+      y2: nextPt.y,
+      z2: nextZ,
+      feedRate: rampFeedRate,
+      cx,
+      cy,
+      clockwise,
+    });
+    curPt = nextPt;
+    curZ = nextZ;
+  }
+
+  // 2. Full 360° flat floor cleanup circle at zTarget (2 x 180° G2/G3 arcs)
+  const midPt = curPt === p0 ? pOpp : p0;
+  out.push({
+    type: MOVE_ARC,
+    x1: curPt.x,
+    y1: curPt.y,
+    z1: zTarget,
+    x2: midPt.x,
+    y2: midPt.y,
+    z2: zTarget,
+    feedRate: cutFeedRate,
+    cx,
+    cy,
+    clockwise,
+  });
+  out.push({
+    type: MOVE_ARC,
+    x1: midPt.x,
+    y1: midPt.y,
+    z1: zTarget,
+    x2: curPt.x,
+    y2: curPt.y,
+    z2: zTarget,
+    feedRate: cutFeedRate,
+    cx,
+    cy,
+    clockwise,
+  });
+
+  return curPt;
+}
+
+/**
+ * Emits a level closed loop starting at the closest point on `pts` to `leadFromPt`,
+ * with a short safe feed lead-in from `leadFromPt` at `zTarget`.
+ */
+function emitLevelLoopFromLead(
+  pts: Point2D[],
+  leadFromPt: Point2D,
+  zTarget: number,
+  feedRate: number,
+  out: ToolpathSegment[]
+): void {
+  if (pts.length < 3) return;
+  const { edgeLens, totalLen } = computeClosedLoopLengths(pts);
+  if (totalLen < 1e-4) return;
+
+  const proj = projectPointToClosedLoop(pts, edgeLens, totalLen, leadFromPt);
+  const startPt = sampleLoopAtDistance(pts, edgeLens, totalLen, proj.arcDist);
+
+  if (Math.hypot(startPt.x - leadFromPt.x, startPt.y - leadFromPt.y) > 1e-4) {
+    out.push({
+      type: MOVE_FEED,
+      x1: leadFromPt.x,
+      y1: leadFromPt.y,
+      z1: zTarget,
+      x2: startPt.x,
+      y2: startPt.y,
+      z2: zTarget,
+      feedRate,
+    });
+  }
+
+  const cutStops = new Set<number>([proj.arcDist, proj.arcDist + totalLen]);
+  let acc = 0;
+  for (let i = 0; i < pts.length; i++) {
+    let vDist = acc;
+    while (vDist < proj.arcDist) vDist += totalLen;
+    if (vDist > proj.arcDist + 1e-6 && vDist < proj.arcDist + totalLen - 1e-6) {
+      cutStops.add(vDist);
+    }
+    acc += edgeLens[i];
+  }
+
+  const sorted = Array.from(cutStops).sort((a, b) => a - b);
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const p1 = sampleLoopAtDistance(pts, edgeLens, totalLen, sorted[i]);
+    const p2 = sampleLoopAtDistance(pts, edgeLens, totalLen, sorted[i + 1]);
+    if (Math.hypot(p2.x - p1.x, p2.y - p1.y) < 1e-6) continue;
+    out.push({
+      type: MOVE_FEED,
+      x1: p1.x,
+      y1: p1.y,
+      z1: zTarget,
+      x2: p2.x,
+      y2: p2.y,
+      z2: zTarget,
+      feedRate,
+    });
+  }
+}
 
 interface ResolvedLoopTab {
   /** Center arc-length along the loop in [0, totalLen) */
@@ -380,23 +616,48 @@ function solveProfileCutout(job: JobConfig, normalized: Paths64): ToolpathSegmen
 
   const segments: ToolpathSegment[] = [];
   const rampFeed = Math.max(50, Math.min(job.tool.feedRateMmMin, job.tool.plungeRateMmMin));
+  const useHelical = job.helicalEntry !== false;
 
   for (let pass = 1; pass <= passes; pass++) {
     const zStart = pass === 1 ? 0 : -Math.min(targetDepthMm, (pass - 1) * stepdownMm);
     const zTarget = -Math.min(targetDepthMm, pass * stepdownMm);
 
     for (let i = 0; i < loopPoints.length; i++) {
-      emitRampedLoop(
-        loopPoints[i],
-        zStart,
-        zTarget,
-        job.tool.feedRateMmMin,
-        rampFeed,
-        segments,
-        job.profileTabs,
-        targetDepthMm,
-        loopManualTabs[i]
-      );
+      const pts = loopPoints[i];
+      const tabsOnThisPass =
+        job.profileTabs &&
+        ((job.profileTabs.manualTabs && loopManualTabs[i].length > 0) ||
+          (!job.profileTabs.manualTabs &&
+            job.profileTabs.tabCount > 0 &&
+            zTarget < Math.min(0, -targetDepthMm + job.profileTabs.tabHeightMm) - 1e-4));
+
+      const circle = useHelical && !tabsOnThisPass ? detectCircleLoop(pts) : null;
+      if (circle) {
+        emitHelicalDescent(
+          circle.cx,
+          circle.cy,
+          circle.r,
+          0,
+          zStart,
+          zTarget,
+          circle.clockwise,
+          rampFeed,
+          job.tool.feedRateMmMin,
+          segments
+        );
+      } else {
+        emitRampedLoop(
+          pts,
+          zStart,
+          zTarget,
+          job.tool.feedRateMmMin,
+          rampFeed,
+          segments,
+          job.profileTabs,
+          targetDepthMm,
+          loopManualTabs[i]
+        );
+      }
     }
   }
 
@@ -500,14 +761,80 @@ export function solvePocket(
 
   const segments: ToolpathSegment[] = [];
   const rampFeed = Math.max(50, Math.min(job.tool.feedRateMmMin, job.tool.plungeRateMmMin));
+  const useHelical = job.helicalEntry !== false;
+  const domainLoops = activeToolCenterDomain.map((p) => path64ToPoints(p));
+  const tanRamp = Math.tan((DEFAULT_RAMP_ANGLE_DEG * Math.PI) / 180);
 
   for (let pass = 1; pass <= passes; pass++) {
     const zStart = pass === 1 ? 0 : -Math.min(targetDepthMm, (pass - 1) * stepdownMm);
     const zTarget = -Math.min(targetDepthMm, pass * stepdownMm);
+    const desiredRampLen = Math.max(MIN_RAMP_LENGTH_MM, Math.abs(zTarget - zStart) / tanRamp);
 
     for (const ring of clearingRings) {
       for (const path of ring) {
         const pts = path64ToPoints(path);
+
+        if (useHelical) {
+          // Case 1: Circular pocket ring -> helical G2/G3 entry directly along the ring
+          const circle = detectCircleLoop(pts);
+          if (circle) {
+            emitHelicalDescent(
+              circle.cx,
+              circle.cy,
+              circle.r,
+              0,
+              zStart,
+              zTarget,
+              circle.clockwise,
+              rampFeed,
+              job.tool.feedRateMmMin,
+              segments
+            );
+            continue;
+          }
+
+          // Case 2: Tight plunge zone (perimeter shorter than 5° linear ramp) -> safe inscribed helix
+          const { totalLen } = computeClosedLoopLengths(pts);
+          if (totalLen < desiredRampLen && pts.length >= 3) {
+            let cx = 0;
+            let cy = 0;
+            for (const p of pts) {
+              cx += p.x;
+              cy += p.y;
+            }
+            cx /= pts.length;
+            cy /= pts.length;
+            const centerPt: Point2D = { x: cx, y: cy };
+
+            if (pointInPolygon(centerPt, pts)) {
+              const clearance = minDistanceToDomain(centerPt, domainLoops);
+              if (clearance >= 0.35) {
+                const rHelix = Math.min(
+                  clearance * 0.85,
+                  Math.max(MIN_HELIX_RADIUS_MM, job.tool.diameterMm * 0.4),
+                  3.0
+                );
+                if (rHelix >= MIN_HELIX_RADIUS_MM) {
+                  const endPt = emitHelicalDescent(
+                    cx,
+                    cy,
+                    rHelix,
+                    0,
+                    zStart,
+                    zTarget,
+                    false, // CCW climb-milling helix
+                    rampFeed,
+                    job.tool.feedRateMmMin,
+                    segments
+                  );
+                  emitLevelLoopFromLead(pts, endPt, zTarget, job.tool.feedRateMmMin, segments);
+                  continue;
+                }
+              }
+            }
+          }
+        }
+
         emitRampedLoop(pts, zStart, zTarget, job.tool.feedRateMmMin, rampFeed, segments);
       }
     }

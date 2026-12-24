@@ -169,6 +169,17 @@ export interface SimulationGrid {
   heights: Float32Array;
 }
 
+export interface ArcFittingParams {
+  /** Enable tangent G2/G3 circular arc fitting (default: true) */
+  enabled?: boolean;
+  /** Maximum radial & chord sagitta deviation in mm (default: 0.03) */
+  toleranceMm?: number;
+  /** Minimum fitted arc radius in mm (default: 0.25) */
+  minRadiusMm?: number;
+  /** Maximum fitted arc radius in mm (default: 2000) */
+  maxRadiusMm?: number;
+}
+
 export interface JobConfig {
   stockWidthMm: number;
   stockHeightMm: number;
@@ -191,6 +202,10 @@ export interface JobConfig {
   layers?: VectorLayer[];
   /** Optional subset of contour IDs targeted in single-operation mode (undefined = all visible) */
   targetContourIds?: string[];
+  /** Optional G2/G3 tangent circular arc fitting settings (defaults to enabled) */
+  arcFitting?: ArcFittingParams;
+  /** Enable helical G2/G3 ramp entries for circular pockets & tight plunge zones (default: true) */
+  helicalEntry?: boolean;
   contours: Contour2D[];
 }
 
@@ -207,6 +222,12 @@ export interface ToolpathSegment {
   y2: number;
   z2: number;
   feedRate: number;
+  /** Arc center X in stock coordinates (mm) when `type === MOVE_ARC` */
+  cx?: number;
+  /** Arc center Y in stock coordinates (mm) when `type === MOVE_ARC` */
+  cy?: number;
+  /** Arc direction when `type === MOVE_ARC`: `true` = G2 (CW), `false` = G3 (CCW) */
+  clockwise?: boolean;
 }
 
 export interface PerStepToolpathFile {

@@ -37,7 +37,7 @@ import {
   resolveOperationContours,
 } from '../cam/cad';
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
-import { Contour2D, ManualHoldingTab, MOVE_RAPID, Point2D } from '../cam/types';
+import { Contour2D, ManualHoldingTab, MOVE_ARC, MOVE_RAPID, Point2D } from '../cam/types';
 import { useProjectStore } from '../store/projectStore';
 import { displayToMm, mmToDisplay, unitLabel } from '../utils/units';
 
@@ -977,12 +977,13 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
   // 2D Toolpath preview paths from worker Float32Array
   const toolpathPaths = useMemo(() => {
     if (!showToolpath || !vertexBuffer || vertexBuffer.length < 6) {
-      return { cuts: '', rapids: '' };
+      return { cuts: '', arcs: '', rapids: '' };
     }
     const segCount = Math.floor(vertexBuffer.length / 6);
     const maxSegs = Math.min(segCount, 6000);
     const step = segCount > maxSegs ? Math.ceil(segCount / maxSegs) : 1;
     const cutParts: string[] = [];
+    const arcParts: string[] = [];
     const rapidParts: string[] = [];
 
     for (let i = 0; i < segCount; i += step) {
@@ -991,13 +992,16 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
       const p2 = worldToScreen({ x: vertexBuffer[off + 3], y: vertexBuffer[off + 4] });
       if (Math.hypot(p2.x - p1.x, p2.y - p1.y) < 0.3) continue;
       const cmd = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)}L${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
-      if (moveTypeBuffer && moveTypeBuffer[i] === MOVE_RAPID) {
+      const flag = moveTypeBuffer ? moveTypeBuffer[i] : 1;
+      if (flag === MOVE_RAPID) {
         rapidParts.push(cmd);
+      } else if (flag === MOVE_ARC) {
+        arcParts.push(cmd);
       } else {
         cutParts.push(cmd);
       }
     }
-    return { cuts: cutParts.join(''), rapids: rapidParts.join('') };
+    return { cuts: cutParts.join(''), arcs: arcParts.join(''), rapids: rapidParts.join('') };
   }, [showToolpath, vertexBuffer, moveTypeBuffer, worldToScreen]);
 
   // Stock rectangle in screen space
@@ -1429,6 +1433,15 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                   stroke="#38bdf8"
                   strokeOpacity={0.45}
                   strokeWidth={1.25}
+                />
+              )}
+              {toolpathPaths.arcs && (
+                <path
+                  d={toolpathPaths.arcs}
+                  fill="none"
+                  stroke="#34d399"
+                  strokeOpacity={0.6}
+                  strokeWidth={1.35}
                 />
               )}
             </g>

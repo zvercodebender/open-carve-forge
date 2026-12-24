@@ -459,8 +459,8 @@ describe('Part B: Prismatic V-Carve Inlay Offset Solver', () => {
       expect(result.segments.length).toBeGreaterThan(0);
       expect(result.vertexBuffer).toBeInstanceOf(Float32Array);
       expect(result.moveTypeBuffer).toBeInstanceOf(Uint8Array);
-      expect(result.vertexBuffer.length).toBe(result.segments.length * 6);
-      expect(result.moveTypeBuffer.length).toBe(result.segments.length);
+      expect(result.vertexBuffer.length).toBe(result.moveTypeBuffer.length * 6);
+      expect(result.moveTypeBuffer.length).toBeGreaterThanOrEqual(result.segments.length);
       expect(result.estimatedSeconds).toBeGreaterThan(0);
 
       for (const flag of result.moveTypeBuffer) {

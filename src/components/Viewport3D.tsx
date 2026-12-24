@@ -487,7 +487,7 @@ export function Viewport3D({
               : 'bg-slate-800 text-slate-400 border border-slate-700'
           }`}
         >
-          Cuts (G1)
+          Cuts (G1–G3)
         </button>
         <button
           type="button"
