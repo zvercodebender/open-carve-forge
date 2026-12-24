@@ -1,4 +1,4 @@
-import { Code2, Download, Layers, Play, Sliders, Upload, Wrench } from 'lucide-react';
+import { Code2, Download, Layers, Play, Sliders, Type, Upload, Wrench } from 'lucide-react';
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import {
   MultiToolOutputMode,
@@ -6,6 +6,8 @@ import {
   PerStepToolpathFile,
   PlugBorderShape,
   ReliefParams,
+  TextAlign,
+  TextBorderShape,
   ToolType,
   WorkOrigin,
 } from './cam/types';
@@ -32,7 +34,11 @@ export function App() {
     templates,
     activeTemplateId,
     displayUnit,
+    textParams,
+    fontFamily,
     setDisplayUnit,
+    setTextParams,
+    setFontFamily,
     setJob,
     updateTool,
     setContours,
@@ -50,12 +56,16 @@ export function App() {
   const [stepFiles, setStepFiles] = useState<Array<Omit<PerStepToolpathFile, 'segments'>>>([]);
   const [estSeconds, setEstSeconds] = useState<number>(0);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [showTextEditor, setShowTextEditor] = useState(false);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
 
   const workerRef = useRef<Worker | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fontInputRef = useRef<HTMLInputElement | null>(null);
   const computeReqIdRef = useRef(0);
   const svgReqIdRef = useRef(0);
+  const textReqIdRef = useRef(0);
+  const fontReqIdRef = useRef(0);
 
   useEffect(() => {
     const worker = new Worker(new URL('./workers/cam.worker.ts', import.meta.url), {
@@ -70,6 +80,39 @@ export function App() {
           return;
         }
         setImportStatus(`Loaded ${data.contours.length} contour(s)`);
+        setContours(data.contours);
+        return;
+      }
+
+      if (data.type === 'font_loaded') {
+        if (data.requestId !== fontReqIdRef.current) return;
+        setFontFamily(data.fontFamily);
+        if (data.error) {
+          setImportStatus(`Font error: ${data.error}`);
+        } else {
+          setImportStatus(`Font ready: ${data.fontFamily}`);
+          // Re-render active text with the newly loaded font
+          textReqIdRef.current += 1;
+          const current = useProjectStore.getState();
+          worker.postMessage({
+            type: 'render_text',
+            requestId: textReqIdRef.current,
+            params: current.textParams,
+            stockWidthMm: current.job.stockWidthMm,
+            stockHeightMm: current.job.stockHeightMm,
+          } satisfies WorkerRequest);
+        }
+        return;
+      }
+
+      if (data.type === 'text_rendered') {
+        if (data.requestId !== textReqIdRef.current) return;
+        setFontFamily(data.fontFamily);
+        if (data.error || data.contours.length === 0) {
+          setImportStatus(data.error ?? 'No renderable glyphs.');
+          return;
+        }
+        setImportStatus(`Text (${data.fontFamily}): ${data.contours.length} contour(s)`);
         setContours(data.contours);
         return;
       }
@@ -89,7 +132,7 @@ export function App() {
     };
     workerRef.current = worker;
     return () => worker.terminate();
-  }, [setContours]);
+  }, [setContours, setFontFamily]);
 
   useEffect(() => {
     if (!workerRef.current) return;
@@ -129,6 +172,39 @@ export function App() {
     } catch {
       setImportStatus(`Failed to read ${file.name}`);
     }
+  };
+
+  const handleFontFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !workerRef.current) return;
+
+    try {
+      const fontBuffer = await file.arrayBuffer();
+      fontReqIdRef.current += 1;
+      setImportStatus(`Loading font ${file.name}...`);
+      const msg: WorkerRequest = {
+        type: 'load_font',
+        requestId: fontReqIdRef.current,
+        fontBuffer,
+      };
+      workerRef.current.postMessage(msg, [fontBuffer]);
+    } catch {
+      setImportStatus(`Failed to load ${file.name}`);
+    }
+  };
+
+  const handleApplyText = () => {
+    if (!workerRef.current) return;
+    textReqIdRef.current += 1;
+    const msg: WorkerRequest = {
+      type: 'render_text',
+      requestId: textReqIdRef.current,
+      params: textParams,
+      stockWidthMm: job.stockWidthMm,
+      stockHeightMm: job.stockHeightMm,
+    };
+    workerRef.current.postMessage(msg);
   };
 
   const handleDownloadNc = () => {
@@ -199,14 +275,33 @@ export function App() {
             onChange={handleSvgFileChange}
             className="hidden"
           />
-          <div className="grid grid-cols-2 gap-2">
+          <input
+            ref={fontInputRef}
+            type="file"
+            accept=".ttf,.otf,.woff"
+            onChange={handleFontFileChange}
+            className="hidden"
+          />
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowTextEditor((v) => !v)}
+              className={`flex items-center justify-center gap-1 rounded border px-2 py-2 text-xs font-medium transition ${
+                showTextEditor
+                  ? 'bg-sky-600/30 border-sky-500 text-sky-200'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100'
+              }`}
+            >
+              <Type className="h-3.5 w-3.5 text-sky-400" />
+              Text
+            </button>
             <button
               type="button"
               onClick={handleImportSvgClick}
-              className="flex items-center justify-center gap-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-100 transition"
+              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-2 text-xs font-medium text-slate-100 transition"
             >
               <Upload className="h-3.5 w-3.5 text-sky-400" />
-              Import SVG
+              SVG
             </button>
             <StlHeightmapLoader
               stockWidthMm={job.stockWidthMm}
@@ -216,6 +311,149 @@ export function App() {
             />
           </div>
           {importStatus && <p className="text-xs text-slate-400 truncate">{importStatus}</p>}
+
+          {showTextEditor && (
+            <div className="space-y-2 rounded border border-sky-900/60 bg-slate-950/80 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-sky-400">TTF Text Engraving</span>
+                <button
+                  type="button"
+                  onClick={() => fontInputRef.current?.click()}
+                  className="rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-0.5 text-[11px] text-slate-200 transition"
+                >
+                  Load .ttf/.otf
+                </button>
+              </div>
+              <div className="text-[11px] text-slate-400 truncate">Font: {fontFamily}</div>
+              <textarea
+                rows={2}
+                value={textParams.text}
+                onChange={(e) => setTextParams({ text: e.target.value })}
+                placeholder="Type text to engrave..."
+                className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100 font-mono"
+              />
+              <div className="grid grid-cols-3 gap-1.5">
+                <label className="block text-[11px] text-slate-400">
+                  <span>Height ({uLabel})</span>
+                  <input
+                    type="number"
+                    step={lenStep}
+                    value={toDisp(textParams.fontHeightMm)}
+                    onChange={(e) => setTextParams({ fontHeightMm: fromDisp(e.target.value, 2) })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+                <label className="block text-[11px] text-slate-400">
+                  <span>Line Sp.</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    value={textParams.lineSpacingRatio}
+                    onChange={(e) =>
+                      setTextParams({ lineSpacingRatio: Math.max(0.8, Number(e.target.value) || 1.35) })
+                    }
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+                <label className="block text-[11px] text-slate-400">
+                  <span>Char ({uLabel})</span>
+                  <input
+                    type="number"
+                    step={fineStep}
+                    value={toDisp(textParams.charSpacingMm)}
+                    onChange={(e) =>
+                      setTextParams({
+                        charSpacingMm: displayToMm(Number(e.target.value) || 0, displayUnit),
+                      })
+                    }
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[11px] text-slate-400">
+                  <span>Align</span>
+                  <select
+                    value={textParams.align}
+                    onChange={(e) => setTextParams({ align: e.target.value as TextAlign })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
+                  >
+                    <option value="left">Left</option>
+                    <option value="center">Center</option>
+                    <option value="right">Right</option>
+                  </select>
+                </label>
+                <label className="block text-[11px] text-slate-400">
+                  <span>Rotate (°)</span>
+                  <input
+                    type="number"
+                    step="5"
+                    value={textParams.rotationDeg ?? 0}
+                    onChange={(e) => setTextParams({ rotationDeg: Number(e.target.value) || 0 })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[11px] text-slate-400">
+                  <span>Arc Radius ({uLabel})</span>
+                  <input
+                    type="number"
+                    step={lenStep}
+                    value={toDisp(textParams.arcRadiusMm ?? 0)}
+                    onChange={(e) => setTextParams({ arcRadiusMm: fromDisp(e.target.value, 0) })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+                <label className="block text-[11px] text-slate-400">
+                  <span>Arc Side</span>
+                  <select
+                    value={textParams.arcPlacement ?? 'top'}
+                    onChange={(e) =>
+                      setTextParams({ arcPlacement: e.target.value as 'top' | 'bottom' })
+                    }
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
+                  >
+                    <option value="top">Top Arch</option>
+                    <option value="bottom">Bottom Bowl</option>
+                  </select>
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[11px] text-slate-400">
+                  <span>Border</span>
+                  <select
+                    value={textParams.borderShape ?? 'none'}
+                    onChange={(e) =>
+                      setTextParams({ borderShape: e.target.value as TextBorderShape })
+                    }
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
+                  >
+                    <option value="none">None</option>
+                    <option value="box">Box</option>
+                    <option value="circle">Circle</option>
+                  </select>
+                </label>
+                <label className="block text-[11px] text-slate-400">
+                  <span>Margin ({uLabel})</span>
+                  <input
+                    type="number"
+                    step={fineStep}
+                    value={toDisp(textParams.borderMarginMm ?? 6)}
+                    onChange={(e) => setTextParams({ borderMarginMm: fromDisp(e.target.value, 1) })}
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={handleApplyText}
+                className="w-full rounded bg-sky-600 hover:bg-sky-500 px-2.5 py-1.5 text-xs font-medium text-white transition"
+              >
+                Generate Text Contours
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Stock & Machine Setup */}

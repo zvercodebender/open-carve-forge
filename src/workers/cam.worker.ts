@@ -1,7 +1,15 @@
+import { Font, parse } from 'opentype.js';
 import { computeJob } from '../cam/engine';
+import { getBuiltinCncFont } from '../cam/importers/builtinFont';
 import { fitContoursToStock, parseSvgToContours } from '../cam/importers/svg';
+import { fontToContours } from '../cam/importers/text';
 import { simulateStockCarving, ToolSegmentBatch } from '../cam/simulation';
-import { Contour2D, JobConfig, PerStepToolpathFile } from '../cam/types';
+import {
+  Contour2D,
+  JobConfig,
+  PerStepToolpathFile,
+  TextEngravingParams,
+} from '../cam/types';
 
 export type WorkerRequest =
   | {
@@ -18,6 +26,18 @@ export type WorkerRequest =
       stockHeightMm: number;
       marginMm?: number;
       curveToleranceMm?: number;
+    }
+  | {
+      type: 'load_font';
+      requestId: number;
+      fontBuffer: ArrayBuffer | null;
+    }
+  | {
+      type: 'render_text';
+      requestId: number;
+      params: TextEngravingParams;
+      stockWidthMm: number;
+      stockHeightMm: number;
     };
 
 export type WorkerResponse =
@@ -38,10 +58,81 @@ export type WorkerResponse =
       requestId: number;
       contours: Contour2D[];
       error?: string;
+    }
+  | {
+      type: 'font_loaded';
+      requestId: number;
+      fontFamily: string;
+      error?: string;
+    }
+  | {
+      type: 'text_rendered';
+      requestId: number;
+      contours: Contour2D[];
+      fontFamily: string;
+      error?: string;
     };
+
+let activeFont: Font | null = null;
+
+function resolveActiveFont(): { font: Font; fontFamily: string } {
+  const font = activeFont ?? getBuiltinCncFont();
+  const fontFamily =
+    font.names?.fontFamily?.en ??
+    Object.values(font.names?.fontFamily ?? {})[0] ??
+    'Open-VCarve Block';
+  return { font, fontFamily };
+}
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
+
+  if (msg.type === 'load_font') {
+    try {
+      activeFont = msg.fontBuffer ? parse(msg.fontBuffer) : null;
+      const { fontFamily } = resolveActiveFont();
+      const response: WorkerResponse = {
+        type: 'font_loaded',
+        requestId: msg.requestId,
+        fontFamily,
+      };
+      self.postMessage(response);
+    } catch (err) {
+      const response: WorkerResponse = {
+        type: 'font_loaded',
+        requestId: msg.requestId,
+        fontFamily: resolveActiveFont().fontFamily,
+        error: err instanceof Error ? err.message : 'Failed to parse font file.',
+      };
+      self.postMessage(response);
+    }
+    return;
+  }
+
+  if (msg.type === 'render_text') {
+    try {
+      const { font, fontFamily } = resolveActiveFont();
+      const contours = fontToContours(font, msg.params, msg.stockWidthMm, msg.stockHeightMm);
+      const response: WorkerResponse = {
+        type: 'text_rendered',
+        requestId: msg.requestId,
+        contours,
+        fontFamily,
+        error: contours.length === 0 ? 'No renderable glyphs found for text.' : undefined,
+      };
+      self.postMessage(response);
+    } catch (err) {
+      const response: WorkerResponse = {
+        type: 'text_rendered',
+        requestId: msg.requestId,
+        contours: [],
+        fontFamily: resolveActiveFont().fontFamily,
+        error: err instanceof Error ? err.message : 'Failed to generate text contours.',
+      };
+      self.postMessage(response);
+    }
+    return;
+  }
 
   if (msg.type === 'import_svg') {
     try {

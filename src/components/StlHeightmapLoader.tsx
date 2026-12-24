@@ -226,10 +226,10 @@ export function StlHeightmapLoader({
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        className="w-full flex items-center justify-center gap-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-100 transition"
+        className="w-full flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-2 text-xs font-medium text-slate-100 transition"
       >
         <Box className="h-3.5 w-3.5 text-amber-400" />
-        Import STL
+        STL
       </button>
       {status && <p className="text-xs text-slate-400 truncate">{status}</p>}
     </div>

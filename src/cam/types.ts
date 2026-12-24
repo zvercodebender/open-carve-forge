@@ -36,6 +36,34 @@ export type OperationMode =
 
 export type PlugBorderShape = 'none' | 'box' | 'circle';
 
+export type TextAlign = 'left' | 'center' | 'right';
+export type TextBorderShape = 'none' | 'box' | 'circle';
+
+export interface TextEngravingParams {
+  /** Multi-line text separated by newlines */
+  text: string;
+  /** Target cap height in mm */
+  fontHeightMm: number;
+  /** Line spacing multiplier relative to fontHeightMm (default 1.35) */
+  lineSpacingRatio: number;
+  /** Additional inter-character spacing in mm (default 0) */
+  charSpacingMm: number;
+  /** Horizontal alignment for multi-line text */
+  align: TextAlign;
+  /** Circular arc radius in mm (> 0 curves text along a circle; 0 = straight) */
+  arcRadiusMm?: number;
+  /** Placement when curving along an arc */
+  arcPlacement?: 'top' | 'bottom';
+  /** Counter-clockwise rotation angle in degrees */
+  rotationDeg?: number;
+  /** Optional bounding border frame around the text */
+  borderShape?: TextBorderShape;
+  /** Margin (mm) between text and bounding border */
+  borderMarginMm?: number;
+  /** Curve flattening chord error tolerance in mm (default 0.05) */
+  curveToleranceMm?: number;
+}
+
 export interface InlayParams {
   inlayDepthMm: number;
   glueGapMm: number;

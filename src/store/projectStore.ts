@@ -11,6 +11,7 @@ import {
   JobConfig,
   MultiToolOutputMode,
   OperationStep,
+  TextEngravingParams,
   ToolBit,
   ToolpathTemplate,
 } from '../cam/types';
@@ -86,14 +87,32 @@ function persistTemplates(templates: ToolpathTemplate[]): void {
   }
 }
 
+const INITIAL_TEXT_PARAMS: TextEngravingParams = {
+  text: 'OPEN\nVCARVE',
+  fontHeightMm: 16,
+  lineSpacingRatio: 1.35,
+  charSpacingMm: 0.5,
+  align: 'center',
+  arcRadiusMm: 0,
+  arcPlacement: 'top',
+  rotationDeg: 0,
+  borderShape: 'none',
+  borderMarginMm: 6,
+  curveToleranceMm: 0.05,
+};
+
 export interface ProjectState {
   job: JobConfig;
   tools: ToolBit[];
   templates: ToolpathTemplate[];
   activeTemplateId: string | null;
   displayUnit: DisplayUnit;
+  textParams: TextEngravingParams;
+  fontFamily: string;
 
   setDisplayUnit: (unit: DisplayUnit) => void;
+  setTextParams: (patch: Partial<TextEngravingParams>) => void;
+  setFontFamily: (name: string) => void;
   setJob: (updater: JobConfig | ((prev: JobConfig) => JobConfig)) => void;
   updateTool: (patch: Partial<ToolBit>) => void;
   setContours: (contours: Contour2D[]) => void;
@@ -113,8 +132,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   templates: loadSavedTemplates(),
   activeTemplateId: null,
   displayUnit: 'mm',
+  textParams: INITIAL_TEXT_PARAMS,
+  fontFamily: 'Open-VCarve Block',
 
   setDisplayUnit: (displayUnit) => set({ displayUnit }),
+
+  setTextParams: (patch) =>
+    set((state) => ({
+      textParams: { ...state.textParams, ...patch },
+    })),
+
+  setFontFamily: (fontFamily) => set({ fontFamily }),
 
   setJob: (updater) =>
     set((state) => ({
