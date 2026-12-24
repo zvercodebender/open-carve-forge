@@ -25,9 +25,11 @@ import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { getVisibleContours } from './cam/cad';
 import { BitmapTraceParams } from './cam/importers/bitmap';
 import { HeightmapLoadOptions } from './cam/importers/heightmap';
+import { DEFAULT_POST_PROCESSOR, resolvePostProcessorConfig } from './cam/post/grbl';
 import { DEFAULT_TOOLS } from './cam/presets';
 import { buildProjectFilename } from './cam/project';
 import {
+  CoolantMode,
   OperationMode,
   PerStepToolpathFile,
   PlugBorderShape,
@@ -120,6 +122,7 @@ export function App() {
     setFontFamily,
     setJob,
     updateTool,
+    updatePostProcessor,
     setContours,
     setHeightmap,
     autoPopulateManualTabs,
@@ -142,6 +145,7 @@ export function App() {
   const [lastHeightmapMeta, setLastHeightmapMeta] = useState<HeightmapMetadata | null>(null);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
   const [stockCollapsed, setStockCollapsed] = useState(false);
+  const [postCollapsed, setPostCollapsed] = useState(true);
   const [toolCollapsed, setToolCollapsed] = useState(false);
   const [showSaveToolForm, setShowSaveToolForm] = useState(false);
   const [customToolName, setCustomToolName] = useState('');
@@ -578,6 +582,25 @@ export function App() {
   );
   const isVOrTapered = job.tool.type === 'vbit' || job.tool.type === 'tapered_ballnose';
   const gcodeLineCount = gcode ? gcode.trim().split('\n').length : 0;
+  const resolvedPost = resolvePostProcessorConfig(job.postProcessor);
+  const isPostCustomized =
+    resolvedPost.preamble.trim().length > 0 ||
+    resolvedPost.postamble.trim().length > 0 ||
+    resolvedPost.spindleDwellSec > 0 ||
+    resolvedPost.coolantMode !== 'none' ||
+    resolvedPost.rapidRateXMmMin !== DEFAULT_POST_PROCESSOR.rapidRateXMmMin ||
+    resolvedPost.rapidRateYMmMin !== DEFAULT_POST_PROCESSOR.rapidRateYMmMin ||
+    resolvedPost.rapidRateZMmMin !== DEFAULT_POST_PROCESSOR.rapidRateZMmMin;
+  const postBadge = (() => {
+    const parts: string[] = [];
+    if (resolvedPost.coolantMode === 'm7') parts.push('M7');
+    else if (resolvedPost.coolantMode === 'm8') parts.push('M8');
+    else if (resolvedPost.coolantMode === 'both') parts.push('M7+M8');
+    if (resolvedPost.spindleDwellSec > 0) parts.push(`${resolvedPost.spindleDwellSec}s`);
+    if (resolvedPost.preamble.trim() || resolvedPost.postamble.trim()) parts.push('Custom');
+    if (parts.length > 0) return parts.join(' · ');
+    return isPostCustomized ? 'Rapids' : 'Defaults';
+  })();
 
   return (
     <div className="flex h-full w-full">
@@ -1097,6 +1120,155 @@ export function App() {
                 </div>
               )}
             </>
+          )}
+        </div>
+
+        {/* GRBL Post-Processor Customization */}
+        <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
+          <button
+            type="button"
+            onClick={() => setPostCollapsed((v) => !v)}
+            className="w-full flex items-center justify-between text-xs font-medium text-slate-200 hover:text-white"
+          >
+            <span className="flex items-center gap-1.5">
+              {postCollapsed ? (
+                <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              )}
+              <Code2 className="h-3.5 w-3.5 text-sky-400" />
+              GRBL Post-Processor
+            </span>
+            <span
+              className={`font-mono text-[10px] ${
+                isPostCustomized ? 'text-sky-400' : 'text-slate-500'
+              }`}
+            >
+              {postBadge}
+            </span>
+          </button>
+
+          {!postCollapsed && (
+            <div className="space-y-2 pt-0.5">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[11px] text-slate-400">
+                  <span>Coolant / Vacuum</span>
+                  <select
+                    value={resolvedPost.coolantMode}
+                    onChange={(e) =>
+                      updatePostProcessor({ coolantMode: e.target.value as CoolantMode })
+                    }
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
+                    title="Emit M7/M8 on spindle start and M9 on spindle stop / tool change"
+                  >
+                    <option value="none">None</option>
+                    <option value="m7">M7 (Mist / Aux)</option>
+                    <option value="m8">M8 (Flood / Vac)</option>
+                    <option value="both">M7 + M8 (Both)</option>
+                  </select>
+                </label>
+                <label
+                  className="block text-[11px] text-slate-400"
+                  title="Emits G4 P<sec> after every M3 spindle start so spindle reaches full RPM before plunging"
+                >
+                  <span>Spin-Up Dwell (s)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={resolvedPost.spindleDwellSec}
+                    onChange={(e) =>
+                      updatePostProcessor({
+                        spindleDwellSec: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-1">
+                <span className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+                  Rapid Speed Estimation ({fLabel})
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <label className="block text-[11px] text-slate-400">
+                    <span>X Rapid</span>
+                    <input
+                      type="number"
+                      step={feedStep}
+                      value={Math.round(toDisp(resolvedPost.rapidRateXMmMin))}
+                      onChange={(e) =>
+                        updatePostProcessor({
+                          rapidRateXMmMin: fromDisp(e.target.value, 100),
+                        })
+                      }
+                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-slate-400">
+                    <span>Y Rapid</span>
+                    <input
+                      type="number"
+                      step={feedStep}
+                      value={Math.round(toDisp(resolvedPost.rapidRateYMmMin))}
+                      onChange={(e) =>
+                        updatePostProcessor({
+                          rapidRateYMmMin: fromDisp(e.target.value, 100),
+                        })
+                      }
+                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-slate-400">
+                    <span>Z Rapid</span>
+                    <input
+                      type="number"
+                      step={feedStep}
+                      value={Math.round(toDisp(resolvedPost.rapidRateZMmMin))}
+                      onChange={(e) =>
+                        updatePostProcessor({
+                          rapidRateZMmMin: fromDisp(e.target.value, 50),
+                        })
+                      }
+                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <label className="block text-[11px] text-slate-400">
+                <span>Header Preamble (after G21/G90/G17 &amp; Safe Z)</span>
+                <textarea
+                  rows={2}
+                  value={resolvedPost.preamble}
+                  onChange={(e) => updatePostProcessor({ preamble: e.target.value })}
+                  placeholder="e.g. G54 ; Work offset"
+                  className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-100"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-400">
+                <span>Footer Postamble (before M2)</span>
+                <textarea
+                  rows={2}
+                  value={resolvedPost.postamble}
+                  onChange={(e) => updatePostProcessor({ postamble: e.target.value })}
+                  placeholder="e.g. G53 G0 Z-2 ; Park Z"
+                  className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-100"
+                />
+              </label>
+
+              {isPostCustomized && (
+                <button
+                  type="button"
+                  onClick={() => updatePostProcessor({ ...DEFAULT_POST_PROCESSOR })}
+                  className="w-full rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] text-slate-300 transition"
+                >
+                  Reset Post-Processor Defaults
+                </button>
+              )}
+            </div>
           )}
         </div>
 

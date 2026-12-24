@@ -4,6 +4,7 @@ import {
   emitGrblGcode,
   emitMultiStepGrblGcode,
   getWorkOriginOffsetMm,
+  resolvePostProcessorConfig,
   SolvedOperationStep,
 } from './post/grbl';
 import { solvePrismaticInlay, solvePrismaticInlayTwoBit } from './solvers/inlay';
@@ -17,11 +18,10 @@ import {
   MOVE_RAPID,
   OperationStep,
   PerStepToolpathFile,
+  PostProcessorConfig,
   ToolpathResult,
   ToolpathSegment,
 } from './types';
-
-const RAPID_RATE_MM_MIN = 3000;
 
 function dispatchSolver(job: JobConfig): ToolpathSegment[] {
   let raw: ToolpathSegment[];
@@ -56,6 +56,8 @@ function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): To
     job.stockHeightMm,
     job.origin ?? 'bottom_left'
   );
+  const post = resolvePostProcessorConfig(job.postProcessor);
+  const rapidRate = post.rapidRateXMmMin;
   const safeZ = job.safeZMm;
   const out: ToolpathSegment[] = [];
 
@@ -77,7 +79,7 @@ function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): To
           x2: curX,
           y2: curY,
           z2: safeZ,
-          feedRate: RAPID_RATE_MM_MIN,
+          feedRate: post.rapidRateZMmMin,
         });
         curZ = safeZ;
       }
@@ -91,7 +93,7 @@ function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): To
           x2: seg.x1,
           y2: seg.y1,
           z2: curZ,
-          feedRate: RAPID_RATE_MM_MIN,
+          feedRate: rapidRate,
         });
         curX = seg.x1;
         curY = seg.y1;
@@ -118,7 +120,7 @@ function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): To
             x2: seg.x1,
             y2: seg.y1,
             z2: seg.z1,
-            feedRate: RAPID_RATE_MM_MIN,
+            feedRate: post.rapidRateZMmMin,
           });
         }
         curZ = seg.z1;
@@ -141,23 +143,66 @@ function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): To
       x2: curX,
       y2: curY,
       z2: safeZ,
-      feedRate: RAPID_RATE_MM_MIN,
+      feedRate: post.rapidRateZMmMin,
     });
   }
 
   return out;
 }
 
-function estimateSegmentsSeconds(segments: ToolpathSegment[]): number {
+/**
+ * Estimates execution duration in seconds for a single toolpath segment.
+ * For `MOVE_RAPID` (`G0`) moves, computes GRBL axis-synchronized traverse time using
+ * per-axis rapid speed limits (`max(|dx|/vx, |dy|/vy, |dz|/vz) * 60`).
+ * @param seg Toolpath segment in millimeters (`mm`).
+ * @param post Optional GRBL post-processor config with per-axis rapid rates in `mm/min`.
+ * @returns Estimated segment duration in seconds (`s`).
+ */
+export function estimateSegmentSeconds(
+  seg: ToolpathSegment,
+  post?: PostProcessorConfig
+): number {
+  if (seg.type === MOVE_RAPID) {
+    const resolved = resolvePostProcessorConfig(post);
+    const tx = Math.abs(seg.x2 - seg.x1) / resolved.rapidRateXMmMin;
+    const ty = Math.abs(seg.y2 - seg.y1) / resolved.rapidRateYMmMin;
+    const tz = Math.abs(seg.z2 - seg.z1) / resolved.rapidRateZMmMin;
+    return Math.max(tx, ty, tz) * 60;
+  }
+  const dist = segmentLengthMm(seg);
+  return (dist / Math.max(1, seg.feedRate)) * 60;
+}
+
+/**
+ * Estimates total runtime in seconds across a sequence of toolpath segments,
+ * using per-axis rapid rates for `G0` moves and adding spindle spin-up dwell (`G4 P<sec>`) per spindle start.
+ * @param segments Toolpath segments in millimeters (`mm`).
+ * @param post Optional GRBL post-processor config (`mm/min` rapid rates, `s` dwell).
+ * @param spindleStarts Number of `M3` spindle starts in the program (default `1` when segments non-empty, else `0`).
+ * @returns Total estimated runtime in seconds (`s`).
+ */
+export function estimateToolpathSeconds(
+  segments: ToolpathSegment[],
+  post?: PostProcessorConfig,
+  spindleStarts?: number
+): number {
+  const resolved = resolvePostProcessorConfig(post);
   let total = 0;
   for (const seg of segments) {
-    const dist = segmentLengthMm(seg);
-    total += (dist / Math.max(1, seg.feedRate)) * 60;
+    total += estimateSegmentSeconds(seg, resolved);
+  }
+  const starts = spindleStarts ?? (segments.length > 0 ? 1 : 0);
+  if (starts > 0 && resolved.spindleDwellSec > 0) {
+    total += starts * resolved.spindleDwellSec;
   }
   return total;
 }
 
-function packSegments(segments: ToolpathSegment[]): {
+function packSegments(
+  segments: ToolpathSegment[],
+  post?: PostProcessorConfig,
+  spindleStarts?: number
+): {
   vertexBuffer: Float32Array;
   moveTypeBuffer: Uint8Array;
   estimatedSeconds: number;
@@ -189,7 +234,7 @@ function packSegments(segments: ToolpathSegment[]): {
   return {
     vertexBuffer,
     moveTypeBuffer,
-    estimatedSeconds: estimateSegmentsSeconds(segments),
+    estimatedSeconds: estimateToolpathSeconds(segments, post, spindleStarts),
   };
 }
 
@@ -199,9 +244,16 @@ function buildMultiStepResult(
 ): ToolpathResult {
   const stepFiles: PerStepToolpathFile[] = [];
   const allSegments: ToolpathSegment[] = [];
+  let spindleStarts = 0;
+  let lastToolId: string | null = null;
 
   solvedSteps.forEach(({ step, job: stepJob, segments }, idx) => {
     const stepGcode = emitGrblGcode(stepJob, segments);
+    const stepPost = stepJob.postProcessor ?? baseJob.postProcessor;
+    if (idx === 0 || stepJob.tool.id !== lastToolId) {
+      spindleStarts += 1;
+      lastToolId = stepJob.tool.id;
+    }
     stepFiles.push({
       stepId: step.id,
       stepName: step.name,
@@ -211,12 +263,16 @@ function buildMultiStepResult(
       filename: buildStepFilename(idx, step),
       segments,
       gcode: stepGcode,
-      estimatedSeconds: estimateSegmentsSeconds(segments),
+      estimatedSeconds: estimateToolpathSeconds(segments, stepPost, segments.length > 0 ? 1 : 0),
     });
     allSegments.push(...segments);
   });
 
-  const packed = packSegments(allSegments);
+  const packed = packSegments(
+    allSegments,
+    baseJob.postProcessor,
+    baseJob.multiToolOutputMode === 'separate' ? solvedSteps.length : spindleStarts
+  );
   const combinedGcode =
     baseJob.multiToolOutputMode === 'separate' && stepFiles.length > 0
       ? stepFiles[0].gcode
@@ -319,7 +375,7 @@ export function computeJob(job: JobConfig): ToolpathResult {
       activeJob,
       fitArcsToSegments(twoBit.vbitSegments, activeJob.arcFitting)
     );
-    const packed = packSegments(segments);
+    const packed = packSegments(segments, activeJob.postProcessor);
     return {
       segments,
       vertexBuffer: packed.vertexBuffer,
@@ -330,7 +386,7 @@ export function computeJob(job: JobConfig): ToolpathResult {
   }
 
   const segments = withSafeTransitions(activeJob, dispatchSolver(activeJob));
-  const packed = packSegments(segments);
+  const packed = packSegments(segments, activeJob.postProcessor);
   const gcode = emitGrblGcode(activeJob, segments);
 
   return {

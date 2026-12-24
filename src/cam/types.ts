@@ -162,6 +162,30 @@ export type WorkOrigin =
   | 'bottom_right'
   | 'top_right';
 
+/** Optional coolant or vacuum/dust-collector relay mode emitted in GRBL G-code. */
+export type CoolantMode = 'none' | 'm7' | 'm8' | 'both';
+
+/**
+ * GRBL 1.1+ post-processor customization settings.
+ * Rapid speeds are strictly in millimeters per minute (`mm/min`) and dwell is in seconds (`s`).
+ */
+export interface PostProcessorConfig {
+  /** Custom GRBL preamble lines inserted after `G21`/`G90`/`G17` and initial safe-Z retract. */
+  preamble?: string;
+  /** Custom GRBL postamble lines inserted after spindle/coolant stop and return-to-origin, before `M2`. */
+  postamble?: string;
+  /** Spindle spin-up dwell in seconds emitted as `G4 P<sec>` after every `M3` (`0` = disabled). */
+  spindleDwellSec?: number;
+  /** Optional coolant / vacuum relay commands (`m7`, `m8`, `both`; `M9` is emitted on stop & tool change). */
+  coolantMode?: CoolantMode;
+  /** Maximum rapid traverse speed along X in `mm/min` (GRBL `$110`, default `3000`). */
+  rapidRateXMmMin?: number;
+  /** Maximum rapid traverse speed along Y in `mm/min` (GRBL `$111`, default `3000`). */
+  rapidRateYMmMin?: number;
+  /** Maximum rapid traverse speed along Z in `mm/min` (GRBL `$112`, default `1000`). */
+  rapidRateZMmMin?: number;
+}
+
 export interface SimulationGrid {
   width: number;
   height: number;
@@ -206,6 +230,8 @@ export interface JobConfig {
   arcFitting?: ArcFittingParams;
   /** Enable helical G2/G3 ramp entries for circular pockets & tight plunge zones (default: true) */
   helicalEntry?: boolean;
+  /** Optional GRBL 1.1+ post-processor customization (preamble/postamble, dwell, coolant, per-axis rapids) */
+  postProcessor?: PostProcessorConfig;
   contours: Contour2D[];
 }
 

@@ -30,6 +30,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - **IndexedDB project autosave** (500 ms debounced + `pagehide`/`visibilitychange` flush) restoring full state across browser reloads.
   - **Full `.ovc.json` project export/import** preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` heightmaps (lossless IEEE-754 little-endian Base64), layers, holding tabs, custom tool presets, templates, and job settings.
   - Inline **Save / Update / Delete Custom Tool** presets inside the Tool Geometry & Feeds panel.
+- [x] **Post-Processor Customization (`src/cam/post/grbl.ts`, `src/cam/engine.ts`, `src/App.tsx`)**
+  - Editable GRBL header preamble & footer postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands (including automatic `M9` shutoff before tool-change `M0` pauses and restart after), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation persisted in IndexedDB & `.ovc.json`.
 
 ---
 
@@ -54,8 +56,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Support linear X, linear Y, and crosshatch flat-bottom cleanup passes in addition to concentric offset rings.
 - [ ] **Inlay Mating Cross-Section Diagram**
   - 2D interactive cross-section preview showing female pocket walls, flipped male plug, glue gap, and top air gap before cutting.
-- [ ] **Post-Processor Customization**
-  - Editable GRBL header/footer preamble/postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands, and per-axis rapid speed estimation.
 
 ### 3. CAM Optimization & 3D Workspace Polish
 
@@ -70,6 +70,4 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Undo/redo stack for contour transforms, text edits, and job parameter changes.
 - [ ] **Solver Precision Controls in UI**
   - Expose V-carve medial sample step (`0.25 mm` default) and curve flattening tolerance (`0.05 mm` default) in advanced settings.
-
-Read `AGENTS.md`, `.agents/skills/cam-ts-qa/SKILL.md`,  `.agents/skills/docs-sync/SKILL.md`, and `docs/ARCHITECTURE_CONTEXT.md`, then create and switch to new branch.
 

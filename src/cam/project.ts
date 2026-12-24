@@ -1,4 +1,5 @@
 import { syncLayersWithContours } from './cad';
+import { resolvePostProcessorConfig } from './post/grbl';
 import { DEFAULT_TOOLS } from './presets';
 import { BUILTIN_TEMPLATES } from './templates';
 import {
@@ -6,6 +7,7 @@ import {
   HeightmapGrid,
   JobConfig,
   OperationMode,
+  PostProcessorConfig,
   TextEngravingParams,
   ToolBit,
   ToolpathTemplate,
@@ -425,6 +427,11 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
       ? (rawJob.origin as WorkOrigin)
       : 'center';
 
+  const postProcessor =
+    rawJob.postProcessor && typeof rawJob.postProcessor === 'object'
+      ? resolvePostProcessorConfig(rawJob.postProcessor as PostProcessorConfig)
+      : undefined;
+
   const job: JobConfig = {
     ...(rawJob as unknown as JobConfig),
     stockWidthMm,
@@ -438,6 +445,7 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
     contours,
     layers,
     heightmap,
+    postProcessor,
   };
 
   const rawTemplates = Array.isArray(obj.templates)

@@ -1,12 +1,103 @@
 import { tessellateArcSegment } from '../arcs';
 import {
+  CoolantMode,
   JobConfig,
   MOVE_ARC,
   MOVE_RAPID,
   OperationStep,
+  PostProcessorConfig,
   ToolpathSegment,
   WorkOrigin,
 } from '../types';
+
+/**
+ * Default GRBL 1.1+ post-processor settings (`mm/min` rapid rates, `0 s` spindle dwell, no coolant relay).
+ */
+export const DEFAULT_POST_PROCESSOR: Required<PostProcessorConfig> = {
+  preamble: '',
+  postamble: '',
+  spindleDwellSec: 0,
+  coolantMode: 'none',
+  rapidRateXMmMin: 3000,
+  rapidRateYMmMin: 3000,
+  rapidRateZMmMin: 1000,
+};
+
+const VALID_COOLANT_MODES = new Set<CoolantMode>(['none', 'm7', 'm8', 'both']);
+
+/**
+ * Resolves an optional `PostProcessorConfig` into a validated, complete configuration
+ * with positive per-axis rapid rates (`mm/min`) and non-negative dwell (`s`).
+ * @param cfg Optional user post-processor overrides.
+ * @returns Fully populated `Required<PostProcessorConfig>`.
+ */
+export function resolvePostProcessorConfig(
+  cfg?: PostProcessorConfig
+): Required<PostProcessorConfig> {
+  const clampRate = (v: number | undefined, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback;
+  const dwell =
+    typeof cfg?.spindleDwellSec === 'number' &&
+    Number.isFinite(cfg.spindleDwellSec) &&
+    cfg.spindleDwellSec >= 0
+      ? cfg.spindleDwellSec
+      : DEFAULT_POST_PROCESSOR.spindleDwellSec;
+  const coolantMode: CoolantMode =
+    cfg?.coolantMode && VALID_COOLANT_MODES.has(cfg.coolantMode)
+      ? cfg.coolantMode
+      : DEFAULT_POST_PROCESSOR.coolantMode;
+
+  return {
+    preamble: typeof cfg?.preamble === 'string' ? cfg.preamble : '',
+    postamble: typeof cfg?.postamble === 'string' ? cfg.postamble : '',
+    spindleDwellSec: dwell,
+    coolantMode,
+    rapidRateXMmMin: clampRate(cfg?.rapidRateXMmMin, DEFAULT_POST_PROCESSOR.rapidRateXMmMin),
+    rapidRateYMmMin: clampRate(cfg?.rapidRateYMmMin, DEFAULT_POST_PROCESSOR.rapidRateYMmMin),
+    rapidRateZMmMin: clampRate(cfg?.rapidRateZMmMin, DEFAULT_POST_PROCESSOR.rapidRateZMmMin),
+  };
+}
+
+function parseCustomLines(block: string): string[] {
+  if (!block) return [];
+  return block
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+function fmtDwellSec(seconds: number): string {
+  const rounded = Math.round(seconds * 1000) / 1000;
+  return String(rounded);
+}
+
+function appendSpindleStartAndCoolant(
+  lines: string[],
+  spindleRpm: number,
+  post: Required<PostProcessorConfig>
+): void {
+  lines.push(`M3 S${Math.round(spindleRpm)}`);
+  if (post.spindleDwellSec > 0) {
+    lines.push(`G4 P${fmtDwellSec(post.spindleDwellSec)} ; Spindle spin-up dwell`);
+  }
+  if (post.coolantMode === 'm7' || post.coolantMode === 'both') {
+    lines.push('M7 ; Mist coolant / aux relay on');
+  }
+  if (post.coolantMode === 'm8' || post.coolantMode === 'both') {
+    lines.push('M8 ; Flood coolant / vacuum relay on');
+  }
+}
+
+function appendSpindleAndCoolantStop(
+  lines: string[],
+  post: Required<PostProcessorConfig>,
+  comment: string
+): void {
+  lines.push(`M5 ; ${comment}`);
+  if (post.coolantMode !== 'none') {
+    lines.push('M9 ; Coolant / vacuum relay off');
+  }
+}
 
 function fmt(n: number): string {
   return Number.isFinite(n) ? n.toFixed(3) : '0.000';
@@ -175,10 +266,15 @@ function appendSegmentLines(
 
 /**
  * Emits deterministic GRBL 1.1+ G-code compatible with CNCjs.
- * Guarantees safe Z retracts before any lateral rapid move and applies `job.origin`.
+ * Guarantees safe Z retracts before any lateral rapid move, applies `job.origin`,
+ * and honors `job.postProcessor` (preamble, postamble, `G4 P<sec>` spindle dwell, and `M7`/`M8`/`M9` coolant relays).
+ * @param job Job configuration in millimeters (`mm`).
+ * @param segments Ordered toolpath segments in stock coordinates (`mm`, `Z = 0.0` at top of stock).
+ * @returns Complete GRBL 1.1+ `.nc` program string ending with `M2`.
  */
 export function emitGrblGcode(job: JobConfig, segments: ToolpathSegment[]): string {
   const origin = job.origin ?? 'bottom_left';
+  const post = resolvePostProcessorConfig(job.postProcessor);
   const { offsetX, offsetY } = getWorkOriginOffsetMm(
     job.stockWidthMm,
     job.stockHeightMm,
@@ -192,8 +288,10 @@ export function emitGrblGcode(job: JobConfig, segments: ToolpathSegment[]): stri
     'G90 ; Absolute positioning',
     'G17 ; XY plane',
     `G0 Z${fmt(job.safeZMm)}`,
-    `M3 S${Math.round(job.tool.spindleRpm)}`,
   ];
+
+  lines.push(...parseCustomLines(post.preamble));
+  appendSpindleStartAndCoolant(lines, job.tool.spindleRpm, post);
 
   const state: MachineState = {
     curX: 0,
@@ -207,8 +305,9 @@ export function emitGrblGcode(job: JobConfig, segments: ToolpathSegment[]): stri
   if (state.curZ < job.safeZMm - 1e-4) {
     lines.push(`G0 Z${fmt(job.safeZMm)}`);
   }
-  lines.push('M5 ; Spindle stop');
+  appendSpindleAndCoolantStop(lines, post, 'Spindle stop');
   lines.push('G0 X0.000 Y0.000');
+  lines.push(...parseCustomLines(post.postamble));
   lines.push('M2 ; Program end');
 
   return lines.join('\n') + '\n';
@@ -222,8 +321,11 @@ export interface SolvedOperationStep {
 
 /**
  * Emits a combined GRBL 1.1+ G-code file for an ordered multi-operation stack,
- * inserting safe Z retracts, `M5`, `(MSG, Change tool to ...)`, and `M0` pause
- * blocks whenever the active tool changes between steps.
+ * inserting safe Z retracts, `M5`, optional `M9`, `(MSG, Change tool to ...)`, `M0` pause,
+ * and `M3` + optional `G4 P<sec>` / `M7` / `M8` blocks whenever the active tool changes between steps.
+ * @param baseJob Base job configuration in millimeters (`mm`) including `origin` and `postProcessor`.
+ * @param solvedSteps Ordered solved operation steps.
+ * @returns Combined GRBL 1.1+ `.nc` program string ending with `M2`.
  */
 export function emitMultiStepGrblGcode(
   baseJob: JobConfig,
@@ -237,6 +339,7 @@ export function emitMultiStepGrblGcode(
   }
 
   const origin = baseJob.origin ?? 'bottom_left';
+  const post = resolvePostProcessorConfig(baseJob.postProcessor);
   const { offsetX, offsetY } = getWorkOriginOffsetMm(
     baseJob.stockWidthMm,
     baseJob.stockHeightMm,
@@ -252,6 +355,8 @@ export function emitMultiStepGrblGcode(
     `G0 Z${fmt(baseJob.safeZMm)}`,
   ];
 
+  lines.push(...parseCustomLines(post.preamble));
+
   const state: MachineState = {
     curX: 0,
     curY: 0,
@@ -265,21 +370,21 @@ export function emitMultiStepGrblGcode(
     const safeZ = Math.max(baseJob.safeZMm, job.safeZMm);
 
     if (idx === 0) {
-      lines.push(`M3 S${Math.round(job.tool.spindleRpm)}`);
+      appendSpindleStartAndCoolant(lines, job.tool.spindleRpm, post);
       activeToolId = job.tool.id;
     } else if (job.tool.id !== activeToolId) {
       if (state.curZ < safeZ - 1e-4) {
         lines.push(`G0 Z${fmt(safeZ)}`);
         state.curZ = safeZ;
       }
-      lines.push('M5 ; Spindle stop for tool change');
+      appendSpindleAndCoolantStop(lines, post, 'Spindle stop for tool change');
       lines.push('G0 X0.000 Y0.000');
       state.curX = 0;
       state.curY = 0;
       lines.push(`(MSG, Change tool to ${job.tool.name})`);
       lines.push('M0 ; Pause for manual tool change');
       lines.push(`G0 Z${fmt(safeZ)}`);
-      lines.push(`M3 S${Math.round(job.tool.spindleRpm)}`);
+      appendSpindleStartAndCoolant(lines, job.tool.spindleRpm, post);
       state.curZ = safeZ;
       state.lastFeed = -1;
       activeToolId = job.tool.id;
@@ -295,8 +400,9 @@ export function emitMultiStepGrblGcode(
   if (state.curZ < baseJob.safeZMm - 1e-4) {
     lines.push(`G0 Z${fmt(baseJob.safeZMm)}`);
   }
-  lines.push('M5 ; Spindle stop');
+  appendSpindleAndCoolantStop(lines, post, 'Spindle stop');
   lines.push('G0 X0.000 Y0.000');
+  lines.push(...parseCustomLines(post.postamble));
   lines.push('M2 ; Program end');
 
   return lines.join('\n') + '\n';

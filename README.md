@@ -58,6 +58,8 @@ Combine multiple carving, pocketing, and profile cutout steps on the same stock 
   - **`G2`/`G3` Arc Fitting (`arcs.ts`, `post/grbl.ts`):** Tangent circular arc fitting (`MOVE_ARC`) emitting GRBL 1.1+ Error-33-safe `G2`/`G3` with incremental `I`/`J` offsets.
 - **Interactive 2D/3D Workspace (`Canvas2D.tsx`, `Viewport3D.tsx`, `LayersAndOperationsPanel.tsx`):**
   - Split 2D/3D workspace with drag, scale, rotate, mirror, align/distribute, layer visibility/locking, per-operation contour subset assignment, draggable holding tabs, worker-side 3D carved wood simulation (`simulation.ts`), `mm`/`in` display toggle, configurable Work Origin, and single/combined/separate-file GRBL `.nc` export.
+- **GRBL 1.1+ Post-Processor Customization (`src/cam/post/grbl.ts`, `src/cam/engine.ts`):**
+  - Editable custom header preamble and footer postamble, configurable spindle spin-up dwell (`G4 P<sec>` after every `M3`), optional `M7`/`M8`/`M9` coolant & vacuum relay controls (with automatic shutoff/restart across multi-tool `M0` tool changes), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation.
 - **Project Persistence & Custom Tool Presets (`src/cam/project.ts`, `src/store/indexedDb.ts`, `src/store/projectStore.ts`):**
   - Automatic debounced **IndexedDB project autosave** (with `pagehide` / `visibilitychange` flush) and lossless **`.ovc.json` project export/import** preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` relief heightmaps (little-endian IEEE-754 Base64), layers, holding tabs, custom tool presets, templates, and job settings across reloads.
   - Inline **Save / Update / Delete Custom Tool** presets inside the Tool Geometry & Feeds panel.

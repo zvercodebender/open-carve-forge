@@ -18,6 +18,7 @@ import {
   syncLayersWithContours,
   translateContours,
 } from '../cam/cad';
+import { DEFAULT_POST_PROCESSOR, resolvePostProcessorConfig } from '../cam/post/grbl';
 import { DEFAULT_TOOLS } from '../cam/presets';
 import {
   parseProjectFromJson,
@@ -39,6 +40,7 @@ import {
   OperationMode,
   OperationStep,
   Point2D,
+  PostProcessorConfig,
   TextEngravingParams,
   ToolBit,
   ToolpathTemplate,
@@ -89,6 +91,7 @@ const INITIAL_JOB: JobConfig = {
     roughingTool: DEFAULT_TOOLS[2],
   },
   multiToolOutputMode: 'combined',
+  postProcessor: { ...DEFAULT_POST_PROCESSOR },
   layers: INITIAL_LAYERS,
   contours: [
     {
@@ -321,6 +324,7 @@ export interface ProjectState {
   setFontFamily: (name: string) => void;
   setJob: (updater: JobConfig | ((prev: JobConfig) => JobConfig)) => void;
   updateTool: (patch: Partial<ToolBit>) => void;
+  updatePostProcessor: (patch: Partial<PostProcessorConfig>) => void;
   setContours: (
     contours: Contour2D[],
     options?: { append?: boolean; layerId?: string }
@@ -529,6 +533,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
             }
           : undefined,
         layers: INITIAL_LAYERS.map((l) => ({ ...l })),
+        postProcessor: { ...DEFAULT_POST_PROCESSOR },
         contours: INITIAL_JOB.contours.map((c) => ({
           ...c,
           points: c.points.map((p) => ({ ...p })),
@@ -586,6 +591,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       job: {
         ...state.job,
         tool: { ...state.job.tool, ...patch },
+      },
+    })),
+
+  updatePostProcessor: (patch) =>
+    set((state) => ({
+      job: {
+        ...state.job,
+        postProcessor: {
+          ...resolvePostProcessorConfig(state.job.postProcessor),
+          ...patch,
+        },
       },
     })),
 
