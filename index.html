@@ -3,7 +3,87 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>OpenCarveForge — Browser 2.5D CAM & Inlay Generator</title>
+    <title>OpenCarveForge — Free Browser 2.5D CNC CAM, V-Carve &amp; Prismatic Inlay Generator</title>
+    <meta
+      name="description"
+      content="Zero-install, browser-only 2.5D CNC CAM and prismatic V-carve inlay generator inspired by Vectric VCarve and F-Engrave. Import SVG, DXF, TTF/CXF stick fonts, bitmaps, 16-bit heightmaps, and STL models to export GRBL 1.1 G-code (.nc) for CNCjs."
+    />
+    <meta
+      name="keywords"
+      content="OpenCarveForge, CNC CAM, browser CAM, V-Carve, prismatic V-carve inlay, F-Engrave alternative, Vectric VCarve alternative, GRBL G-code generator, CNCjs, 2D pocketing, rest machining, 3D relief carving, 16-bit heightmap, STL relief, CXF Hershey stick fonts, SVG to G-code, DXF to G-code, woodworking CNC"
+    />
+    <meta name="author" content="OpenCarveForge Contributors" />
+    <meta name="theme-color" content="#020617" />
+    <link rel="canonical" href="https://zvercodebender.github.io/open-carve-forge/" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+
+    <!-- Open Graph / Social Link Previews -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="OpenCarveForge" />
+    <meta
+      property="og:title"
+      content="OpenCarveForge — Browser 2.5D CNC CAM &amp; Prismatic V-Carve Inlay Generator"
+    />
+    <meta
+      property="og:description"
+      content="Free, open-source browser CAM for V-carving, cutting-board prismatic inlays, 2D pockets/profiles with holding tabs, single-line CXF stick fonts, and 3D heightmap/STL relief carving with GRBL 1.1 G-code export."
+    />
+    <meta property="og:url" content="https://zvercodebender.github.io/open-carve-forge/" />
+    <meta
+      property="og:image"
+      content="https://zvercodebender.github.io/open-carve-forge/og-preview.png"
+    />
+    <meta
+      property="og:image:alt"
+      content="OpenCarveForge Split 2D CAD Layout and 3D Carved Wood Preview showing a Prismatic V-Carve Inlay"
+    />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="OpenCarveForge — Browser 2.5D CNC CAM &amp; Prismatic V-Carve Inlay Generator"
+    />
+    <meta
+      name="twitter:description"
+      content="Zero-install browser CAM outputting GRBL 1.1 G-code for CNCjs: medial-axis V-carving, F-Engrave prismatic inlays, 2D pocketing with helical entries, CXF stick fonts, and 3D relief carving."
+    />
+    <meta
+      name="twitter:image"
+      content="https://zvercodebender.github.io/open-carve-forge/og-preview.png"
+    />
+
+    <!-- Structured Data (Schema.org WebApplication) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "OpenCarveForge",
+        "url": "https://zvercodebender.github.io/open-carve-forge/",
+        "codeRepository": "https://github.com/zvercodebender/open-carve-forge",
+        "applicationCategory": "DesignApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires modern browser with WebAssembly and WebGL support",
+        "isAccessibleForFree": true,
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "description": "Zero-install, browser-only 2.5D CNC CAM application for medial-axis V-carving, prismatic V-carve inlays, 2D pocketing and profile cutouts with holding tabs, single-line CXF/Hershey stick fonts, and 3D heightmap/STL relief carving exporting GRBL 1.1 G-code (.nc).",
+        "screenshot": "https://zvercodebender.github.io/open-carve-forge/og-preview.png",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "Medial-axis V-carving with flat-bottom cleanup (Concentric, Linear X, Linear Y, Crosshatch)",
+          "Prismatic V-carve inlays (female pocket and mirrored male plug) with interactive 2D mating cross-section diagram",
+          "2D pocketing, rest machining, helical G2/G3 ramp entries, and interactive draggable holding tabs",
+          "One-click Invert / Raised Text & Artwork mode",
+          "Single-line CXF / Hershey stick fonts and TrueType/OpenType text engraving",
+          "SVG, DXF, bitmap tracing, 16-bit PNG/TIFF heightmap, and STL 3D relief importers",
+          "Customizable GRBL 1.1+ post-processor exporting .nc files for CNCjs"
+        ]
+      }
+    </script>
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased">
     <div id="root"></div>

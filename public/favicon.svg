@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0f172a"/>
+  <rect x="3" y="3" width="58" height="58" rx="11" stroke="#1e293b" stroke-width="2"/>
+  <!-- Stylized V-bit + layered CNC stock -->
+  <path d="M12 24L32 13L52 24L32 35L12 24Z" fill="#0284c7" fill-opacity="0.25" stroke="#38bdf8" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M14 34L32 44L50 34" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M14 43L32 53L50 43" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27 17H37L32 28L27 17Z" fill="#38bdf8"/>
+</svg>

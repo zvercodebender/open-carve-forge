@@ -2,6 +2,36 @@
   "name": "open-carve-forge",
   "private": true,
   "version": "0.2.0",
+  "description": "Zero-install, browser-only 2.5D CNC CAM & prismatic V-carve inlay generator outputting GRBL 1.1+ G-code (.nc) for CNCjs.",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://zvercodebender.github.io/open-carve-forge/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zvercodebender/open-carve-forge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zvercodebender/open-carve-forge/issues"
+  },
+  "keywords": [
+    "cnc",
+    "cam",
+    "grbl",
+    "gcode",
+    "vcarve",
+    "inlay",
+    "f-engrave",
+    "woodworking",
+    "cncjs",
+    "svg",
+    "dxf",
+    "cxf",
+    "hershey",
+    "heightmap",
+    "stl",
+    "3d-relief",
+    "threejs",
+    "typescript"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",

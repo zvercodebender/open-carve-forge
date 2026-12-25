@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://zvercodebender.github.io/open-carve-forge/sitemap.xml

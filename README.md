@@ -1,6 +1,12 @@
 # OpenCarveForge (100% TypeScript React + Three.js CAM)
 
-Zero-install, browser-only 2.5D CAD/CAM application inspired by Vectric VCarve and Scorch Works' F-Engrave. Computes medial-axis V-carves, prismatic V-carve inlays (female pocket + mirrored male plug), 2D pockets/profiles with helical entries and interactive holding tabs, and 3D heightmap/STL relief toolpaths inside a Web Worker, exporting deterministic GRBL 1.1+ G-code (`.nc`) ready for CNCjs.
+[![Live App](https://img.shields.io/badge/Live%20App-GitHub%20Pages-0284c7?logo=github)](https://zvercodebender.github.io/open-carve-forge/)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
+[![GRBL 1.1+](https://img.shields.io/badge/GRBL-1.1%2B%20(.nc)-10b981)](docs/guides/vcarve.md)
+
+**Launch directly in your browser:** https://zvercodebender.github.io/open-carve-forge/
+
+Zero-install, free open-source browser 2.5D CAD/CAM application — a web-based alternative to Vectric VCarve, Carbide Create, and Scorch Works' F-Engrave. Computes medial-axis V-carves, cutting-board prismatic V-carve inlays (female pocket + mirrored male plug with live 2D mating cross-section), one-click raised/inverted text, single-line `.cxf`/Hershey stick-font scoring, 2D pockets/profiles with helical `G2`/`G3` entries and interactive holding tabs, and 3D 16-bit heightmap/STL relief toolpaths inside a Web Worker, exporting deterministic GRBL 1.1+ G-code (`.nc`) ready for CNCjs, Shapeoko, FoxAlien, and 3018-class hobby CNC routers.
 
 ## Screenshots
 
@@ -134,3 +140,7 @@ flowchart LR
 - `src/store/` — Zustand state store (`projectStore.ts`) and browser IndexedDB autosave adapter (`indexedDb.ts`) for jobs, layers, selections, transforms, custom tools, templates, and holding tabs
 - `src/components/` — React + Tailwind + React Three Fiber 2D/3D workspace & importer panels
 - `tests/` — Vitest pure-Node unit & GRBL G-code safety test suite
+
+## License
+
+OpenCarveForge is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [LICENSE](LICENSE) for details. G-code (`.nc`) and project files (`.ocf`) you generate with OpenCarveForge are entirely your own.
