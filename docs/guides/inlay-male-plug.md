@@ -86,6 +86,7 @@
 | **Plug Relief Border** | `inlay.plugBorderShape` | `'none' \| 'box' \| 'circle'` | `'none'` (`Contour Trench`) | Outer boundary of the waste region cleared around the proud male plug (`Contour Trench`, `Bounding Box`, or `Bounding Circle`). |
 | **Border Margin** | `inlay.plugBorderMarginMm` | `mm` | `max(tool.diameterMm, 6.0)` | Distance cleared outward past the expanded plug outline. |
 | **Two-Bit Flat Cleanup Bit** | `clearanceTool` | `ToolBit` / `None` | `None` | Optional flat end mill that clears the wide waste floor outside the plug before the V-bit finishes the prismatic plug walls. |
+| **Cleanup Pass Direction** | `cleanupDirection` | `'concentric' \| 'linear_x' \| 'linear_y' \| 'crosshatch'` | `'concentric'` | Controls the flat trench/floor clearing pattern: inward concentric rings, serpentine **Linear X**, serpentine **Linear Y**, or **Crosshatch (X + Y)**. |
 
 ---
 

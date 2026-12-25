@@ -34,6 +34,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Editable GRBL header preamble & footer postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands (including automatic `M9` shutoff before tool-change `M0` pauses and restart after), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation persisted in IndexedDB & `.ocf`.
 - [x] **Inlay Mating Cross-Section Diagram (`src/cam/solvers/inlay.ts`, `src/components/InlayCrossSectionDiagram.tsx`)**
   - Interactive 2D prismatic cross-section preview showing female pocket walls, flipped male plug, glue gap, top air gap, V-bit angle, exploded-to-seated fit slider, stroke-width scrubbing, hover callouts, and depth-clamp warnings inline and in an expanded modal.
+- [x] **Cleanup Pass Direction Control (`src/cam/clearing.ts`, `solvers/vcarve.ts`, `solvers/inlay.ts`)**
+  - Supports **Concentric Rings**, **Linear X (Horizontal)**, **Linear Y (Vertical)**, and **Crosshatch (X + Y)** island-aware serpentine flat-bottom cleanup passes across V-Carve and Prismatic Inlay modes, persisted in IndexedDB & `.ocf`.
 
 ---
 
@@ -54,8 +56,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Parse single-stroke `.cxf` engraving fonts for fast centerline scoring without double-wall outlines.
 - [ ] **One-Click "Invert / Raised Text" Mode**
   - Automatically frame and invert contours so letters/artwork stand proud above a pocketed background.
-- [ ] **Cleanup Pass Direction Control (`X` / `Y` / `Crosshatch`)**
-  - Support linear X, linear Y, and crosshatch flat-bottom cleanup passes in addition to concentric offset rings.
 
 ### 3. CAM Optimization & 3D Workspace Polish
 

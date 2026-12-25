@@ -33,6 +33,7 @@ import {
   buildSingleNcFilename,
 } from './cam/templates';
 import {
+  CleanupPassDirection,
   CoolantMode,
   OperationMode,
   PerStepToolpathFile,
@@ -1625,6 +1626,26 @@ export function App() {
                       </option>
                     ))}
                 </select>
+                {job.mode === 'vcarve' && (
+                  <label className="flex justify-between items-center text-xs text-slate-300 pt-1">
+                    <span>Cleanup Pass Direction</span>
+                    <select
+                      value={job.cleanupDirection ?? 'concentric'}
+                      onChange={(e) =>
+                        setJob({
+                          ...job,
+                          cleanupDirection: e.target.value as CleanupPassDirection,
+                        })
+                      }
+                      className="rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-xs text-slate-100"
+                    >
+                      <option value="concentric">Concentric Rings</option>
+                      <option value="linear_x">Linear X (Horizontal)</option>
+                      <option value="linear_y">Linear Y (Vertical)</option>
+                      <option value="crosshatch">Crosshatch (X + Y)</option>
+                    </select>
+                  </label>
+                )}
               </div>
             )}
 
@@ -1993,6 +2014,24 @@ export function App() {
                         </option>
                       ))}
                   </select>
+                  <label className="flex justify-between items-center text-xs text-slate-300 pt-1">
+                    <span>Cleanup Pass Direction</span>
+                    <select
+                      value={job.cleanupDirection ?? 'concentric'}
+                      onChange={(e) =>
+                        setJob({
+                          ...job,
+                          cleanupDirection: e.target.value as CleanupPassDirection,
+                        })
+                      }
+                      className="rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-xs text-slate-100"
+                    >
+                      <option value="concentric">Concentric Rings</option>
+                      <option value="linear_x">Linear X (Horizontal)</option>
+                      <option value="linear_y">Linear Y (Vertical)</option>
+                      <option value="crosshatch">Crosshatch (X + Y)</option>
+                    </select>
+                  </label>
                 </div>
 
                 {/* Live Interactive 2D Mating Cross-Section Preview */}

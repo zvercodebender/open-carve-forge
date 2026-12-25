@@ -130,6 +130,7 @@ export function createJobForStep(baseJob: JobConfig, step: OperationStep): JobCo
     inlay: step.inlay ?? baseJob.inlay,
     profileTabs: step.profileTabs ?? baseJob.profileTabs,
     clearanceTool: step.clearanceTool ?? baseJob.clearanceTool,
+    cleanupDirection: step.cleanupDirection ?? baseJob.cleanupDirection,
     relief: step.relief ?? baseJob.relief,
     contours: stepContours,
     targetContourIds: undefined,

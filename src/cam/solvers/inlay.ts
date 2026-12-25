@@ -9,7 +9,9 @@ import {
   Paths64,
   union,
 } from 'clipper2-ts';
+import { emitFlatClearingAtZ, emitFlatClearingMultiPass } from '../clearing';
 import {
+  CleanupPassDirection,
   Contour2D,
   InlayParams,
   JobConfig,
@@ -32,7 +34,6 @@ const DEFAULT_INLAY: InlayParams = {
   useMedialAxis: true,
 };
 
-const MAX_OFFSET_RINGS = 500;
 const MITER_LIMIT = 2.5;
 const ARC_TOLERANCE_MM = 0.05;
 const REST_OVERLAP_MM = 0.15;
@@ -328,46 +329,6 @@ function emitClosedPathsAtZ(
   }
 }
 
-function emitConcentricClearing(
-  region: Paths64,
-  targetDepthMm: number,
-  tool: ToolBit,
-  joinType: JoinType,
-  out: ToolpathSegment[],
-  skipOuterBoundary = false
-): void {
-  if (region.length === 0) return;
-  const stepdown = Math.max(0.2, tool.stepdownMm);
-  const stepover = Math.max(0.25, tool.diameterMm * Math.max(0.05, tool.stepoverRatio));
-  const passes = Math.max(1, Math.ceil(targetDepthMm / stepdown));
-  const arcTol = ARC_TOLERANCE_MM * CLIPPER_SCALE;
-
-  const rings: Paths64[] = [];
-  const startK = skipOuterBoundary ? 1 : 0;
-  for (let k = startK; k < MAX_OFFSET_RINGS; k++) {
-    const ring =
-      k === 0
-        ? region
-        : inflatePaths(
-            region,
-            -k * stepover * CLIPPER_SCALE,
-            joinType,
-            EndType.Polygon,
-            MITER_LIMIT,
-            arcTol
-          );
-    if (ring.length === 0) break;
-    rings.push(ring);
-  }
-
-  for (let pass = 1; pass <= passes; pass++) {
-    const z = -Math.min(targetDepthMm, pass * stepdown);
-    for (const ring of rings) {
-      emitClosedPathsAtZ(ring, z, tool.feedRateMmMin, out);
-    }
-  }
-}
-
 /**
  * Builds the outer relief pocket boundary around `plugBoundary` for `inlay_male_plug`:
  * - `'none'`: contour-hugging rounded relief trench
@@ -451,6 +412,7 @@ function solveFemalePocketTwoBit(
 
   const clearanceSegments: ToolpathSegment[] = [];
   const vbitSegments: ToolpathSegment[] = [];
+  const cleanupDir: CleanupPassDirection = job.cleanupDirection ?? 'concentric';
 
   const stepdown = Math.max(0.2, job.tool.stepdownMm);
   const stepover = Math.max(0.25, job.tool.diameterMm * Math.max(0.05, job.tool.stepoverRatio));
@@ -483,13 +445,14 @@ function solveFemalePocketTwoBit(
     );
 
     if (flatCenters.length > 0) {
-      emitConcentricClearing(
+      emitFlatClearingMultiPass(
         flatCenters,
         metrics.femaleTargetDepthMm,
         flatClearanceBit,
+        cleanupDir,
         JoinType.Miter,
         clearanceSegments,
-        false
+        { skipOuterBoundary: false, scale: CLIPPER_SCALE }
       );
 
       flatClearedArea = inflatePaths(
@@ -530,22 +493,16 @@ function solveFemalePocketTwoBit(
         ? difference(wallBoundary, flatClearedArea, FillRule.EvenOdd)
         : wallBoundary;
 
-    const startK = flatClearedArea.length > 0 ? 0 : 1;
-    for (let k = startK; k < MAX_OFFSET_RINGS; k++) {
-      const ring =
-        k === 0
-          ? interiorTarget
-          : inflatePaths(
-              interiorTarget,
-              -k * stepover * CLIPPER_SCALE,
-              JoinType.Miter,
-              EndType.Polygon,
-              MITER_LIMIT,
-              arcTol
-            );
-      if (ring.length === 0) break;
-      emitClosedPathsAtZ(ring, z, job.tool.feedRateMmMin, vbitSegments);
-    }
+    emitFlatClearingAtZ(
+      interiorTarget,
+      z,
+      stepover,
+      job.tool.feedRateMmMin,
+      cleanupDir,
+      JoinType.Miter,
+      vbitSegments,
+      { skipOuterBoundary: flatClearedArea.length === 0, scale: CLIPPER_SCALE }
+    );
   }
 
   // 3. Medial-axis corner sharpening & thin-stroke tapering (so strokes narrower than
@@ -585,6 +542,7 @@ function solveMalePlugTwoBit(
 
   const clearanceSegments: ToolpathSegment[] = [];
   const vbitSegments: ToolpathSegment[] = [];
+  const cleanupDir: CleanupPassDirection = job.cleanupDirection ?? 'concentric';
 
   const stepdown = Math.max(0.2, job.tool.stepdownMm);
   const stepover = Math.max(0.25, job.tool.diameterMm * Math.max(0.05, job.tool.stepoverRatio));
@@ -632,13 +590,14 @@ function solveMalePlugTwoBit(
     );
 
     if (flatCenters.length > 0) {
-      emitConcentricClearing(
+      emitFlatClearingMultiPass(
         flatCenters,
         metrics.malePlugDepthMm,
         flatClearanceBit,
+        cleanupDir,
         JoinType.Round,
         clearanceSegments,
-        false
+        { skipOuterBoundary: false, scale: CLIPPER_SCALE }
       );
 
       flatClearedArea = inflatePaths(
@@ -652,31 +611,11 @@ function solveMalePlugTwoBit(
     }
   }
 
-  // 2. V-bit plug perimeter + remaining unmachined trench rings
+  // 2. V-bit plug perimeter + remaining unmachined trench clearing
   const vbitTrenchTarget =
     flatClearedArea.length > 0
       ? difference(trenchRegion, flatClearedArea, FillRule.EvenOdd)
       : trenchRegion;
-
-  const trenchClearingRings: Paths64[] = [];
-  if (vbitTrenchTarget.length > 0) {
-    const startK = flatClearedArea.length > 0 ? 0 : 1;
-    for (let k = startK; k < MAX_OFFSET_RINGS; k++) {
-      const ring =
-        k === 0
-          ? vbitTrenchTarget
-          : inflatePaths(
-              vbitTrenchTarget,
-              -k * stepover * CLIPPER_SCALE,
-              JoinType.Round,
-              EndType.Polygon,
-              MITER_LIMIT,
-              arcTol
-            );
-      if (ring.length === 0) break;
-      trenchClearingRings.push(ring);
-    }
-  }
 
   for (let pass = 1; pass <= passes; pass++) {
     const cutDepth = Math.min(metrics.malePlugDepthMm, pass * stepdown);
@@ -686,8 +625,17 @@ function solveMalePlugTwoBit(
     emitClosedPathsAtZ(plugBoundary, z, job.tool.feedRateMmMin, vbitSegments);
 
     // Clear surrounding relief trench (or unmachined corners in two-bit mode)
-    for (const ring of trenchClearingRings) {
-      emitClosedPathsAtZ(ring, z, job.tool.feedRateMmMin, vbitSegments);
+    if (vbitTrenchTarget.length > 0) {
+      emitFlatClearingAtZ(
+        vbitTrenchTarget,
+        z,
+        stepover,
+        job.tool.feedRateMmMin,
+        cleanupDir,
+        JoinType.Round,
+        vbitSegments,
+        { skipOuterBoundary: flatClearedArea.length === 0, scale: CLIPPER_SCALE }
+      );
     }
   }
 

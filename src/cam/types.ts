@@ -129,6 +129,15 @@ export interface ReliefParams {
   roughingTool?: ToolBit;
 }
 
+/**
+ * Flat-bottom cleanup / clearing pass strategy for V-Carve and Prismatic Inlay floors.
+ * - `'concentric'`: Inward offset rings following the region boundary (default).
+ * - `'linear_x'`: Serpentine horizontal scanlines along X + perimeter cleanup.
+ * - `'linear_y'`: Serpentine vertical scanlines along Y + perimeter cleanup.
+ * - `'crosshatch'`: Linear X passes followed by perpendicular Linear Y passes + perimeter cleanup.
+ */
+export type CleanupPassDirection = 'concentric' | 'linear_x' | 'linear_y' | 'crosshatch';
+
 export interface OperationStep {
   id: string;
   name: string;
@@ -139,6 +148,8 @@ export interface OperationStep {
   inlay?: InlayParams;
   profileTabs?: HoldingTabParams;
   clearanceTool?: ToolBit;
+  /** Optional flat-bottom cleanup pass direction for V-carve and inlay steps (default: `'concentric'`). */
+  cleanupDirection?: CleanupPassDirection;
   relief?: ReliefParams;
   /** Optional subset of contour IDs targeted by this operation (undefined = all visible) */
   contourIds?: string[];
@@ -217,6 +228,8 @@ export interface JobConfig {
   inlay?: InlayParams;
   profileTabs?: HoldingTabParams;
   clearanceTool?: ToolBit;
+  /** Flat-bottom cleanup pass direction for V-carve and prismatic inlay floors (default: `'concentric'`). */
+  cleanupDirection?: CleanupPassDirection;
   heightmap?: HeightmapGrid;
   relief?: ReliefParams;
   /** Optional ordered multi-operation toolpath stack (e.g. from a reusable template) */

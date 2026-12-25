@@ -3,6 +3,7 @@ import { resolvePostProcessorConfig } from './post/grbl';
 import { DEFAULT_TOOLS } from './presets';
 import { BUILTIN_TEMPLATES } from './templates';
 import {
+  CleanupPassDirection,
   Contour2D,
   HeightmapGrid,
   JobConfig,
@@ -103,6 +104,13 @@ const VALID_ORIGINS = new Set<WorkOrigin>([
   'top_left',
   'bottom_right',
   'top_right',
+]);
+
+const VALID_CLEANUP_DIRECTIONS = new Set<CleanupPassDirection>([
+  'concentric',
+  'linear_x',
+  'linear_y',
+  'crosshatch',
 ]);
 
 /**
@@ -435,6 +443,12 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
       ? resolvePostProcessorConfig(rawJob.postProcessor as PostProcessorConfig)
       : undefined;
 
+  const cleanupDirection: CleanupPassDirection | undefined =
+    typeof rawJob.cleanupDirection === 'string' &&
+    VALID_CLEANUP_DIRECTIONS.has(rawJob.cleanupDirection as CleanupPassDirection)
+      ? (rawJob.cleanupDirection as CleanupPassDirection)
+      : undefined;
+
   const job: JobConfig = {
     ...(rawJob as unknown as JobConfig),
     stockWidthMm,
@@ -449,6 +463,7 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
     layers,
     heightmap,
     postProcessor,
+    cleanupDirection,
   };
 
   const rawTemplates = Array.isArray(obj.templates)

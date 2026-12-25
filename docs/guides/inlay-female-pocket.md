@@ -83,6 +83,7 @@
 | **Max Depth Clamp** | `maxCutDepthMm` | `mm` | `6.0 mm` | Hard safety ceiling on Z plunge depth: `femaleTargetDepth = min(inlayDepthMm, maxCutDepthMm)`. Keep `>= Inlay Depth`. |
 | **Medial-Axis Corner Ramps** | `inlay.useMedialAxis` | boolean | `true` | Enables Voronoi medial-axis passes that taper thin strokes and ramp cleanly up into sharp inside corners so corners mate tightly without rounded gaps. |
 | **Two-Bit Flat Cleanup Bit** | `clearanceTool` | `ToolBit` / `None` | `None` | Optional flat end mill that clears the wide flat bottom area safely inset from the sloped V-walls, followed by the V-bit finishing walls & corners. |
+| **Cleanup Pass Direction** | `cleanupDirection` | `'concentric' \| 'linear_x' \| 'linear_y' \| 'crosshatch'` | `'concentric'` | Controls the flat-bottom floor clearing pattern: inward concentric rings, serpentine **Linear X** (horizontal along wood grain), serpentine **Linear Y** (vertical), or **Crosshatch (X + Y)** for ultra-smooth floors. |
 
 ---
 
