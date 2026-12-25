@@ -28,7 +28,7 @@ const VALID_COOLANT_MODES = new Set<CoolantMode>(['none', 'm7', 'm8', 'both']);
 function getAppVersion(): string {
   return typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__
     ? __APP_VERSION__
-    : 'v0.1.0-dev';
+    : 'v0.2.0-dev';
 }
 
 /**
