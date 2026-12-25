@@ -28,7 +28,7 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - 3D helical `G2`/`G3` ramp entries for circular pockets, circular profiles, and island-safe tight plunge zones.
 - [x] **Project Persistence & Custom Tool Presets (`src/cam/project.ts`, `src/store/indexedDb.ts`, `src/store/projectStore.ts`)**
   - **IndexedDB project autosave** (500 ms debounced + `pagehide`/`visibilitychange` flush) restoring full state across browser reloads.
-  - **Full `.ovc.json` project export/import** preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` heightmaps (lossless IEEE-754 little-endian Base64), layers, holding tabs, custom tool presets, templates, and job settings.
+  - [x]  **Full `.ovc.json` project export/import** preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` heightmaps (lossless IEEE-754 little-endian Base64), layers, holding tabs, custom tool presets, templates, and job settings.
   - Inline **Save / Update / Delete Custom Tool** presets inside the Tool Geometry & Feeds panel.
 - [x] **Post-Processor Customization (`src/cam/post/grbl.ts`, `src/cam/engine.ts`, `src/App.tsx`)**
   - Editable GRBL header preamble & footer postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands (including automatic `M9` shutoff before tool-change `M0` pauses and restart after), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation persisted in IndexedDB & `.ovc.json`.
