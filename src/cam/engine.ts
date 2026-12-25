@@ -240,7 +240,8 @@ function packSegments(
 
 function buildMultiStepResult(
   baseJob: JobConfig,
-  solvedSteps: SolvedOperationStep[]
+  solvedSteps: SolvedOperationStep[],
+  projectName?: string
 ): ToolpathResult {
   const stepFiles: PerStepToolpathFile[] = [];
   const allSegments: ToolpathSegment[] = [];
@@ -260,7 +261,7 @@ function buildMultiStepResult(
       toolId: step.tool.id,
       toolName: step.tool.name,
       mode: step.mode,
-      filename: buildStepFilename(idx, step),
+      filename: buildStepFilename(idx, step, projectName),
       segments,
       gcode: stepGcode,
       estimatedSeconds: estimateToolpathSeconds(segments, stepPost, segments.length > 0 ? 1 : 0),
@@ -294,7 +295,7 @@ function buildMultiStepResult(
  * or ordered multi-operation template stacks (`job.operations`), injects explicit safe-Z rapid
  * transitions, packs transferable TypedArrays for Three.js, and emits deterministic GRBL 1.1+ G-code.
  */
-export function computeJob(job: JobConfig): ToolpathResult {
+export function computeJob(job: JobConfig, projectName?: string): ToolpathResult {
   const enabledOps = job.operations?.filter((s) => s.enabled !== false) ?? [];
 
   if (enabledOps.length > 0) {
@@ -303,7 +304,7 @@ export function computeJob(job: JobConfig): ToolpathResult {
       const stepSegments = withSafeTransitions(stepJob, dispatchSolver(stepJob));
       return { step, job: stepJob, segments: stepSegments };
     });
-    return buildMultiStepResult(job, solvedSteps);
+    return buildMultiStepResult(job, solvedSteps, projectName);
   }
 
   // Apply layer visibility and optional single-operation contour subset filtering
@@ -367,7 +368,7 @@ export function computeJob(job: JobConfig): ToolpathResult {
           ),
         },
       ];
-      return buildMultiStepResult(activeJob, solvedSteps);
+      return buildMultiStepResult(activeJob, solvedSteps, projectName);
     }
 
     // Clearance bit could not fit inside narrow geometry -> fall through with V-bit only

@@ -26,12 +26,12 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **`G2`/`G3` Arc Fitting & Helical Entries (`src/cam/arcs.ts`, `post/grbl.ts`, `solvers/pocket.ts`)**
   - Tangent circular arc fitting (`MOVE_ARC` -> Error-33-safe `G2`/`G3` with incremental `I`/`J`) across 2D/2.5D solvers and arc-aware 3D wood simulation & preview.
   - 3D helical `G2`/`G3` ramp entries for circular pockets, circular profiles, and island-safe tight plunge zones.
-- [x] **Project Persistence & Custom Tool Presets (`src/cam/project.ts`, `src/store/indexedDb.ts`, `src/store/projectStore.ts`)**
+- [x] **Project Persistence & Custom Tool Presets (`src/cam/project.ts`, `src/store/indexedDb.ts`, `src/store/projectStore.ts`, `src/utils/fileDialog.ts`)**
   - **IndexedDB project autosave** (500 ms debounced + `pagehide`/`visibilitychange` flush) restoring full state across browser reloads.
-  - [x]  **Full `.ovc.json` project export/import** preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` heightmaps (lossless IEEE-754 little-endian Base64), layers, holding tabs, custom tool presets, templates, and job settings.
+  - **Full `.ocf` JSON project save/open** (with native OS Save File dialog via `showSaveFilePicker` and browser-download fallback) preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` heightmaps (lossless IEEE-754 little-endian Base64), layers, holding tabs, custom tool presets, templates, and job settings.
   - Inline **Save / Update / Delete Custom Tool** presets inside the Tool Geometry & Feeds panel.
 - [x] **Post-Processor Customization (`src/cam/post/grbl.ts`, `src/cam/engine.ts`, `src/App.tsx`)**
-  - Editable GRBL header preamble & footer postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands (including automatic `M9` shutoff before tool-change `M0` pauses and restart after), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation persisted in IndexedDB & `.ovc.json`.
+  - Editable GRBL header preamble & footer postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands (including automatic `M9` shutoff before tool-change `M0` pauses and restart after), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation persisted in IndexedDB & `.ocf`.
 
 ---
 

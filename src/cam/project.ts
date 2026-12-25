@@ -14,10 +14,13 @@ import {
   WorkOrigin,
 } from './types';
 
-/** Canonical format identifier stored inside `.ovc.json` project files. */
+/** Canonical format identifier stored inside `.ocf` JSON project files. */
 export const PROJECT_FILE_FORMAT = 'open-carve-forge-project' as const;
 
-/** Schema version for `.ovc.json` project files. */
+/** Canonical file extension for OpenCarveForge JSON project files. */
+export const PROJECT_FILE_EXTENSION = '.ocf' as const;
+
+/** Schema version for `.ocf` project files. */
 export const PROJECT_FILE_VERSION = 1 as const;
 
 /**
@@ -39,7 +42,7 @@ export interface SerializedHeightmapGrid {
 
 /**
  * Complete in-memory OpenCarveForge project snapshot suitable for IndexedDB structured
- * cloning or `.ovc.json` serialization. All geometric quantities are in millimeters (mm).
+ * cloning or `.ocf` JSON serialization. All geometric quantities are in millimeters (mm).
  */
 export interface ProjectSnapshot {
   name: string;
@@ -55,7 +58,7 @@ export interface ProjectSnapshot {
 }
 
 /**
- * On-disk JSON schema for `.ovc.json` portable project archives.
+ * On-disk JSON schema for `.ocf` portable project files.
  */
 export interface SerializedProjectFile {
   format: typeof PROJECT_FILE_FORMAT;
@@ -318,7 +321,7 @@ function sanitizeContours(raw: unknown): Contour2D[] {
 }
 
 /**
- * Converts an in-memory `ProjectSnapshot` into a JSON-serializable `.ovc.json` object,
+ * Converts an in-memory `ProjectSnapshot` into a JSON-serializable `.ocf` object,
  * encoding any `HeightmapGrid.data` (`Float32Array`) as lossless little-endian Base64.
  * @param snapshot Project snapshot with all geometry in millimeters (`mm`).
  * @returns Portable `SerializedProjectFile` object.
@@ -350,16 +353,16 @@ export function serializeProjectToObject(
 }
 
 /**
- * Serializes a `ProjectSnapshot` to pretty-printed `.ovc.json` text.
+ * Serializes a `ProjectSnapshot` to pretty-printed `.ocf` JSON text.
  * @param snapshot Project snapshot in millimeters (`mm`).
- * @returns UTF-8 JSON string ready for `.ovc.json` file download.
+ * @returns UTF-8 JSON string ready for `.ocf` file export.
  */
 export function serializeProjectToJson(snapshot: ProjectSnapshot): string {
   return JSON.stringify(serializeProjectToObject(snapshot), null, 2);
 }
 
 /**
- * Validates and hydrates a parsed `.ovc.json` object or IndexedDB record back into a
+ * Validates and hydrates a parsed `.ocf` JSON object or IndexedDB record back into a
  * live `ProjectSnapshot` with reconstructed `Float32Array` heightmap and synced layers.
  * @param raw Unknown parsed JSON object or IndexedDB snapshot record.
  * @returns Validated `ProjectSnapshot` in millimeters (`mm`).
@@ -527,8 +530,8 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
 }
 
 /**
- * Parses an `.ovc.json` UTF-8 string into a validated `ProjectSnapshot`.
- * @param json Raw `.ovc.json` file contents.
+ * Parses an `.ocf` UTF-8 JSON string into a validated `ProjectSnapshot`.
+ * @param json Raw `.ocf` file contents.
  * @returns Validated `ProjectSnapshot` with reconstructed `Float32Array` heightmap (if any).
  */
 export function parseProjectFromJson(json: string): ProjectSnapshot {
@@ -537,14 +540,14 @@ export function parseProjectFromJson(json: string): ProjectSnapshot {
 }
 
 /**
- * Generates a deterministic `.ovc.json` download filename from a project name.
+ * Generates a deterministic `.ocf` filename from a project name.
  * @param projectName Human-readable project title.
- * @returns Slugified filename ending in `.ovc.json`.
+ * @returns Slugified filename ending in `.ocf`.
  */
 export function buildProjectFilename(projectName: string): string {
   const slug = projectName
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return `${slug || 'open-carve-forge-project'}.ovc.json`;
+  return `${slug || 'open-carve-forge-project'}${PROJECT_FILE_EXTENSION}`;
 }

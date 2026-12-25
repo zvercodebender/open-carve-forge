@@ -29,7 +29,7 @@ This document captures the architectural decisions and roadmap established prior
 - **Milestone 1 (`feat/vcarve-and-inlay` — Complete):** Ported F-Engrave's prismatic V-carve inlay solver (`src/cam/solvers/inlay.ts`) and medial-axis V-carve solver (`src/cam/solvers/vcarve.ts`) with Vitest golden tests.
 - **Milestone 2 (`feat/pocketing-and-rest` — Complete):** Implemented `clipper2-ts` pocket clearing, islands, interactive holding tabs, helical ramp entries, `G2`/`G3` arc fitting (`src/cam/arcs.ts`), and multi-tool rest machining (`src/cam/solvers/pocket.ts`).
 - **Milestone 3 (`feat/relief-carving` — Complete):** Implemented direct 16-bit PNG & 16/32-bit TIFF decoding (`src/cam/importers/heightmap.ts`), STL orthographic Z-buffer rasterization (`src/components/StlHeightmapLoader.tsx`), and relief roughing/tapered ball-nose finishing (`src/cam/solvers/relief.ts`).
-- **Milestone 4 (`feat/cad-and-templates` — In Progress):** Implemented SVG/DXF/TTF/Bitmap importers, interactive 2D CAD layout canvas (`Canvas2D.tsx`), layer/operation contour assignment, reusable multi-bit templates (`src/cam/templates.ts`), IndexedDB project autosave (`src/store/indexedDb.ts`), portable `.ovc.json` serialization (`src/cam/project.ts`), and custom tool preset saving; remaining items (two-sided flip, XY job tiling, custom template UI editor) are tracked in `docs/ROADMAP.md`.
+- **Milestone 4 (`feat/cad-and-templates` — In Progress):** Implemented SVG/DXF/TTF/Bitmap importers, interactive 2D CAD layout canvas (`Canvas2D.tsx`), layer/operation contour assignment, reusable multi-bit templates (`src/cam/templates.ts`), IndexedDB project autosave (`src/store/indexedDb.ts`), portable `.ocf` JSON serialization (`src/cam/project.ts`) with native Save File dialog (`src/utils/fileDialog.ts`), and custom tool preset saving; remaining items (two-sided flip, XY job tiling, custom template UI editor) are tracked in `docs/ROADMAP.md`.
 
 ## System Architecture & Data Flow
 
@@ -38,7 +38,7 @@ flowchart LR
   subgraph UI["Main Thread (React + Zustand + Three.js)"]
     App["App.tsx / Mode-Aware Sidebar"]
     Store["store/projectStore.ts"]
-    Persist["store/indexedDb.ts + cam/project.ts (.ovc.json)"]
+    Persist["store/indexedDb.ts + cam/project.ts (.ocf)"]
     Panels["Layers, Bitmap Trace, 16-Bit & STL Panels"]
     Canvas2D["Canvas2D.tsx (2D CAD & Tabs)"]
     View3D["Viewport3D.tsx (R3F Carved Wood & Toolpath)"]

@@ -139,18 +139,87 @@ export function createJobForStep(baseJob: JobConfig, step: OperationStep): JobCo
 }
 
 /**
- * Generates a deterministic CNCjs-friendly `.nc` filename for a step inside a multi-tool job.
+ * Normalizes a human-readable project name into a lowercase filename slug.
+ * Returns an empty string when unset, blank, or still set to the default `"Untitled Project"`.
+ * @param projectName Optional project title.
+ * @returns URL/filesystem-safe slug or `""` when no custom project name is set.
  */
-export function buildStepFilename(stepIndex: number, step: OperationStep): string {
+export function normalizeProjectSlug(projectName?: string): string {
+  const trimmed = projectName?.trim() ?? '';
+  if (!trimmed || trimmed.toLowerCase() === 'untitled project') {
+    return '';
+  }
+  return trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Generates a deterministic CNCjs-friendly `.nc` filename for a step inside a multi-tool job.
+ * When `projectName` is set (non-empty and not `"Untitled Project"`), inserts the project slug
+ * between the numeric prefix (`01-`, `02-`, ...) and the step/tool slug.
+ * @param stepIndex Zero-based step index.
+ * @param step Operation step metadata.
+ * @param projectName Optional project name.
+ * @returns Numbered `.nc` filename (e.g. `01-my-sign-v-carve-vbit-60.nc`).
+ */
+export function buildStepFilename(
+  stepIndex: number,
+  step: OperationStep,
+  projectName?: string
+): string {
   const num = String(stepIndex + 1).padStart(2, '0');
   const slug = (s: string) =>
     s
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
+  const projectSlug = normalizeProjectSlug(projectName);
   const stepSlug = slug(step.name || step.mode);
   const toolSlug = slug(step.tool.id || step.tool.name);
-  return `${num}-${stepSlug}-${toolSlug}.nc`;
+  return projectSlug
+    ? `${num}-${projectSlug}-${stepSlug}-${toolSlug}.nc`
+    : `${num}-${stepSlug}-${toolSlug}.nc`;
+}
+
+/**
+ * Inserts a project name slug between the leading numeric prefix (`01-`, `02-`, ...)
+ * and the rest of a numbered step `.nc` filename, avoiding duplicate insertion.
+ * @param stepFilename Base numbered step filename (e.g. `01-flat-clearance-endmill.nc`).
+ * @param projectName Optional project name.
+ * @returns Updated `.nc` filename with the project slug inserted after the number prefix.
+ */
+export function applyProjectNameToStepFilename(
+  stepFilename: string,
+  projectName?: string
+): string {
+  const projectSlug = normalizeProjectSlug(projectName);
+  if (!projectSlug) return stepFilename;
+  const match = /^(\d+-)(.+)$/.exec(stepFilename);
+  if (!match) {
+    return stepFilename.startsWith(`${projectSlug}-`)
+      ? stepFilename
+      : `${projectSlug}-${stepFilename}`;
+  }
+  const [, prefix, rest] = match;
+  if (rest.startsWith(`${projectSlug}-`)) return stepFilename;
+  return `${prefix}${projectSlug}-${rest}`;
+}
+
+/**
+ * Generates a deterministic `.nc` filename for single-file / combined GRBL export.
+ * Uses the project slug prefix when a custom project name is set, otherwise `open-carve-forge-`.
+ * @param modeOrTemplateId Active template ID or operation mode.
+ * @param projectName Optional project name.
+ * @returns `.nc` filename.
+ */
+export function buildSingleNcFilename(
+  modeOrTemplateId: string,
+  projectName?: string
+): string {
+  const projectSlug = normalizeProjectSlug(projectName);
+  return `${projectSlug || 'open-carve-forge'}-${modeOrTemplateId}.nc`;
 }
 
 export function serializeTemplateToJson(template: ToolpathTemplate): string {

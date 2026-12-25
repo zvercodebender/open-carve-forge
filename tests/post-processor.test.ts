@@ -258,7 +258,7 @@ describe('GRBL Post-Processor Customization', () => {
     expect(slowRes.estimatedSeconds).toBeGreaterThan(fastRes.estimatedSeconds + 5);
   });
 
-  it('persists PostProcessorConfig through Zustand store and .ovc.json round-trips', () => {
+  it('persists PostProcessorConfig through Zustand store and .ocf JSON round-trips', () => {
     useProjectStore.getState().resetProject();
     useProjectStore.getState().updatePostProcessor({
       preamble: 'G54',

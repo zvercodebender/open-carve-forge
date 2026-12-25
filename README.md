@@ -60,8 +60,8 @@ Combine multiple carving, pocketing, and profile cutout steps on the same stock 
   - Split 2D/3D workspace with drag, scale, rotate, mirror, align/distribute, layer visibility/locking, per-operation contour subset assignment, draggable holding tabs, worker-side 3D carved wood simulation (`simulation.ts`), `mm`/`in` display toggle, configurable Work Origin, and single/combined/separate-file GRBL `.nc` export.
 - **GRBL 1.1+ Post-Processor Customization (`src/cam/post/grbl.ts`, `src/cam/engine.ts`):**
   - Editable custom header preamble and footer postamble, configurable spindle spin-up dwell (`G4 P<sec>` after every `M3`), optional `M7`/`M8`/`M9` coolant & vacuum relay controls (with automatic shutoff/restart across multi-tool `M0` tool changes), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation.
-- **Project Persistence & Custom Tool Presets (`src/cam/project.ts`, `src/store/indexedDb.ts`, `src/store/projectStore.ts`):**
-  - Automatic debounced **IndexedDB project autosave** (with `pagehide` / `visibilitychange` flush) and lossless **`.ovc.json` project export/import** preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` relief heightmaps (little-endian IEEE-754 Base64), layers, holding tabs, custom tool presets, templates, and job settings across reloads.
+- **Project Persistence & Custom Tool Presets (`src/cam/project.ts`, `src/store/indexedDb.ts`, `src/store/projectStore.ts`, `src/utils/fileDialog.ts`):**
+  - Automatic debounced **IndexedDB project autosave** (with `pagehide` / `visibilitychange` flush) and lossless **`.ocf` JSON project save/open** plus **GRBL `.nc` G-code export** using native OS Save File / Folder dialogs (`showSaveFilePicker` / `showDirectoryPicker` with browser-download fallback), preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` relief heightmaps (little-endian IEEE-754 Base64), layers, holding tabs, custom tool presets, templates, and job settings across reloads.
   - Inline **Save / Update / Delete Custom Tool** presets inside the Tool Geometry & Feeds panel.
 
 ## Quick Start
@@ -86,7 +86,7 @@ flowchart LR
   subgraph UI["Main Thread (React + Zustand + Three.js)"]
     App["App.tsx / Mode-Aware Sidebar"]
     Store["store/projectStore.ts"]
-    Persist["store/indexedDb.ts + cam/project.ts (.ovc.json)"]
+    Persist["store/indexedDb.ts + cam/project.ts (.ocf)"]
     Canvas2D["Canvas2D.tsx (2D CAD & Tabs)"]
     View3D["Viewport3D.tsx (R3F Carved Wood & Toolpath)"]
     Export["GRBL .nc Export"]
@@ -126,7 +126,7 @@ flowchart LR
 - `docs/ROADMAP.md` — Completed capabilities and remaining feature roadmap
 - `docs/guides/` — Step-by-step how-to guides & parameter references for every operation mode
 - `docs/screenshots/` — Captured workspace screenshots referenced in `README.md` and `docs/guides/`
-- `src/cam/` — Pure TypeScript geometry, importers, solvers, arc fitter, `.ovc.json` project serializer (`project.ts`), stock simulator, and GRBL post-processor (zero React/Three/DOM imports)
+- `src/cam/` — Pure TypeScript geometry, importers, solvers, arc fitter, `.ocf` JSON project serializer (`project.ts`), stock simulator, and GRBL post-processor (zero React/Three/DOM imports)
 - `src/workers/cam.worker.ts` — Off-main-thread Web Worker with zero-copy `ArrayBuffer` transfers
 - `src/store/` — Zustand state store (`projectStore.ts`) and browser IndexedDB autosave adapter (`indexedDb.ts`) for jobs, layers, selections, transforms, custom tools, templates, and holding tabs
 - `src/components/` — React + Tailwind + React Three Fiber 2D/3D workspace & importer panels

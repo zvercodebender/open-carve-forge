@@ -9,13 +9,19 @@ import {
   encodeFloat32ArrayBase64,
   parseProjectFromJson,
   parseProjectFromObject,
+  PROJECT_FILE_EXTENSION,
   PROJECT_FILE_FORMAT,
   PROJECT_FILE_VERSION,
   ProjectSnapshot,
   serializeProjectToJson,
   serializeProjectToObject,
 } from '../src/cam/project';
-import { BUILTIN_TEMPLATES } from '../src/cam/templates';
+import {
+  applyProjectNameToStepFilename,
+  buildSingleNcFilename,
+  buildStepFilename,
+  BUILTIN_TEMPLATES,
+} from '../src/cam/templates';
 import { HeightmapGrid, ToolBit } from '../src/cam/types';
 import {
   clearProjectFromIndexedDb,
@@ -24,6 +30,13 @@ import {
   saveProjectToIndexedDb,
 } from '../src/store/indexedDb';
 import { useProjectStore } from '../src/store/projectStore';
+import {
+  SaveFilePickerOptions,
+  saveMultipleTextFilesWithDialog,
+  saveTextFileWithDialog,
+  ShowDirectoryPickerFn,
+  ShowSaveFilePickerFn,
+} from '../src/utils/fileDialog';
 
 function buildRichSnapshot(): ProjectSnapshot {
   const heightData = new Float32Array([
@@ -207,7 +220,7 @@ describe('Pure-TS Base64 & Float32Array Heightmap Serialization', () => {
   });
 });
 
-describe('.ovc.json Project Serialization & Validation', () => {
+describe('.ocf Project Serialization & Validation', () => {
   it('round-trips complete project snapshots including heightmaps, layers, custom tools, and settings', () => {
     const original = buildRichSnapshot();
     const json = serializeProjectToJson(original);
@@ -302,16 +315,211 @@ describe('.ovc.json Project Serialization & Validation', () => {
     ).toThrow(/Heightmap byte length mismatch/);
   });
 
-  it('generates clean .ovc.json filenames', () => {
+  it('generates clean .ocf filenames', () => {
+    expect(PROJECT_FILE_EXTENSION).toBe('.ocf');
     expect(buildProjectFilename('Walnut Cutting Board #1!')).toBe(
-      'walnut-cutting-board-1.ovc.json'
+      'walnut-cutting-board-1.ocf'
     );
-    expect(buildProjectFilename('   ')).toBe('open-carve-forge-project.ovc.json');
+    expect(buildProjectFilename('   ')).toBe('open-carve-forge-project.ocf');
+  });
+
+  it('inserts custom project name between numeric step prefix and rest of exported .nc filenames', () => {
+    const step = {
+      id: 'two-bit-clearance',
+      name: 'Flat Clearance Roughing',
+      mode: 'vcarve' as const,
+      tool: DEFAULT_TOOLS[3], // endmill-1.5875
+    };
+
+    // With custom project name
+    expect(buildStepFilename(0, step, 'Santa Ridding Over Houses v3')).toBe(
+      '01-santa-ridding-over-houses-v3-flat-clearance-roughing-endmill-1-5875.nc'
+    );
+    expect(
+      applyProjectNameToStepFilename(
+        '02-v-bit-carve-cleanup-vbit-30.nc',
+        'Santa Ridding Over Houses v3'
+      )
+    ).toBe('02-santa-ridding-over-houses-v3-v-bit-carve-cleanup-vbit-30.nc');
+    // Idempotent if already inserted
+    expect(
+      applyProjectNameToStepFilename(
+        '02-santa-ridding-over-houses-v3-v-bit-carve-cleanup-vbit-30.nc',
+        'Santa Ridding Over Houses v3'
+      )
+    ).toBe('02-santa-ridding-over-houses-v3-v-bit-carve-cleanup-vbit-30.nc');
+
+    // Without custom project name (blank or default "Untitled Project")
+    expect(buildStepFilename(0, step, '')).toBe(
+      '01-flat-clearance-roughing-endmill-1-5875.nc'
+    );
+    expect(buildStepFilename(0, step, 'Untitled Project')).toBe(
+      '01-flat-clearance-roughing-endmill-1-5875.nc'
+    );
+    expect(
+      applyProjectNameToStepFilename('01-flat-clearance-roughing-endmill-1-5875.nc', 'Untitled Project')
+    ).toBe('01-flat-clearance-roughing-endmill-1-5875.nc');
+
+    // Single / combined .nc filename
+    expect(buildSingleNcFilename('vcarve', 'Santa Ridding Over Houses v3')).toBe(
+      'santa-ridding-over-houses-v3-vcarve.nc'
+    );
+    expect(buildSingleNcFilename('vcarve', 'Untitled Project')).toBe(
+      'open-carve-forge-vcarve.nc'
+    );
+  });
+});
+
+describe('Native Save File Dialog Helper (.ocf & .nc)', () => {
+  it('opens showSaveFilePicker with .ocf filter and writes JSON content', async () => {
+    const written: Array<string | Blob> = [];
+    let closed = false;
+    let capturedOptions: SaveFilePickerOptions | undefined;
+
+    const mockPicker: ShowSaveFilePickerFn = async (options) => {
+      capturedOptions = options;
+      return {
+        name: 'custom-board.ocf',
+        createWritable: async () => ({
+          write: async (data) => {
+            written.push(data);
+          },
+          close: async () => {
+            closed = true;
+          },
+        }),
+      };
+    };
+
+    const g = globalThis as unknown as { showSaveFilePicker?: ShowSaveFilePickerFn };
+    const prev = g.showSaveFilePicker;
+    g.showSaveFilePicker = mockPicker;
+    try {
+      const result = await saveTextFileWithDialog({
+        suggestedName: 'walnut-board.ocf',
+        content: '{"format":"open-carve-forge-project"}',
+        mimeType: 'application/json',
+        description: 'OpenCarveForge Project (.ocf)',
+        extensions: ['.ocf'],
+      });
+      expect(result).toEqual({
+        status: 'saved',
+        filename: 'custom-board.ocf',
+        usedNativeDialog: true,
+      });
+      expect(capturedOptions?.suggestedName).toBe('walnut-board.ocf');
+      expect(capturedOptions?.types?.[0]?.accept).toEqual({
+        'application/json': ['.ocf'],
+      });
+      expect(written).toEqual(['{"format":"open-carve-forge-project"}']);
+      expect(closed).toBe(true);
+    } finally {
+      g.showSaveFilePicker = prev;
+    }
+  });
+
+  it('returns cancelled cleanly when the user dismisses the native Save dialog', async () => {
+    const mockPicker: ShowSaveFilePickerFn = async () => {
+      const err = new Error('The user aborted a request.');
+      err.name = 'AbortError';
+      throw err;
+    };
+
+    const g = globalThis as unknown as { showSaveFilePicker?: ShowSaveFilePickerFn };
+    const prev = g.showSaveFilePicker;
+    g.showSaveFilePicker = mockPicker;
+    try {
+      const result = await saveTextFileWithDialog({
+        suggestedName: 'walnut-board.ocf',
+        content: '{}',
+        mimeType: 'application/json',
+        description: 'OpenCarveForge Project (.ocf)',
+        extensions: ['.ocf'],
+      });
+      expect(result).toEqual({
+        status: 'cancelled',
+        filename: 'walnut-board.ocf',
+        usedNativeDialog: true,
+      });
+    } finally {
+      g.showSaveFilePicker = prev;
+    }
+  });
+
+  it('saves multiple separate .nc files into a user-chosen folder via showDirectoryPicker', async () => {
+    const savedFiles = new Map<string, string>();
+    const mockDirPicker: ShowDirectoryPickerFn = async () => ({
+      name: 'gcode-output',
+      getFileHandle: async (name) => ({
+        name,
+        createWritable: async () => ({
+          write: async (data) => {
+            savedFiles.set(name, String(data));
+          },
+          close: async () => {},
+        }),
+      }),
+    });
+
+    const g = globalThis as unknown as { showDirectoryPicker?: ShowDirectoryPickerFn };
+    const prev = g.showDirectoryPicker;
+    g.showDirectoryPicker = mockDirPicker;
+    try {
+      const result = await saveMultipleTextFilesWithDialog({
+        files: [
+          { filename: '01-rough-endmill.nc', content: 'G21\nM2\n' },
+          { filename: '02-vcarve-vbit.nc', content: 'G21\nM5\nM2\n' },
+        ],
+        mimeType: 'text/plain',
+        description: 'GRBL G-Code (.nc)',
+        extensions: ['.nc'],
+      });
+      expect(result).toEqual({
+        status: 'saved',
+        savedCount: 2,
+        directoryName: 'gcode-output',
+        usedNativeDialog: true,
+      });
+      expect(savedFiles.get('01-rough-endmill.nc')).toBe('G21\nM2\n');
+      expect(savedFiles.get('02-vcarve-vbit.nc')).toBe('G21\nM5\nM2\n');
+    } finally {
+      g.showDirectoryPicker = prev;
+    }
+  });
+
+  it('returns cancelled cleanly when the user dismisses the native folder picker for .nc export', async () => {
+    const mockDirPicker: ShowDirectoryPickerFn = async () => {
+      const err = new Error('User cancelled');
+      err.name = 'AbortError';
+      throw err;
+    };
+
+    const g = globalThis as unknown as { showDirectoryPicker?: ShowDirectoryPickerFn };
+    const prev = g.showDirectoryPicker;
+    g.showDirectoryPicker = mockDirPicker;
+    try {
+      const result = await saveMultipleTextFilesWithDialog({
+        files: [
+          { filename: '01-step.nc', content: 'G21\nM2\n' },
+          { filename: '02-step.nc', content: 'G21\nM2\n' },
+        ],
+        mimeType: 'text/plain',
+        description: 'GRBL G-Code (.nc)',
+        extensions: ['.nc'],
+      });
+      expect(result).toEqual({
+        status: 'cancelled',
+        savedCount: 0,
+        usedNativeDialog: true,
+      });
+    } finally {
+      g.showDirectoryPicker = prev;
+    }
   });
 });
 
 describe('Store Persistence, Custom Tool Library & GRBL Safety After Restore', () => {
-  it('saves/deletes custom tools and exports/imports .ovc.json via Zustand store', () => {
+  it('saves/deletes custom tools and exports/imports .ocf JSON via Zustand store', () => {
     useProjectStore.getState().resetProject();
 
     const customBit: ToolBit = {

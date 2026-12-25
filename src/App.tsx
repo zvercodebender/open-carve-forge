@@ -27,7 +27,11 @@ import { BitmapTraceParams } from './cam/importers/bitmap';
 import { HeightmapLoadOptions } from './cam/importers/heightmap';
 import { DEFAULT_POST_PROCESSOR, resolvePostProcessorConfig } from './cam/post/grbl';
 import { DEFAULT_TOOLS } from './cam/presets';
-import { buildProjectFilename } from './cam/project';
+import { buildProjectFilename, PROJECT_FILE_EXTENSION } from './cam/project';
+import {
+  applyProjectNameToStepFilename,
+  buildSingleNcFilename,
+} from './cam/templates';
 import {
   CoolantMode,
   OperationMode,
@@ -54,22 +58,12 @@ import {
   saveProjectToIndexedDb,
 } from './store/indexedDb';
 import { useProjectStore } from './store/projectStore';
+import {
+  saveMultipleTextFilesWithDialog,
+  saveTextFileWithDialog,
+} from './utils/fileDialog';
 import { displayToMm, feedUnitLabel, mmToDisplay, unitLabel } from './utils/units';
 import type { WorkerRequest, WorkerResponse } from './workers/cam.worker';
-
-function downloadTextFile(
-  filename: string,
-  content: string,
-  mimeType = 'text/plain;charset=utf-8'
-): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 function formatSavedTime(iso: string | null): string {
   if (!iso) return '';
@@ -486,11 +480,21 @@ export function App() {
     workerRef.current.postMessage(msg);
   };
 
-  const handleExportProject = () => {
+  const handleExportProject = async () => {
     const json = exportProjectJson();
-    const filename = buildProjectFilename(projectName);
-    downloadTextFile(filename, json, 'application/json;charset=utf-8');
-    setImportStatus(`Exported ${filename}`);
+    const suggestedName = buildProjectFilename(projectName);
+    const result = await saveTextFileWithDialog({
+      suggestedName,
+      content: json,
+      mimeType: 'application/json',
+      description: 'OpenCarveForge Project (.ocf)',
+      extensions: [PROJECT_FILE_EXTENSION],
+    });
+    if (result.status === 'cancelled') {
+      setImportStatus('Save cancelled');
+      return;
+    }
+    setImportStatus(`Saved ${result.filename}`);
   };
 
   const handleImportProjectFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -508,7 +512,7 @@ export function App() {
       setAutosaveMeta(ok ? 'saved' : 'error', ok ? snapshot.savedAt : undefined);
     } catch (err) {
       setImportStatus(
-        err instanceof Error ? `Project import failed: ${err.message}` : 'Invalid .ovc.json file'
+        err instanceof Error ? `Project import failed: ${err.message}` : 'Invalid .ocf project file'
       );
     }
   };
@@ -534,14 +538,47 @@ export function App() {
     setImportStatus(`Saved custom tool: ${cleanName}`);
   };
 
-  const handleDownloadNc = () => {
-    if (job.multiToolOutputMode === 'separate' && stepFiles.length > 0) {
-      for (const sf of stepFiles) {
-        downloadTextFile(sf.filename, sf.gcode);
-      }
+  const handleSaveSingleNc = async (suggestedName: string, content: string) => {
+    const result = await saveTextFileWithDialog({
+      suggestedName,
+      content,
+      mimeType: 'text/plain',
+      description: 'GRBL G-Code (.nc)',
+      extensions: ['.nc'],
+    });
+    if (result.status === 'cancelled') {
+      setImportStatus('G-code export cancelled');
       return;
     }
-    downloadTextFile(`open-carve-forge-${activeTemplateId ?? job.mode}.nc`, gcode);
+    setImportStatus(`Saved ${result.filename}`);
+  };
+
+  const handleDownloadNc = async () => {
+    if (job.multiToolOutputMode === 'separate' && stepFiles.length > 0) {
+      const result = await saveMultipleTextFilesWithDialog({
+        files: stepFiles.map((sf) => ({
+          filename: applyProjectNameToStepFilename(sf.filename, projectName),
+          content: sf.gcode,
+        })),
+        mimeType: 'text/plain',
+        description: 'GRBL G-Code (.nc)',
+        extensions: ['.nc'],
+      });
+      if (result.status === 'cancelled') {
+        setImportStatus('G-code export cancelled');
+        return;
+      }
+      setImportStatus(
+        result.directoryName
+          ? `Saved ${result.savedCount} .nc file(s) to ${result.directoryName}`
+          : `Saved ${result.savedCount} .nc file(s)`
+      );
+      return;
+    }
+    await handleSaveSingleNc(
+      buildSingleNcFilename(activeTemplateId ?? job.mode, projectName),
+      gcode
+    );
   };
 
   const uLabel = unitLabel(displayUnit);
@@ -639,7 +676,7 @@ export function App() {
           <input
             ref={projectFileInputRef}
             type="file"
-            accept=".ovc.json,.json,application/json"
+            accept=".ocf,.ovc.json,.json,application/json"
             onChange={handleImportProjectFileChange}
             className="hidden"
           />
@@ -674,21 +711,21 @@ export function App() {
           <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
-              onClick={handleExportProject}
+              onClick={() => void handleExportProject()}
               className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1 text-[11px] font-medium text-slate-100 transition"
-              title="Export full project archive (.ovc.json) including contours, heightmaps, custom tools, and settings"
+              title="Save full project (.ocf) via native Save dialog including contours, heightmaps, custom tools, and settings"
             >
               <Save className="h-3 w-3 text-sky-400" />
-              Save .ovc
+              Save .ocf
             </button>
             <button
               type="button"
               onClick={() => projectFileInputRef.current?.click()}
               className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1 text-[11px] font-medium text-slate-100 transition"
-              title="Import a saved .ovc.json project archive"
+              title="Open a saved .ocf project file"
             >
               <FolderOpen className="h-3 w-3 text-amber-400" />
-              Open .ovc
+              Open .ocf
             </button>
             <button
               type="button"
@@ -1971,7 +2008,12 @@ export function App() {
                 <button
                   key={sf.stepId}
                   type="button"
-                  onClick={() => downloadTextFile(sf.filename, sf.gcode)}
+                  onClick={() =>
+                    void handleSaveSingleNc(
+                      applyProjectNameToStepFilename(sf.filename, projectName),
+                      sf.gcode
+                    )
+                  }
                   className="w-full flex items-center justify-between gap-2 rounded bg-slate-800/80 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200 transition"
                 >
                   <span className="truncate">{sf.stepName}</span>
@@ -1998,7 +2040,8 @@ export function App() {
               <Code2 className="h-4 w-4 text-sky-400" />
             </button>
             <button
-              onClick={handleDownloadNc}
+              type="button"
+              onClick={() => void handleDownloadNc()}
               className="flex-1 flex items-center justify-center gap-2 rounded bg-sky-600 hover:bg-sky-500 px-3 py-2 text-sm font-medium text-white transition"
             >
               <Download className="h-4 w-4" />
