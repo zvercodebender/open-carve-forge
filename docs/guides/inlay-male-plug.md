@@ -6,6 +6,8 @@
 **Recommended Bit:** The **exact same V-Bit** used for the Female Pocket (+ optional flat end mill for clearing the surrounding relief trench)  
 **Companion Mode:** [V-Carve Inlay (Female Pocket)](./inlay-female-pocket.md)
 
+![Interactive 2D Inlay Mating Cross-Section Diagram](../screenshots/inlay-cross-section.png)
+
 ---
 
 ## Overview & When to Use
@@ -34,6 +36,7 @@
    - Set **Glue Gap** (`0.5–1.0 mm`): leaves room at the bottom of the female pocket for excess wood glue so the plug never bottoms out prematurely.
    - Set **Top Air Gap** (`1.0–2.0 mm`): controls how high the plug stands proud above the base board during glue-up (gives clearance for bandsaw/flush-trim removal).
    - Ensure **Max Depth Clamp** is `>= (Inlay Depth - Glue Gap) + Top Air Gap` (e.g., for `4.0 - 0.5 + 1.0 = 4.5 mm`, keep Max Depth Clamp `>= 5.0 mm`).
+   - Inspect the live **Mating Cross-Section** diagram at the bottom of **Prismatic Inlay Allowances** (or click the expand icon for the full interactive diagram with **Fit** slider and **Stroke Width** scrub) to verify that the flipped maple plug locks flush at `Z = 0.0` with visible Glue Gap and Top Air Gap and zero clamp warnings.
 4. **Choose Mirror Axis & Plug Relief Border:**
    - **Mirror Axis:** `X` (flips horizontally — standard when flipping the plug over left-to-right like turning a book page) or `Y` (flips vertically).
    - **Plug Relief Border:**

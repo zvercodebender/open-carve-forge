@@ -7,6 +7,9 @@ Zero-install, browser-only 2.5D CAD/CAM application inspired by Vectric VCarve a
 ### Split 2D CAD Layout & 3D Carved Wood Preview (Prismatic V-Carve Inlay)
 ![OpenCarveForge Split 2D/3D Workspace — Prismatic V-Carve Inlay](docs/screenshots/workspace-split-inlay.png)
 
+### Interactive 2D Inlay Mating Cross-Section Diagram
+![OpenCarveForge Interactive 2D Inlay Mating Cross-Section Diagram](docs/screenshots/inlay-cross-section.png)
+
 ### Interactive Holding Tabs & Mode-Aware Profile Cutout
 ![OpenCarveForge 2D Profile Cutout with Interactive Holding Tabs](docs/screenshots/profile-holding-tabs.png)
 
@@ -52,7 +55,7 @@ Combine multiple carving, pocketing, and profile cutout steps on the same stock 
   - **STL Mesh Rasterizer (`StlHeightmapLoader.tsx`):** Orthographic WebGL Z-depth heightmap rasterizer for `.stl` models.
 - **CAM Toolpath Solvers (`src/cam/solvers/`, `src/cam/arcs.ts`):**
   - **Medial-Axis V-Carving (`vcarve.ts`):** `d3-delaunay` Voronoi extraction, variable V-bit depth math, multi-pass stepdowns, flat-bottom clearing, and two-bit roughing/cleanup.
-  - **Prismatic V-Carve Inlays (`inlay.ts`):** F-Engrave female pocket & mirrored male plug with `inlayDepth`, `glueGap`, `topAirGap`, medial-axis corner ramping, plug borders, and two-bit flat cleanup.
+  - **Prismatic V-Carve Inlays (`inlay.ts`, `InlayCrossSectionDiagram.tsx`):** F-Engrave female pocket & mirrored male plug with `inlayDepth`, `glueGap`, `topAirGap`, medial-axis corner ramping, plug borders, two-bit flat cleanup, and an interactive 2D mating cross-section diagram (exploded/seated fit slider, stroke-width scrub, live hover dimension callouts, and depth-clamp warnings).
   - **2D Pocketing, Rest Machining & Profile Cutouts (`pocket.ts`):** `clipper2-ts` island-aware pocketing, multi-tool rest machining, 3D helical ramp entries for circular pockets & tight plunge zones, and interactive draggable holding tabs.
   - **3D Relief Carving (`relief.ts`):** Tapered ball-nose/endmill collision dilation, Z-level roughing, and `raster_x`/`raster_y`/`raster_45` serpentine finishing.
   - **`G2`/`G3` Arc Fitting (`arcs.ts`, `post/grbl.ts`):** Tangent circular arc fitting (`MOVE_ARC`) emitting GRBL 1.1+ Error-33-safe `G2`/`G3` with incremental `I`/`J` offsets.

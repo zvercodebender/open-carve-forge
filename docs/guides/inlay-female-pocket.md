@@ -8,6 +8,8 @@
 
 ![Split 2D/3D Workspace — Prismatic V-Carve Inlay](../screenshots/workspace-split-inlay.png)
 
+![Interactive 2D Inlay Mating Cross-Section Diagram](../screenshots/inlay-cross-section.png)
+
 ---
 
 ## Overview & When to Use
@@ -38,6 +40,7 @@
    - Set **Inlay Depth** (typically `4.0–5.0 mm` for cutting boards, `2.5–3.5 mm` for decorative plaques).
    - Set **Glue Gap** (`0.5–1.0 mm`) and **Top Air Gap** (`1.0–2.0 mm`) — record these values so the matching **Male Plug** uses the exact same settings.
    - Ensure **Max Depth Clamp** is `>= Inlay Depth` (otherwise the pocket will be clamped shallower than `Inlay Depth`).
+   - Check the live **Mating Cross-Section** preview at the bottom of **Prismatic Inlay Allowances** (click the expand icon to open the full diagram with **Fit** exploded/seated slider and **Stroke Width** scrub) to verify your glue gap, top air gap, and zero depth-clamp warnings before cutting.
    - Leave **Medial-Axis Corner Ramps** checked for crisp points and narrow strokes.
 5. **Optional Two-Bit Flat Cleanup:**
    - For large inlays, pick a flat end mill (e.g. `1/4"` or `1/16"`) under **Two-Bit Flat Cleanup Bit** to clear the wide flat floor before the V-bit cuts the angled prismatic walls and corners.

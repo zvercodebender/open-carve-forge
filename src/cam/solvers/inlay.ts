@@ -47,6 +47,51 @@ export interface InlayAllowanceMetrics {
   maleOutwardOffsetMm: number;
 }
 
+/**
+ * 2D cross-section coordinates (`x`, `z` in millimeters, `Z = 0.0` at top of female base board)
+ * and diagnostic metrics for visualizing prismatic V-carve inlay mating geometry.
+ */
+export interface InlayCrossSectionGeometry {
+  /** Included V-bit angle in degrees (`deg`). */
+  bitAngleDeg: number;
+  /** Representative artwork top width at `Z = 0.0` in millimeters (`mm`). */
+  featureWidthMm: number;
+  /** Actual female cavity bottom depth below `Z = 0.0` in millimeters (`mm`, positive magnitude). */
+  femaleDepthMm: number;
+  /** Target wall-mating depth below `Z = 0.0` (`max(0, inlayDepth - glueGap)`) in millimeters (`mm`). */
+  mateDepthMm: number;
+  /** Actual cut depth of the male plug prism in millimeters (`mm`, clamped by `maxCutDepthMm`). */
+  malePlugDepthMm: number;
+  /** Actual vertical glue-gap clearance underneath the seated male plug in millimeters (`mm`). */
+  effectiveGlueGapMm: number;
+  /** Actual vertical top air-gap standoff above `Z = 0.0` when seated in millimeters (`mm`). */
+  effectiveTopAirGapMm: number;
+  /** Horizontal outward allowance applied to the male plug boundary (`mateDepth * tan(alpha)`) in `mm`. */
+  maleOutwardOffsetMm: number;
+  /** Half-width of the female pocket floor at `z = -femaleDepthMm` in millimeters (`mm`). */
+  femaleFloorHalfWidthMm: number;
+  /** Half-width of the flipped male plug's flat bottom nose in millimeters (`mm`). */
+  maleNoseHalfWidthMm: number;
+  /** Half-width of the flipped male plug at `z = +effectiveTopAirGapMm` (backing shoulder) in `mm`. */
+  maleShoulderHalfWidthMm: number;
+  /** `true` when the feature width is narrower than `2 * femaleTargetDepth * tan(alpha)` (walls meet in a V). */
+  isVPointed: boolean;
+  /** `true` when `inlayDepthMm` exceeds `maxCutDepthMm` and gets clamped. */
+  femaleDepthClamped: boolean;
+  /** `true` when `mateDepthMm + topAirGapMm` exceeds `maxCutDepthMm` and gets clamped. */
+  maleDepthClamped: boolean;
+  /** `true` when the seated male plug bottoms out before walls lock tight (`mateDepthMm >= femaleDepthMm`). */
+  bottomsOut: boolean;
+  /** Closed polygon `(x, z)` points of the female cavity cross-section (`Z <= 0`, `mm`). */
+  femaleCavityPolygon: Array<{ x: number; z: number }>;
+  /** Closed polygon `(x, z)` points of the flipped male plug prism in its seated position (`mm`). */
+  malePlugPolygon: Array<{ x: number; z: number }>;
+  /** Closed polygon `(x, z)` points of the glue-gap reservoir underneath the seated plug (`mm`), empty if `effectiveGlueGapMm <= 0`. */
+  glueGapPolygon: Array<{ x: number; z: number }>;
+  /** Human-readable safety/fit warnings derived from the current parameters. */
+  warnings: string[];
+}
+
 export interface TwoBitInlayResult {
   /** Flat end-mill roughing / floor clearing segments (empty when no separate clearanceTool is set) */
   clearanceSegments: ToolpathSegment[];
@@ -78,6 +123,149 @@ export function computeInlayMetrics(job: JobConfig): InlayAllowanceMetrics {
     femaleTargetDepthMm,
     malePlugDepthMm,
     maleOutwardOffsetMm,
+  };
+}
+
+/**
+ * Computes exact 2D prismatic V-carve inlay mating cross-section geometry in millimeters (`mm`,
+ * `Z = 0.0` at the top show-surface of the female base board) matching `solvePrismaticInlay`.
+ * Pure TypeScript — zero DOM, React, or Three.js dependencies.
+ * @param job Active job configuration (`tool.angleDeg`, `inlay`, `maxCutDepthMm`).
+ * @param featureWidthMm Optional sample artwork width at `Z = 0.0` in millimeters (`mm`).
+ * @returns Exact cross-section polygons, clearances, and fit warnings.
+ */
+export function computeInlayCrossSection(
+  job: JobConfig,
+  featureWidthMm?: number
+): InlayCrossSectionGeometry {
+  const inlay = job.inlay ?? DEFAULT_INLAY;
+  const metrics = computeInlayMetrics(job);
+  const bitAngleDeg = job.tool.angleDeg ?? 60;
+  const tanAlpha = Math.max(1e-4, metrics.tanAlpha);
+  const maxDepth = Math.abs(job.maxCutDepthMm);
+
+  const requestedInlayDepth = Math.max(0.05, Math.abs(inlay.inlayDepthMm));
+  const requestedGlueGap = Math.max(0, inlay.glueGapMm);
+  const requestedTopAirGap = Math.max(0, inlay.topAirGapMm);
+  const rawMateDepth = Math.max(0, requestedInlayDepth - requestedGlueGap);
+  const rawPlugDepth = Math.max(0.05, rawMateDepth + requestedTopAirGap);
+
+  const femaleDepthClamped = requestedInlayDepth > maxDepth + 1e-6;
+  const maleDepthClamped = rawPlugDepth > maxDepth + 1e-6;
+
+  // Choose a representative cross-section feature width wide enough to clearly show flat floor & walls
+  const autoWidthMm = Math.max(12, Math.ceil((2 * metrics.femaleTargetDepthMm * tanAlpha + 6) * 2) / 2);
+  const widthMm =
+    typeof featureWidthMm === 'number' && Number.isFinite(featureWidthMm) && featureWidthMm > 0.5
+      ? featureWidthMm
+      : autoWidthMm;
+  const halfTop = widthMm / 2;
+
+  // Depth at which left & right V-walls meet at the center (x = 0)
+  const vMeetDepth = halfTop / tanAlpha;
+  const isVPointed = vMeetDepth < metrics.femaleTargetDepthMm - 1e-6;
+  const femaleDepthMm = Math.min(metrics.femaleTargetDepthMm, vMeetDepth);
+  const femaleFloorHalfWidthMm = Math.max(0, halfTop - femaleDepthMm * tanAlpha);
+
+  // Depth of the seated male plug nose below Z = 0
+  const maxSeatDepth = Math.min(rawMateDepth, vMeetDepth);
+  const bottomsOut = maxSeatDepth >= femaleDepthMm - 1e-4 && requestedGlueGap > 0
+    ? true
+    : rawMateDepth >= femaleDepthMm - 1e-4;
+  const seatedNoseDepthMm = Math.min(maxSeatDepth, femaleDepthMm);
+  const effectiveGlueGapMm = Math.max(0, femaleDepthMm - seatedNoseDepthMm);
+
+  // Actual plug protrusion above Z = 0 when seated (limited by actual cut malePlugDepthMm)
+  const effectiveTopAirGapMm = Math.max(0, metrics.malePlugDepthMm - seatedNoseDepthMm);
+  const maleNoseHalfWidthMm = Math.max(0, halfTop - seatedNoseDepthMm * tanAlpha);
+  const maleShoulderHalfWidthMm = halfTop + effectiveTopAirGapMm * tanAlpha;
+
+  const femaleCavityPolygon: Array<{ x: number; z: number }> =
+    femaleFloorHalfWidthMm > 1e-4
+      ? [
+          { x: -halfTop, z: 0 },
+          { x: -femaleFloorHalfWidthMm, z: -femaleDepthMm },
+          { x: femaleFloorHalfWidthMm, z: -femaleDepthMm },
+          { x: halfTop, z: 0 },
+        ]
+      : [
+          { x: -halfTop, z: 0 },
+          { x: 0, z: -femaleDepthMm },
+          { x: halfTop, z: 0 },
+        ];
+
+  const malePlugPolygon: Array<{ x: number; z: number }> =
+    maleNoseHalfWidthMm > 1e-4
+      ? [
+          { x: -maleShoulderHalfWidthMm, z: effectiveTopAirGapMm },
+          { x: -maleNoseHalfWidthMm, z: -seatedNoseDepthMm },
+          { x: maleNoseHalfWidthMm, z: -seatedNoseDepthMm },
+          { x: maleShoulderHalfWidthMm, z: effectiveTopAirGapMm },
+        ]
+      : [
+          { x: -maleShoulderHalfWidthMm, z: effectiveTopAirGapMm },
+          { x: 0, z: -seatedNoseDepthMm },
+          { x: maleShoulderHalfWidthMm, z: effectiveTopAirGapMm },
+        ];
+
+  const glueGapPolygon: Array<{ x: number; z: number }> =
+    effectiveGlueGapMm > 1e-4
+      ? femaleFloorHalfWidthMm > 1e-4
+        ? [
+            { x: -maleNoseHalfWidthMm, z: -seatedNoseDepthMm },
+            { x: -femaleFloorHalfWidthMm, z: -femaleDepthMm },
+            { x: femaleFloorHalfWidthMm, z: -femaleDepthMm },
+            { x: maleNoseHalfWidthMm, z: -seatedNoseDepthMm },
+          ]
+        : [
+            { x: -maleNoseHalfWidthMm, z: -seatedNoseDepthMm },
+            { x: 0, z: -femaleDepthMm },
+            { x: maleNoseHalfWidthMm, z: -seatedNoseDepthMm },
+          ]
+      : [];
+
+  const warnings: string[] = [];
+  if (femaleDepthClamped) {
+    warnings.push(
+      `Female pocket (${requestedInlayDepth.toFixed(2)} mm) is clamped by Max Depth (${maxDepth.toFixed(2)} mm).`
+    );
+  }
+  if (maleDepthClamped) {
+    warnings.push(
+      `Male plug cut (${rawPlugDepth.toFixed(2)} mm) is clamped by Max Depth (${maxDepth.toFixed(2)} mm), reducing Top Air Gap.`
+    );
+  }
+  if (effectiveGlueGapMm <= 0.05) {
+    warnings.push(
+      'Glue gap is 0 mm — the plug may bottom out before the sloped V-walls lock tight.'
+    );
+  }
+  if (effectiveTopAirGapMm <= 0.05) {
+    warnings.push(
+      'Top air gap is 0 mm — male backing stock may contact the base board before seating.'
+    );
+  }
+
+  return {
+    bitAngleDeg,
+    featureWidthMm: widthMm,
+    femaleDepthMm,
+    mateDepthMm: seatedNoseDepthMm,
+    malePlugDepthMm: metrics.malePlugDepthMm,
+    effectiveGlueGapMm,
+    effectiveTopAirGapMm,
+    maleOutwardOffsetMm: metrics.maleOutwardOffsetMm,
+    femaleFloorHalfWidthMm,
+    maleNoseHalfWidthMm,
+    maleShoulderHalfWidthMm,
+    isVPointed,
+    femaleDepthClamped,
+    maleDepthClamped,
+    bottomsOut,
+    femaleCavityPolygon,
+    malePlugPolygon,
+    glueGapPolygon,
+    warnings,
   };
 }
 

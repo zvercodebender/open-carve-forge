@@ -49,6 +49,7 @@ import {
   HeightmapLoaderPanel,
   HeightmapMetadata,
 } from './components/HeightmapLoaderPanel';
+import { InlayCrossSectionDiagram } from './components/InlayCrossSectionDiagram';
 import { LayersPanel, OperationsStackPanel } from './components/LayersAndOperationsPanel';
 import { StlHeightmapLoader } from './components/StlHeightmapLoader';
 import { Viewport3D } from './components/Viewport3D';
@@ -138,6 +139,7 @@ export function App() {
   const [showHeightmapLoader, setShowHeightmapLoader] = useState(false);
   const [lastHeightmapMeta, setLastHeightmapMeta] = useState<HeightmapMetadata | null>(null);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
+  const [showInlayDiagramModal, setShowInlayDiagramModal] = useState(false);
   const [stockCollapsed, setStockCollapsed] = useState(false);
   const [postCollapsed, setPostCollapsed] = useState(true);
   const [toolCollapsed, setToolCollapsed] = useState(false);
@@ -1992,6 +1994,13 @@ export function App() {
                       ))}
                   </select>
                 </div>
+
+                {/* Live Interactive 2D Mating Cross-Section Preview */}
+                <InlayCrossSectionDiagram
+                  job={job}
+                  displayUnit={displayUnit}
+                  onToggleExpand={() => setShowInlayDiagramModal(true)}
+                />
               </div>
             )}
           </>
@@ -2135,6 +2144,19 @@ export function App() {
             </div>
           )}
         </div>
+
+        {showInlayDiagramModal && job.mode.startsWith('inlay_') && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-6">
+            <div className="w-full max-w-2xl rounded-lg border border-slate-700 bg-slate-900 shadow-2xl p-3">
+              <InlayCrossSectionDiagram
+                job={job}
+                displayUnit={displayUnit}
+                expanded
+                onToggleExpand={() => setShowInlayDiagramModal(false)}
+              />
+            </div>
+          </div>
+        )}
 
         {showGcodeModal && (
           <div className="absolute bottom-14 left-4 right-4 max-h-72 flex flex-col rounded-lg border border-slate-700 bg-slate-950/95 backdrop-blur shadow-2xl overflow-hidden">

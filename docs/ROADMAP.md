@@ -32,6 +32,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Inline **Save / Update / Delete Custom Tool** presets inside the Tool Geometry & Feeds panel.
 - [x] **Post-Processor Customization (`src/cam/post/grbl.ts`, `src/cam/engine.ts`, `src/App.tsx`)**
   - Editable GRBL header preamble & footer postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands (including automatic `M9` shutoff before tool-change `M0` pauses and restart after), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation persisted in IndexedDB & `.ocf`.
+- [x] **Inlay Mating Cross-Section Diagram (`src/cam/solvers/inlay.ts`, `src/components/InlayCrossSectionDiagram.tsx`)**
+  - Interactive 2D prismatic cross-section preview showing female pocket walls, flipped male plug, glue gap, top air gap, V-bit angle, exploded-to-seated fit slider, stroke-width scrubbing, hover callouts, and depth-clamp warnings inline and in an expanded modal.
 
 ---
 
@@ -54,8 +56,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Automatically frame and invert contours so letters/artwork stand proud above a pocketed background.
 - [ ] **Cleanup Pass Direction Control (`X` / `Y` / `Crosshatch`)**
   - Support linear X, linear Y, and crosshatch flat-bottom cleanup passes in addition to concentric offset rings.
-- [ ] **Inlay Mating Cross-Section Diagram**
-  - 2D interactive cross-section preview showing female pocket walls, flipped male plug, glue gap, and top air gap before cutting.
 
 ### 3. CAM Optimization & 3D Workspace Polish
 
