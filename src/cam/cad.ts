@@ -1,4 +1,11 @@
-import { Contour2D, ManualHoldingTab, Point2D, VectorLayer } from './types';
+import {
+  Contour2D,
+  InvertFrameShape,
+  InvertRaisedParams,
+  ManualHoldingTab,
+  Point2D,
+  VectorLayer,
+} from './types';
 
 export const DEFAULT_LAYER_ID = 'layer-default';
 
@@ -691,4 +698,130 @@ export function distributeContours(
     };
   });
   return { contours: next, deltas };
+}
+
+/** Reserved contour ID emitted for the automatically generated Invert / Raised outer frame. */
+export const INVERT_FRAME_CONTOUR_ID = '__invert-raised-frame__';
+
+/** Default parameters for One-Click Invert / Raised Text mode (millimeters). */
+export const DEFAULT_INVERT_RAISED: Required<InvertRaisedParams> = {
+  enabled: false,
+  frameShape: 'rounded_box',
+  marginMm: 8.0,
+  cornerRadiusMm: 4.0,
+};
+
+/**
+ * Generates an outer frame contour (`box`, `rounded_box`, or `circle`) surrounding all closed
+ * contours in `contours` with `marginMm` clearance (millimeters).
+ * @param contours Active contours in stock coordinates (`mm`).
+ * @param params Invert / Raised frame parameters (`mm`).
+ * @returns Closed outer frame `Contour2D`, or `null` if no closed contours exist.
+ */
+export function buildInvertFrameContour(
+  contours: Contour2D[],
+  params?: InvertRaisedParams
+): Contour2D | null {
+  const closed = contours.filter((c) => c.closed !== false && c.points.length >= 3);
+  if (closed.length === 0) return null;
+
+  const bounds = getContoursBounds(closed);
+  if (!bounds) return null;
+
+  const shape: InvertFrameShape = params?.frameShape ?? DEFAULT_INVERT_RAISED.frameShape;
+  const margin = Math.max(0.5, params?.marginMm ?? DEFAULT_INVERT_RAISED.marginMm);
+
+  if (shape === 'circle') {
+    let maxDist = 0;
+    for (const c of closed) {
+      for (const p of c.points) {
+        const d = Math.hypot(p.x - bounds.cx, p.y - bounds.cy);
+        if (d > maxDist) maxDist = d;
+      }
+    }
+    const radius = maxDist + margin;
+    const segments = 72;
+    const pts: Point2D[] = [];
+    for (let i = 0; i < segments; i++) {
+      const a = (2 * Math.PI * i) / segments;
+      pts.push({
+        x: bounds.cx + Math.cos(a) * radius,
+        y: bounds.cy + Math.sin(a) * radius,
+      });
+    }
+    return {
+      id: INVERT_FRAME_CONTOUR_ID,
+      name: 'Raised Artwork Frame (Circle)',
+      closed: true,
+      points: pts,
+    };
+  }
+
+  const x0 = bounds.minX - margin;
+  const y0 = bounds.minY - margin;
+  const x1 = bounds.maxX + margin;
+  const y1 = bounds.maxY + margin;
+
+  if (shape === 'rounded_box') {
+    const rawR = Math.max(0, params?.cornerRadiusMm ?? DEFAULT_INVERT_RAISED.cornerRadiusMm);
+    const r = Math.min(rawR, (x1 - x0) / 2 - 0.01, (y1 - y0) / 2 - 0.01);
+    if (r > 0.05) {
+      const cornerSegs = 10;
+      const pts: Point2D[] = [];
+      const corners: Array<{ cx: number; cy: number; start: number; end: number }> = [
+        { cx: x1 - r, cy: y0 + r, start: -Math.PI / 2, end: 0 },
+        { cx: x1 - r, cy: y1 - r, start: 0, end: Math.PI / 2 },
+        { cx: x0 + r, cy: y1 - r, start: Math.PI / 2, end: Math.PI },
+        { cx: x0 + r, cy: y0 + r, start: Math.PI, end: (3 * Math.PI) / 2 },
+      ];
+      for (const corner of corners) {
+        for (let i = 0; i <= cornerSegs; i++) {
+          const a = corner.start + ((corner.end - corner.start) * i) / cornerSegs;
+          pts.push({
+            x: corner.cx + Math.cos(a) * r,
+            y: corner.cy + Math.sin(a) * r,
+          });
+        }
+      }
+      return {
+        id: INVERT_FRAME_CONTOUR_ID,
+        name: 'Raised Artwork Frame (Rounded Box)',
+        closed: true,
+        points: pts,
+      };
+    }
+  }
+
+  return {
+    id: INVERT_FRAME_CONTOUR_ID,
+    name: 'Raised Artwork Frame (Box)',
+    closed: true,
+    points: [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ],
+  };
+}
+
+/**
+ * Wraps active closed contours inside an automatically generated outer pocket frame when
+ * `invertRaised.enabled` is true. Under EvenOdd fill rules (`pocket` and `vcarve` solvers),
+ * the background between the frame and artwork (plus nested letter holes like `O`/`A`/`R`)
+ * is carved away while the letters/artwork themselves stand proud at `Z = 0.0`.
+ * @param contours Active contours in stock coordinates (`mm`).
+ * @param params Optional Invert / Raised configuration.
+ * @returns Frame-wrapped contours when enabled, or the original `contours` array unchanged.
+ */
+export function applyInvertRaisedContours(
+  contours: Contour2D[],
+  params?: InvertRaisedParams
+): Contour2D[] {
+  if (!params?.enabled) return contours;
+  const closed = contours.filter((c) => c.closed !== false && c.points.length >= 3);
+  if (closed.length === 0) return contours;
+  const frame = buildInvertFrameContour(closed, params);
+  if (!frame) return contours;
+  return [frame, ...closed];
 }

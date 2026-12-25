@@ -22,7 +22,11 @@ import {
   Wrench,
 } from 'lucide-react';
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { getVisibleContours } from './cam/cad';
+import {
+  buildInvertFrameContour,
+  DEFAULT_INVERT_RAISED,
+  getVisibleContours,
+} from './cam/cad';
 import { BitmapTraceParams } from './cam/importers/bitmap';
 import { HeightmapLoadOptions } from './cam/importers/heightmap';
 import { DEFAULT_POST_PROCESSOR, resolvePostProcessorConfig } from './cam/post/grbl';
@@ -35,6 +39,7 @@ import {
 import {
   CleanupPassDirection,
   CoolantMode,
+  InvertFrameShape,
   OperationMode,
   PerStepToolpathFile,
   PlugBorderShape,
@@ -645,6 +650,21 @@ export function App() {
   const visibleContours = useMemo(
     () => getVisibleContours(job.contours, job.layers),
     [job.contours, job.layers]
+  );
+  const preview3DContours = useMemo(() => {
+    if (
+      !hasMultiOpStack &&
+      (job.mode === 'vcarve' || job.mode === 'pocket') &&
+      job.invertRaised?.enabled
+    ) {
+      const frame = buildInvertFrameContour(visibleContours, job.invertRaised);
+      return frame ? [frame, ...visibleContours] : visibleContours;
+    }
+    return visibleContours;
+  }, [hasMultiOpStack, job.mode, job.invertRaised, visibleContours]);
+  const hasClosedVisibleContours = useMemo(
+    () => visibleContours.some((c) => c.closed !== false && c.points.length >= 3),
+    [visibleContours]
   );
   const isVOrTapered = job.tool.type === 'vbit' || job.tool.type === 'tapered_ballnose';
   const gcodeLineCount = gcode ? gcode.trim().split('\n').length : 0;
@@ -1716,6 +1736,119 @@ export function App() {
                     </select>
                   </label>
                 )}
+
+                {/* One-Click Invert / Raised Text & Artwork Mode */}
+                <div className="pt-2 mt-1 border-t border-slate-800 space-y-2">
+                  <label
+                    className="flex justify-between items-center text-xs font-medium cursor-pointer"
+                    title="Automatically frame and invert closed contours so letters and artwork stand proud above a recessed pocketed background"
+                  >
+                    <span className="flex items-center gap-1.5 text-sky-300">
+                      <span>Invert / Raised Artwork</span>
+                      {job.invertRaised?.enabled && (
+                        <span className="rounded border border-sky-600/70 bg-sky-950/60 px-1 py-0.2 text-[9px] font-semibold text-sky-300">
+                          PROUD
+                        </span>
+                      )}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(job.invertRaised?.enabled)}
+                      onChange={(e) =>
+                        setJob({
+                          ...job,
+                          invertRaised: {
+                            ...DEFAULT_INVERT_RAISED,
+                            ...job.invertRaised,
+                            enabled: e.target.checked,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+
+                  {job.invertRaised?.enabled && (
+                    <div className="space-y-1.5 pl-1">
+                      <label className="flex justify-between items-center text-xs text-slate-300">
+                        <span>Frame Shape</span>
+                        <select
+                          value={job.invertRaised.frameShape ?? 'rounded_box'}
+                          onChange={(e) =>
+                            setJob({
+                              ...job,
+                              invertRaised: {
+                                ...DEFAULT_INVERT_RAISED,
+                                ...job.invertRaised,
+                                enabled: true,
+                                frameShape: e.target.value as InvertFrameShape,
+                              },
+                            })
+                          }
+                          className="rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-xs text-slate-100"
+                        >
+                          <option value="rounded_box">Rounded Box</option>
+                          <option value="box">Rectangle Box</option>
+                          <option value="circle">Circle</option>
+                        </select>
+                      </label>
+                      <div
+                        className={`grid ${
+                          (job.invertRaised.frameShape ?? 'rounded_box') === 'rounded_box'
+                            ? 'grid-cols-2'
+                            : 'grid-cols-1'
+                        } gap-2`}
+                      >
+                        <label className="block text-[11px] text-slate-400">
+                          <span>Margin ({uLabel})</span>
+                          <input
+                            type="number"
+                            step={lenStep}
+                            value={toDisp(job.invertRaised.marginMm ?? 8.0)}
+                            onChange={(e) =>
+                              setJob({
+                                ...job,
+                                invertRaised: {
+                                  ...DEFAULT_INVERT_RAISED,
+                                  ...job.invertRaised,
+                                  enabled: true,
+                                  marginMm: fromDisp(e.target.value, 0.5),
+                                },
+                              })
+                            }
+                            className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                          />
+                        </label>
+                        {(job.invertRaised.frameShape ?? 'rounded_box') === 'rounded_box' && (
+                          <label className="block text-[11px] text-slate-400">
+                            <span>Corner R ({uLabel})</span>
+                            <input
+                              type="number"
+                              step={fineStep}
+                              value={toDisp(job.invertRaised.cornerRadiusMm ?? 4.0)}
+                              onChange={(e) =>
+                                setJob({
+                                  ...job,
+                                  invertRaised: {
+                                    ...DEFAULT_INVERT_RAISED,
+                                    ...job.invertRaised,
+                                    enabled: true,
+                                    cornerRadiusMm: fromDisp(e.target.value, 0),
+                                  },
+                                })
+                              }
+                              className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                            />
+                          </label>
+                        )}
+                      </div>
+                      {!hasClosedVisibleContours && (
+                        <p className="text-[10px] text-amber-300/90 leading-snug">
+                          Requires closed outline contours (switch from Single-Line stick font to Outline Block/TTF).
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -2243,7 +2376,7 @@ export function App() {
                 stockThicknessMm={job.stockThicknessMm}
                 maxCutDepthMm={job.maxCutDepthMm}
                 origin={job.origin ?? 'center'}
-                contours={visibleContours}
+                contours={preview3DContours}
                 vertexBuffer={vertexBuffer}
                 moveTypeBuffer={moveTypeBuffer}
                 simWidth={simWidth}

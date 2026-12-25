@@ -78,6 +78,7 @@ $$z(r) = -\frac{r - d_{\text{tip}} / 2}{\tan(\theta / 2)}$$
 | --- | --- | --- | --- | --- |
 | **Flat-Bottom Clearance Bit** | `clearanceTool` | `ToolBit` / `None` | `None` (Same Active V-Bit) | When set to an end mill or surfacing bit, splits the job into two steps: (1) flat end-mill clearing of wide interiors safe from V-walls, and (2) V-bit medial carving, walls, and rest-corner cleanup. Exports both combined (`M0` pause) and individual per-tool `.nc` files. |
 | **Cleanup Pass Direction** | `cleanupDirection` | `'concentric' \| 'linear_x' \| 'linear_y' \| 'crosshatch'` | `'concentric'` | Selects the flat-bottom floor clearing pattern (both for the optional flat clearance bit and single-bit V-carve floors): inward concentric rings, serpentine **Linear X** (along grain), serpentine **Linear Y**, or **Crosshatch (X + Y)** for crisp, fuzz-free hardwood floors. |
+| **Invert / Raised Artwork** | `invertRaised.enabled`, `frameShape`, `marginMm`, `cornerRadiusMm` | boolean, `'rounded_box' \| 'box' \| 'circle'`, `mm` | `false` (`rounded_box`, `8 mm`, `4 mm`) | One-click toggle that wraps closed contours in an outer recessed frame and inverts EvenOdd fill parity so letters/artwork stand proud with beveled V-bit walls above a recessed background (including clearing inner holes of `O`/`A`/`R`). |
 
 ---
 

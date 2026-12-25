@@ -38,6 +38,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Supports **Concentric Rings**, **Linear X (Horizontal)**, **Linear Y (Vertical)**, and **Crosshatch (X + Y)** island-aware serpentine flat-bottom cleanup passes across V-Carve and Prismatic Inlay modes, persisted in IndexedDB & `.ocf`.
 - [x] **Single-Line Stick Fonts (`.cxf` / Hershey) (`src/cam/importers/cxf.ts`, `solvers/vcarve.ts`, `solvers/pocket.ts`)**
   - Pure-TypeScript QCAD / LibreCAD / F-Engrave `.cxf` parser (`L`, `A`, `AR` primitives, stroke chaining, hex/char glyph headers) + built-in Hershey Simplex single-line font, plus direct centerline scoring (no double-wall outlines) in `vcarve` and `profile` modes.
+- [x] **One-Click "Invert / Raised Text" Mode (`src/cam/cad.ts`, `src/cam/engine.ts`, `src/App.tsx`)**
+  - Automatically surrounds closed contours with a `Rounded Box`, `Rectangle Box`, or `Circle` frame (`marginMm`, `cornerRadiusMm`) and inverts EvenOdd parity so letters and artwork stand proud above a recessed V-carved or pocketed background (preserving nested letter holes like `O`/`A`/`R`), persisted in IndexedDB & `.ocf`.
 
 ---
 
@@ -52,12 +54,7 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [ ] **Worker Progress & Cancellation**
   - Stream progress percentage updates during heavy 3D relief or dense-SVG calculations and support cancelling/restarting in-flight worker jobs.
 
-### 2. Remaining F-Engrave Parity Gaps
-
-- [ ] **One-Click "Invert / Raised Text" Mode**
-  - Automatically frame and invert contours so letters/artwork stand proud above a pocketed background.
-
-### 3. CAM Optimization & 3D Workspace Polish
+### 2. CAM Optimization & 3D Workspace Polish
 
 - [ ] **Rapid-Travel Optimization (Nearest-Neighbor Path Ordering)**
   - Order disconnected contours, letters, pocket rings, and medial-axis chains to minimize total `G0` air-travel distance.

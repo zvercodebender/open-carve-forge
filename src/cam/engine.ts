@@ -1,5 +1,5 @@
 import { fitArcsToSegments, segmentLengthMm, tessellateArcSegment } from './arcs';
-import { resolveOperationContours } from './cad';
+import { applyInvertRaisedContours, resolveOperationContours } from './cad';
 import {
   emitGrblGcode,
   emitMultiStepGrblGcode,
@@ -308,11 +308,15 @@ export function computeJob(job: JobConfig, projectName?: string): ToolpathResult
   }
 
   // Apply layer visibility and optional single-operation contour subset filtering
-  const activeContours = resolveOperationContours(
+  const resolvedContours = resolveOperationContours(
     job.contours,
     job.layers,
     job.targetContourIds
   );
+  const activeContours =
+    (job.mode === 'vcarve' || job.mode === 'pocket') && job.invertRaised?.enabled
+      ? applyInvertRaisedContours(resolvedContours, job.invertRaised)
+      : resolvedContours;
   const activeJob: JobConfig =
     activeContours === job.contours ? job : { ...job, contours: activeContours };
 

@@ -72,6 +72,7 @@
 | UI Label | Internal Field | Unit | Default | What It Does |
 | --- | --- | --- | --- | --- |
 | **Rest Machining (Prior Roughing Bit)** | `clearanceTool` | `ToolBit` / `None` | `None (Full Pocket Clear)` | When set to a larger bit (`clearanceTool.diameterMm > tool.diameterMm`), subtracts the area already reachable by the roughing bit (leaving a `0.15 mm` overlap) and restricts the active small bit strictly to unmachined corners and narrow channels with zero wall gouging. |
+| **Invert / Raised Artwork** | `invertRaised.enabled`, `frameShape`, `marginMm`, `cornerRadiusMm` | boolean, `'rounded_box' \| 'box' \| 'circle'`, `mm` | `false` (`rounded_box`, `8 mm`, `4 mm`) | One-click toggle that wraps closed contours in a `Rounded Box`, `Rectangle Box`, or `Circle` frame and pockets the background around them (plus inner letter holes like `O`/`A`/`R`), leaving the letters/artwork standing proud at `Z = 0.0`. |
 
 ---
 

@@ -6,6 +6,8 @@ import {
   CleanupPassDirection,
   Contour2D,
   HeightmapGrid,
+  InvertFrameShape,
+  InvertRaisedParams,
   JobConfig,
   OperationMode,
   PostProcessorConfig,
@@ -111,6 +113,12 @@ const VALID_CLEANUP_DIRECTIONS = new Set<CleanupPassDirection>([
   'linear_x',
   'linear_y',
   'crosshatch',
+]);
+
+const VALID_INVERT_SHAPES = new Set<InvertFrameShape>([
+  'box',
+  'rounded_box',
+  'circle',
 ]);
 
 /**
@@ -449,6 +457,29 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
       ? (rawJob.cleanupDirection as CleanupPassDirection)
       : undefined;
 
+  let invertRaised: InvertRaisedParams | undefined;
+  if (rawJob.invertRaised && typeof rawJob.invertRaised === 'object') {
+    const ir = rawJob.invertRaised as Record<string, unknown>;
+    invertRaised = {
+      enabled: Boolean(ir.enabled),
+      frameShape:
+        typeof ir.frameShape === 'string' &&
+        VALID_INVERT_SHAPES.has(ir.frameShape as InvertFrameShape)
+          ? (ir.frameShape as InvertFrameShape)
+          : 'rounded_box',
+      marginMm:
+        typeof ir.marginMm === 'number' && Number.isFinite(ir.marginMm) && ir.marginMm >= 0.5
+          ? ir.marginMm
+          : 8.0,
+      cornerRadiusMm:
+        typeof ir.cornerRadiusMm === 'number' &&
+        Number.isFinite(ir.cornerRadiusMm) &&
+        ir.cornerRadiusMm >= 0
+          ? ir.cornerRadiusMm
+          : 4.0,
+    };
+  }
+
   const job: JobConfig = {
     ...(rawJob as unknown as JobConfig),
     stockWidthMm,
@@ -464,6 +495,7 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
     heightmap,
     postProcessor,
     cleanupDirection,
+    invertRaised,
   };
 
   const rawTemplates = Array.isArray(obj.templates)

@@ -138,6 +138,25 @@ export interface ReliefParams {
  */
 export type CleanupPassDirection = 'concentric' | 'linear_x' | 'linear_y' | 'crosshatch';
 
+/** Outer boundary shape generated around contours when Invert / Raised Text mode is active. */
+export type InvertFrameShape = 'box' | 'rounded_box' | 'circle';
+
+/**
+ * One-click "Invert / Raised Text" configuration that automatically surrounds closed contours
+ * with a pocket boundary frame so letters and artwork stand proud above the carved background.
+ * All dimensions are in millimeters (`mm`).
+ */
+export interface InvertRaisedParams {
+  /** When `true`, surrounds closed contours with an outer frame to invert carved vs. proud regions. */
+  enabled: boolean;
+  /** Shape of the surrounding recessed pocket border (default: `'rounded_box'`). */
+  frameShape?: InvertFrameShape;
+  /** Clearance margin outside the artwork bounding box in millimeters (`mm`, default: `8.0`). */
+  marginMm?: number;
+  /** Corner fillet radius for `'rounded_box'` in millimeters (`mm`, default: `4.0`). */
+  cornerRadiusMm?: number;
+}
+
 export interface OperationStep {
   id: string;
   name: string;
@@ -150,6 +169,8 @@ export interface OperationStep {
   clearanceTool?: ToolBit;
   /** Optional flat-bottom cleanup pass direction for V-carve and inlay steps (default: `'concentric'`). */
   cleanupDirection?: CleanupPassDirection;
+  /** Optional one-click Invert / Raised Text framing for `vcarve` and `pocket` steps. */
+  invertRaised?: InvertRaisedParams;
   relief?: ReliefParams;
   /** Optional subset of contour IDs targeted by this operation (undefined = all visible) */
   contourIds?: string[];
@@ -230,6 +251,8 @@ export interface JobConfig {
   clearanceTool?: ToolBit;
   /** Flat-bottom cleanup pass direction for V-carve and prismatic inlay floors (default: `'concentric'`). */
   cleanupDirection?: CleanupPassDirection;
+  /** Optional one-click Invert / Raised Text framing for `vcarve` and `pocket` modes. */
+  invertRaised?: InvertRaisedParams;
   heightmap?: HeightmapGrid;
   relief?: ReliefParams;
   /** Optional ordered multi-operation toolpath stack (e.g. from a reusable template) */

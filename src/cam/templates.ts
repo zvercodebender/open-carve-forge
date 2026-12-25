@@ -1,4 +1,4 @@
-import { resolveOperationContours } from './cad';
+import { applyInvertRaisedContours, resolveOperationContours } from './cad';
 import { DEFAULT_TOOLS } from './presets';
 import { JobConfig, OperationStep, ToolBit, ToolpathTemplate } from './types';
 
@@ -116,12 +116,17 @@ export const BUILTIN_TEMPLATES: ToolpathTemplate[] = [
  * filtering contours by layer visibility and any per-step `contourIds` / `layerIds` subset.
  */
 export function createJobForStep(baseJob: JobConfig, step: OperationStep): JobConfig {
-  const stepContours = resolveOperationContours(
+  const resolvedContours = resolveOperationContours(
     baseJob.contours,
     baseJob.layers,
     step.contourIds,
     step.layerIds
   );
+  const invertRaised = step.invertRaised ?? baseJob.invertRaised;
+  const stepContours =
+    (step.mode === 'vcarve' || step.mode === 'pocket') && invertRaised?.enabled
+      ? applyInvertRaisedContours(resolvedContours, invertRaised)
+      : resolvedContours;
   return {
     ...baseJob,
     mode: step.mode,
@@ -131,6 +136,7 @@ export function createJobForStep(baseJob: JobConfig, step: OperationStep): JobCo
     profileTabs: step.profileTabs ?? baseJob.profileTabs,
     clearanceTool: step.clearanceTool ?? baseJob.clearanceTool,
     cleanupDirection: step.cleanupDirection ?? baseJob.cleanupDirection,
+    invertRaised,
     relief: step.relief ?? baseJob.relief,
     contours: stepContours,
     targetContourIds: undefined,
