@@ -647,10 +647,16 @@ export function App() {
       {/* Left Sidebar Controls */}
       <aside className="w-[340px] border-r border-slate-800 bg-slate-900 p-4 flex flex-col gap-3.5 overflow-y-auto">
         {/* Header + Unit Toggle */}
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <Layers className="h-5 w-5 text-sky-400" />
-            <h1 className="font-semibold text-base tracking-tight">OpenCarveForge</h1>
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Layers className="h-5 w-5 shrink-0 text-sky-400" />
+            <h1 className="font-semibold text-base tracking-tight truncate">OpenCarveForge</h1>
+            <span
+              className="shrink-0 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+              title="OpenCarveForge release version"
+            >
+              {__APP_VERSION__}
+            </span>
           </div>
           <div className="flex rounded border border-slate-700 bg-slate-950 p-0.5 text-xs">
             <button
