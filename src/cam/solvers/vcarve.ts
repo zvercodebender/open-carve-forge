@@ -12,6 +12,7 @@ import { Delaunay } from 'd3-delaunay';
 import { emitFlatClearingMultiPass } from '../clearing';
 import {
   CleanupPassDirection,
+  Contour2D,
   JobConfig,
   MOVE_FEED,
   Point2D,
@@ -116,9 +117,20 @@ function isPointInsidePolygons(px: number, py: number, polygons: Point2D[][]): b
   return inside;
 }
 
-function normalizeContours(job: JobConfig): { paths64: Paths64; polygons: Point2D[][] } {
+function normalizeContours(job: JobConfig): {
+  paths64: Paths64;
+  polygons: Point2D[][];
+  openContours: Contour2D[];
+} {
   const rawPaths: Paths64 = [];
+  const openContours: Contour2D[] = [];
   for (const contour of job.contours) {
+    if (contour.closed === false) {
+      if (contour.points.length >= 2) {
+        openContours.push(contour);
+      }
+      continue;
+    }
     if (contour.points.length < 3) continue;
     const path: Path64 = contour.points.map((pt) => ({
       x: Math.round(pt.x * CLIPPER_SCALE),
@@ -127,7 +139,7 @@ function normalizeContours(job: JobConfig): { paths64: Paths64; polygons: Point2
     rawPaths.push(path);
   }
   if (rawPaths.length === 0) {
-    return { paths64: [], polygons: [] };
+    return { paths64: [], polygons: [], openContours };
   }
 
   const paths64 = union(rawPaths, FillRule.EvenOdd);
@@ -140,7 +152,47 @@ function normalizeContours(job: JobConfig): { paths64: Paths64; polygons: Point2
       }))
     );
 
-  return { paths64, polygons };
+  return { paths64, polygons, openContours };
+}
+
+/**
+ * Emits direct centerline engraving passes (multi-pass stepped down to `-maxDepthMm`)
+ * along open single-line strokes (`closed: false`, such as `.cxf` / Hershey stick fonts)
+ * with zero double-wall offsetting.
+ */
+function emitOpenCenterlineScoring(
+  openContours: Contour2D[],
+  maxDepthMm: number,
+  stepdownMm: number,
+  feedRateMmMin: number,
+  out: ToolpathSegment[]
+): void {
+  if (openContours.length === 0 || maxDepthMm <= 0) return;
+  const passes = Math.max(1, Math.ceil(maxDepthMm / Math.max(0.2, stepdownMm)));
+
+  for (const contour of openContours) {
+    const pts = contour.points;
+    if (pts.length < 2) continue;
+
+    for (let pass = 1; pass <= passes; pass++) {
+      const z = -Math.min(maxDepthMm, pass * stepdownMm);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue;
+        out.push({
+          type: MOVE_FEED,
+          x1: a.x,
+          y1: a.y,
+          z1: z,
+          x2: b.x,
+          y2: b.y,
+          z2: z,
+          feedRate: feedRateMmMin,
+        });
+      }
+    }
+  }
 }
 
 function samplePolygonBoundaries(
@@ -523,8 +575,8 @@ export function solveVCarveTwoBit(
   sampleStepMm = DEFAULT_SAMPLE_STEP_MM,
   clearanceTool?: ToolBit
 ): TwoBitVCarveResult {
-  const { paths64, polygons } = normalizeContours(job);
-  if (polygons.length === 0) {
+  const { paths64, polygons, openContours } = normalizeContours(job);
+  if (polygons.length === 0 && openContours.length === 0) {
     return { clearanceSegments: [], vbitSegments: [] };
   }
 
@@ -536,26 +588,43 @@ export function solveVCarveTwoBit(
   const tanHalf = Math.tan(halfAngleRad);
   const rMaxMm = maxDepthMm * tanHalf + tipDiameterMm / 2;
 
-  const vbitSegments = extractMedialAxisFromPaths(
-    paths64,
-    angleDeg,
-    tipDiameterMm,
-    maxDepthMm,
-    stepdownMm,
-    job.tool.feedRateMmMin,
-    sampleStepMm
-  );
+  const vbitSegments: ToolpathSegment[] =
+    paths64.length > 0
+      ? extractMedialAxisFromPaths(
+          paths64,
+          angleDeg,
+          tipDiameterMm,
+          maxDepthMm,
+          stepdownMm,
+          job.tool.feedRateMmMin,
+          sampleStepMm
+        )
+      : [];
+
+  // Direct centerline scoring for open single-stroke contours (e.g. .cxf / Hershey stick fonts)
+  if (openContours.length > 0) {
+    emitOpenCenterlineScoring(
+      openContours,
+      maxDepthMm,
+      stepdownMm,
+      job.tool.feedRateMmMin,
+      vbitSegments
+    );
+  }
 
   const clearanceSegments: ToolpathSegment[] = [];
   const arcTol = ARC_TOLERANCE_MM * CLIPPER_SCALE;
-  const flatRegion = inflatePaths(
-    paths64,
-    -rMaxMm * CLIPPER_SCALE,
-    JoinType.Miter,
-    EndType.Polygon,
-    MITER_LIMIT,
-    arcTol
-  );
+  const flatRegion =
+    paths64.length > 0
+      ? inflatePaths(
+          paths64,
+          -rMaxMm * CLIPPER_SCALE,
+          JoinType.Miter,
+          EndType.Polygon,
+          MITER_LIMIT,
+          arcTol
+        )
+      : [];
 
   if (flatRegion.length > 0) {
     const cleanupDir: CleanupPassDirection = job.cleanupDirection ?? 'concentric';

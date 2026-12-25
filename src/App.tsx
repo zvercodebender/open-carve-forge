@@ -136,6 +136,7 @@ export function App() {
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [appendImports, setAppendImports] = useState(false);
   const [showTextEditor, setShowTextEditor] = useState(false);
+  const [isSingleLineFont, setIsSingleLineFont] = useState(false);
   const [showBitmapTracer, setShowBitmapTracer] = useState(false);
   const [showHeightmapLoader, setShowHeightmapLoader] = useState(false);
   const [lastHeightmapMeta, setLastHeightmapMeta] = useState<HeightmapMetadata | null>(null);
@@ -234,6 +235,7 @@ export function App() {
       if (data.type === 'font_loaded') {
         if (data.requestId !== fontReqIdRef.current) return;
         setFontFamily(data.fontFamily);
+        setIsSingleLineFont(Boolean(data.isSingleLine));
         if (data.error) {
           setImportStatus(`Font error: ${data.error}`);
         } else {
@@ -255,11 +257,13 @@ export function App() {
       if (data.type === 'text_rendered') {
         if (data.requestId !== textReqIdRef.current) return;
         setFontFamily(data.fontFamily);
+        setIsSingleLineFont(Boolean(data.isSingleLine));
         if (data.error || data.contours.length === 0) {
           setImportStatus(data.error ?? 'No renderable glyphs.');
           return;
         }
-        setImportStatus(`Text (${data.fontFamily}): ${data.contours.length} contour(s)`);
+        const label = data.isSingleLine ? 'stroke(s)' : 'contour(s)';
+        setImportStatus(`Text (${data.fontFamily}): ${data.contours.length} ${label}`);
         setContours(data.contours, { append: appendImportsRef.current });
         return;
       }
@@ -456,18 +460,40 @@ export function App() {
     if (!file || !workerRef.current) return;
 
     try {
-      const fontBuffer = await file.arrayBuffer();
       fontReqIdRef.current += 1;
       setImportStatus(`Loading font ${file.name}...`);
-      const msg: WorkerRequest = {
-        type: 'load_font',
-        requestId: fontReqIdRef.current,
-        fontBuffer,
-      };
-      workerRef.current.postMessage(msg, [fontBuffer]);
+      if (file.name.toLowerCase().endsWith('.cxf')) {
+        const cxfText = await file.text();
+        const msg: WorkerRequest = {
+          type: 'load_font',
+          requestId: fontReqIdRef.current,
+          cxfText,
+          cxfFilename: file.name,
+        };
+        workerRef.current.postMessage(msg);
+      } else {
+        const fontBuffer = await file.arrayBuffer();
+        const msg: WorkerRequest = {
+          type: 'load_font',
+          requestId: fontReqIdRef.current,
+          fontBuffer,
+        };
+        workerRef.current.postMessage(msg, [fontBuffer]);
+      }
     } catch {
       setImportStatus(`Failed to load ${file.name}`);
     }
+  };
+
+  const handleSelectBuiltinFont = (builtinPreset: 'block' | 'hershey_stick') => {
+    if (!workerRef.current) return;
+    fontReqIdRef.current += 1;
+    const msg: WorkerRequest = {
+      type: 'load_font',
+      requestId: fontReqIdRef.current,
+      builtinPreset,
+    };
+    workerRef.current.postMessage(msg);
   };
 
   const handleApplyText = () => {
@@ -780,7 +806,7 @@ export function App() {
           <input
             ref={fontInputRef}
             type="file"
-            accept=".ttf,.otf,.woff"
+            accept=".ttf,.otf,.woff,.cxf"
             onChange={handleFontFileChange}
             className="hidden"
           />
@@ -889,17 +915,55 @@ export function App() {
 
           {showTextEditor && (
             <div className="space-y-2 rounded border border-sky-900/60 bg-slate-950/80 p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-sky-400">TTF Text Engraving</span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-xs font-medium text-sky-400">Text Engraving</span>
                 <button
                   type="button"
                   onClick={() => fontInputRef.current?.click()}
                   className="rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-0.5 text-[11px] text-slate-200 transition"
+                  title="Upload a TrueType (.ttf/.otf/.woff) outline font or a single-line stick font (.cxf)"
                 >
-                  Load .ttf/.otf
+                  Load .ttf/.cxf
                 </button>
               </div>
-              <div className="text-[11px] text-slate-400 truncate">Font: {fontFamily}</div>
+              <div className="grid grid-cols-2 gap-1 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => handleSelectBuiltinFont('block')}
+                  className={`rounded border px-1.5 py-1 font-medium transition ${
+                    !isSingleLineFont
+                      ? 'border-sky-500 bg-sky-600/30 text-sky-200'
+                      : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Outline (Block)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectBuiltinFont('hershey_stick')}
+                  className={`rounded border px-1.5 py-1 font-medium transition ${
+                    isSingleLineFont
+                      ? 'border-emerald-500 bg-emerald-600/30 text-emerald-200'
+                      : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                  title="Single-line Hershey Simplex stick font for fast centerline scoring without double-wall outlines"
+                >
+                  Single-Line (Hershey)
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-1.5 text-[11px] text-slate-400">
+                <span className="truncate">Font: {fontFamily}</span>
+                {isSingleLineFont && (
+                  <span className="shrink-0 rounded border border-emerald-700/70 bg-emerald-950/50 px-1.5 py-0.2 text-[9px] font-medium text-emerald-300">
+                    Single-Line
+                  </span>
+                )}
+              </div>
+              {isSingleLineFont && (
+                <div className="text-[10px] text-emerald-300/80 leading-snug">
+                  Centerline scoring (no double walls). Use V-Carve or Profile mode; groove depth is set by Max Depth.
+                </div>
+              )}
               <textarea
                 rows={2}
                 value={textParams.text}

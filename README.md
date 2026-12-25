@@ -48,7 +48,7 @@ Combine multiple carving, pocketing, and profile cutout steps on the same stock 
 - **2D Vector & Text Importers (`src/cam/importers/`):**
   - **SVG (`svg.ts`):** Headless pure-TypeScript parser (`viewBox`, `mm`/`in`/`px` at 96 DPI, Beziers/arcs, nested `<g>` transforms & layer labels).
   - **DXF (`dxf.ts`):** Pure-TypeScript ASCII DXF parser (`$INSUNITS`, `LINE`, `LWPOLYLINE` bulge arcs, `POLYLINE`, `CIRCLE`, `ARC`, `ELLIPSE`, NURBS `SPLINE`, `BLOCKS`/`INSERT`, layer preservation, and open-segment stitching).
-  - **TTF/OTF Text Engraving (`text.ts`, `builtinFont.ts`):** `opentype.js` multi-line text with kerning, alignment, circular arc layout, rotation, box/circle borders, custom font upload, and a built-in geometric CNC font.
+  - **TTF/OTF & Single-Line `.cxf` / Hershey Text Engraving (`text.ts`, `builtinFont.ts`, `cxf.ts`):** `opentype.js` multi-line outline fonts + pure-TypeScript QCAD/F-Engrave `.cxf` single-line stick font parser (`L`/`A`/`AR` strokes, stroke chaining) + built-in Hershey Simplex stick font for fast centerline scoring without double walls, with kerning, alignment, circular arc layout, rotation, and box/circle borders.
   - **Bitmap / Image Tracing (`bitmap.ts`, `BitmapTracePanel.tsx`):** PNG/JPG black-and-white Marching Squares contour tracer with live threshold preview, invert, despeckling, smoothing, and RDP simplification.
 - **3D Relief Importers:**
   - **Direct 16-Bit PNG & 16/32-Bit TIFF Loader (`heightmap.ts`, `inflate.ts`, `HeightmapLoaderPanel.tsx`):** Pure-TypeScript binary decoder preserving all 65,536 Z levels (Uncompressed, LZW, Deflate, PackBits, horizontal predictor, float64 downsampling, invert, and Z-range normalization).
@@ -96,7 +96,7 @@ flowchart LR
   end
 
   subgraph Worker["Web Worker (workers/cam.worker.ts)"]
-    Importers["cam/importers/* (SVG, DXF, TTF, Bitmap, 16-Bit PNG/TIFF)"]
+    Importers["cam/importers/* (SVG, DXF, TTF/CXF, Bitmap, 16-Bit PNG/TIFF)"]
     Engine["cam/engine.ts + templates.ts + cad.ts"]
     Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief)"]
     Arcs["cam/arcs.ts (G2/G3 Arc Fitting & Tessellation)"]

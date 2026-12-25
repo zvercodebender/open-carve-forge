@@ -318,6 +318,7 @@ function circularDelta(a: number, b: number, totalLen: number): number {
 function normalizeContours(job: JobConfig): Paths64 {
   const rawPaths: Paths64 = [];
   for (const contour of job.contours) {
+    if (contour.closed === false) continue;
     if (contour.points.length < 3) continue;
     const path: Path64 = contour.points.map((pt) => ({
       x: Math.round(pt.x * CLIPPER_SCALE),
@@ -676,11 +677,42 @@ export function solvePocket(
   overlapMm = DEFAULT_REST_OVERLAP_MM
 ): ToolpathSegment[] {
   const normalized = normalizeContours(job);
-  if (normalized.length === 0) return [];
 
   if (job.mode === 'profile') {
-    return solveProfileCutout(job, normalized);
+    const profileSegs = normalized.length > 0 ? solveProfileCutout(job, normalized) : [];
+    const openContours = job.contours.filter(
+      (c) => c.closed === false && c.points.length >= 2
+    );
+    if (openContours.length === 0) return profileSegs;
+
+    // Score open centerline strokes (e.g. .cxf / Hershey stick fonts) directly on-path
+    const targetDepthMm = Math.abs(job.maxCutDepthMm);
+    const stepdownMm = Math.max(0.2, job.tool.stepdownMm);
+    const passes = Math.max(1, Math.ceil(targetDepthMm / stepdownMm));
+    for (const c of openContours) {
+      for (let pass = 1; pass <= passes; pass++) {
+        const z = -Math.min(targetDepthMm, pass * stepdownMm);
+        for (let i = 0; i < c.points.length - 1; i++) {
+          const a = c.points[i];
+          const b = c.points[i + 1];
+          if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue;
+          profileSegs.push({
+            type: MOVE_FEED,
+            x1: a.x,
+            y1: a.y,
+            z1: z,
+            x2: b.x,
+            y2: b.y,
+            z2: z,
+            feedRate: job.tool.feedRateMmMin,
+          });
+        }
+      }
+    }
+    return profileSegs;
   }
+
+  if (normalized.length === 0) return [];
 
   const toolRadiusMm = job.tool.diameterMm / 2;
   const stepoverMm = Math.max(

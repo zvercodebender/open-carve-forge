@@ -2,6 +2,12 @@ import { Font, parse } from 'opentype.js';
 import { computeJob } from '../cam/engine';
 import { BitmapTraceParams, traceBitmapToContours } from '../cam/importers/bitmap';
 import { getBuiltinCncFont } from '../cam/importers/builtinFont';
+import {
+  CxfFont,
+  cxfFontToContours,
+  getBuiltinStickFont,
+  parseCxfFont,
+} from '../cam/importers/cxf';
 import { parseDxf } from '../cam/importers/dxf';
 import { HeightmapLoadOptions, parseHeightmapBuffer } from '../cam/importers/heightmap';
 import { fitContoursToStock, parseSvgToContours } from '../cam/importers/svg';
@@ -60,7 +66,10 @@ export type WorkerRequest =
   | {
       type: 'load_font';
       requestId: number;
-      fontBuffer: ArrayBuffer | null;
+      fontBuffer?: ArrayBuffer | null;
+      cxfText?: string;
+      cxfFilename?: string;
+      builtinPreset?: 'block' | 'hershey_stick';
     }
   | {
       type: 'render_text';
@@ -118,6 +127,7 @@ export type WorkerResponse =
       type: 'font_loaded';
       requestId: number;
       fontFamily: string;
+      isSingleLine?: boolean;
       error?: string;
     }
   | {
@@ -125,18 +135,25 @@ export type WorkerResponse =
       requestId: number;
       contours: Contour2D[];
       fontFamily: string;
+      isSingleLine?: boolean;
       error?: string;
     };
 
 let activeFont: Font | null = null;
+let activeCxfFont: CxfFont | null = null;
+let useSingleLineFont = false;
 
-function resolveActiveFont(): { font: Font; fontFamily: string } {
+function resolveActiveFontMeta(): { fontFamily: string; isSingleLine: boolean } {
+  if (useSingleLineFont) {
+    const cxf = activeCxfFont ?? getBuiltinStickFont();
+    return { fontFamily: cxf.name, isSingleLine: true };
+  }
   const font = activeFont ?? getBuiltinCncFont();
   const fontFamily =
     font.names?.fontFamily?.en ??
     Object.values(font.names?.fontFamily ?? {})[0] ??
     'OpenCarveForge Block';
-  return { font, fontFamily };
+  return { fontFamily, isSingleLine: false };
 }
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
@@ -144,19 +161,42 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
   if (msg.type === 'load_font') {
     try {
-      activeFont = msg.fontBuffer ? parse(msg.fontBuffer) : null;
-      const { fontFamily } = resolveActiveFont();
+      if (msg.builtinPreset === 'hershey_stick') {
+        activeCxfFont = getBuiltinStickFont();
+        useSingleLineFont = true;
+      } else if (msg.builtinPreset === 'block') {
+        activeFont = null;
+        useSingleLineFont = false;
+      } else if (typeof msg.cxfText === 'string') {
+        const fallbackName = msg.cxfFilename
+          ? msg.cxfFilename.replace(/\.cxf$/i, '')
+          : 'Custom CXF Stick';
+        const parsed = parseCxfFont(msg.cxfText, fallbackName);
+        if (parsed.glyphs.size === 0) {
+          throw new Error('No readable glyphs found in .cxf font file.');
+        }
+        activeCxfFont = parsed;
+        useSingleLineFont = true;
+      } else {
+        activeFont = msg.fontBuffer ? parse(msg.fontBuffer) : null;
+        useSingleLineFont = false;
+      }
+
+      const { fontFamily, isSingleLine } = resolveActiveFontMeta();
       const response: WorkerResponse = {
         type: 'font_loaded',
         requestId: msg.requestId,
         fontFamily,
+        isSingleLine,
       };
       self.postMessage(response);
     } catch (err) {
+      const { fontFamily, isSingleLine } = resolveActiveFontMeta();
       const response: WorkerResponse = {
         type: 'font_loaded',
         requestId: msg.requestId,
-        fontFamily: resolveActiveFont().fontFamily,
+        fontFamily,
+        isSingleLine,
         error: err instanceof Error ? err.message : 'Failed to parse font file.',
       };
       self.postMessage(response);
@@ -166,22 +206,37 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
   if (msg.type === 'render_text') {
     try {
-      const { font, fontFamily } = resolveActiveFont();
-      const contours = fontToContours(font, msg.params, msg.stockWidthMm, msg.stockHeightMm);
+      const { fontFamily, isSingleLine } = resolveActiveFontMeta();
+      const contours = isSingleLine
+        ? cxfFontToContours(
+            activeCxfFont ?? getBuiltinStickFont(),
+            msg.params,
+            msg.stockWidthMm,
+            msg.stockHeightMm
+          )
+        : fontToContours(
+            activeFont ?? getBuiltinCncFont(),
+            msg.params,
+            msg.stockWidthMm,
+            msg.stockHeightMm
+          );
       const response: WorkerResponse = {
         type: 'text_rendered',
         requestId: msg.requestId,
         contours,
         fontFamily,
+        isSingleLine,
         error: contours.length === 0 ? 'No renderable glyphs found for text.' : undefined,
       };
       self.postMessage(response);
     } catch (err) {
+      const { fontFamily, isSingleLine } = resolveActiveFontMeta();
       const response: WorkerResponse = {
         type: 'text_rendered',
         requestId: msg.requestId,
         contours: [],
-        fontFamily: resolveActiveFont().fontFamily,
+        fontFamily,
+        isSingleLine,
         error: err instanceof Error ? err.message : 'Failed to generate text contours.',
       };
       self.postMessage(response);

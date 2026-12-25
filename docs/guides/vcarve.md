@@ -2,7 +2,7 @@
 
 **Operation Mode:** `vcarve`  
 **Solver:** `src/cam/solvers/vcarve.ts`  
-**Input Required:** Closed 2D vector contours (`Text`, `SVG`, `DXF`, or `Trace`)  
+**Input Required:** Closed 2D vector contours (`Text`, `SVG`, `DXF`, or `Trace`) for variable-depth V-carving, or single-line stick font strokes (`.cxf` / built-in **Single-Line (Hershey)**) for fast centerline scoring  
 **Recommended Bit:** `60° V-Bit (0.1mm tip)` or `30° V-Bit (0.1mm tip)` (+ optional flat end mill for wide flat bottoms)
 
 ![TTF Text Engraving & Medial-Axis V-Carve](../screenshots/text-vcarve-3d.png)
@@ -18,6 +18,7 @@ $$z(r) = -\frac{r - d_{\text{tip}} / 2}{\tan(\theta / 2)}$$
 - Narrow strokes carve shallow; wide strokes carve deeper until reaching **Max Depth**.
 - Sharp corners automatically ramp up to the surface (`Z = 0.0`) along the corner bisector for crisp, chisel-like serif points.
 - Where a shape is wider than the bit can span at **Max Depth**, OpenCarveForge automatically flattens the floor — either with the active V-bit or with a dedicated **Flat-Bottom Clearance Bit** (emitting separate per-tool `.nc` files or a combined `M0` tool-change file).
+- **Single-Line Stick Font Scoring (`.cxf` / Hershey):** Open single-stroke contours (`closed: false`) from built-in **Single-Line (Hershey)** or uploaded QCAD/F-Engrave `.cxf` fonts are automatically scored directly along their exact centerlines down to `-Max Depth` (multi-pass stepped down by `Stepdown`) with zero double-wall offsetting.
 
 **Best for:** Carved wooden signs, serif/block lettering, crests, logos, decorative line art, and variable-width artwork.
 

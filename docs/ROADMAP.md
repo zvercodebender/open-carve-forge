@@ -36,6 +36,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Interactive 2D prismatic cross-section preview showing female pocket walls, flipped male plug, glue gap, top air gap, V-bit angle, exploded-to-seated fit slider, stroke-width scrubbing, hover callouts, and depth-clamp warnings inline and in an expanded modal.
 - [x] **Cleanup Pass Direction Control (`src/cam/clearing.ts`, `solvers/vcarve.ts`, `solvers/inlay.ts`)**
   - Supports **Concentric Rings**, **Linear X (Horizontal)**, **Linear Y (Vertical)**, and **Crosshatch (X + Y)** island-aware serpentine flat-bottom cleanup passes across V-Carve and Prismatic Inlay modes, persisted in IndexedDB & `.ocf`.
+- [x] **Single-Line Stick Fonts (`.cxf` / Hershey) (`src/cam/importers/cxf.ts`, `solvers/vcarve.ts`, `solvers/pocket.ts`)**
+  - Pure-TypeScript QCAD / LibreCAD / F-Engrave `.cxf` parser (`L`, `A`, `AR` primitives, stroke chaining, hex/char glyph headers) + built-in Hershey Simplex single-line font, plus direct centerline scoring (no double-wall outlines) in `vcarve` and `profile` modes.
 
 ---
 
@@ -52,8 +54,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
 
 ### 2. Remaining F-Engrave Parity Gaps
 
-- [ ] **Single-Line Stick Fonts (`.cxf` / Hershey)**
-  - Parse single-stroke `.cxf` engraving fonts for fast centerline scoring without double-wall outlines.
 - [ ] **One-Click "Invert / Raised Text" Mode**
   - Automatically frame and invert contours so letters/artwork stand proud above a pocketed background.
 
