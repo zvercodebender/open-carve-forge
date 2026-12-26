@@ -23,7 +23,7 @@ For any feature, bugfix, or refactor request (unless the user explicitly asks to
    - `docs-screenshots` — when visible UI panels, canvas tools, or 3D visuals change noticeably
    - `release-publish` — when cutting and tagging a `vX.Y.Z` release
 3. **Verify Before Finishing:** Run `npm run typecheck && npm test && npm run build` and wait for the user's go-ahead before committing and pushing (unless requested upfront).
-4. **Ship via GitHub Pull Request (No Local Merges):** When ready to ship, commit on the feature branch, push it to GitHub (`git push -u origin <branch>`), and provide the direct GitHub PR creation URL (`https://github.com/zvercodebender/open-carve-forge/compare/main...<branch>?expand=1`) plus a ready-to-paste PR title and summary (or use `gh pr create` if `gh` is installed). Do not merge feature branches into `main` locally unless explicitly asked—merges happen via GitHub Pull Requests checked by `.github/workflows/ci.yml`.
+4. **Ship via GitHub Pull Request (No Local Merges):** When ready to ship, commit on the feature branch, push it to GitHub (`git push -u origin <branch>`), and open a Pull Request against `main` using `gh pr create --base main --head <branch> --title "..." --body "..."` (falling back to the direct GitHub compare URL `https://github.com/zvercodebender/open-carve-forge/compare/main...<branch>?expand=1` if `gh` is unavailable), then return the PR URL to the user. Do not merge feature branches into `main` locally unless explicitly asked—merges happen via GitHub Pull Requests checked by `.github/workflows/ci.yml`.
 
 ## Agent Roles & Boundaries
 

@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -33,10 +34,180 @@ jobs:
         run: npm ci
 
       - name: Typecheck
+        id: typecheck
+        continue-on-error: true
         run: npm run typecheck
 
       - name: Run unit & GRBL safety tests
-        run: npm test
+        id: test
+        continue-on-error: true
+        run: npx vitest run --reporter=default --reporter=json --outputFile="${{ runner.temp }}/vitest-results.json"
 
       - name: Build production bundle
+        id: build
+        continue-on-error: true
         run: npm run build
+
+      - name: Publish QA summary & PR comment
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          OUTCOME_TYPECHECK: ${{ steps.typecheck.outcome }}
+          OUTCOME_TEST: ${{ steps.test.outcome }}
+          OUTCOME_BUILD: ${{ steps.build.outcome }}
+          VITEST_JSON_PATH: ${{ runner.temp }}/vitest-results.json
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+
+            const marker = '<!-- open-carve-forge-qa-report -->';
+            const badge = (outcome) => {
+              if (outcome === 'success') return '✅ Pass';
+              if (outcome === 'failure') return '❌ Fail';
+              if (outcome === 'skipped') return '⏭️ Skipped';
+              return `⚠️ ${outcome || 'Unknown'}`;
+            };
+
+            const typecheckOutcome = process.env.OUTCOME_TYPECHECK;
+            const testOutcome = process.env.OUTCOME_TEST;
+            const buildOutcome = process.env.OUTCOME_BUILD;
+            const allPassed =
+              typecheckOutcome === 'success' &&
+              testOutcome === 'success' &&
+              buildOutcome === 'success';
+
+            let testSummaryText = 'Report unavailable';
+            let suitesMarkdown = '';
+            let failuresMarkdown = '';
+
+            try {
+              const raw = fs.readFileSync(process.env.VITEST_JSON_PATH, 'utf8');
+              const report = JSON.parse(raw);
+              const files = Array.isArray(report.testResults) ? report.testResults : [];
+              const passedFiles = files.filter((f) => f.status === 'passed').length;
+              const totalTests = report.numTotalTests ?? 0;
+              const passedTests = report.numPassedTests ?? 0;
+              const failedTests = report.numFailedTests ?? 0;
+
+              testSummaryText = `${passedTests}/${totalTests} tests passed across ${passedFiles}/${files.length} suites`;
+              if (failedTests > 0) {
+                testSummaryText += ` (${failedTests} failed)`;
+              }
+
+              const workspaceRoot = process.env.GITHUB_WORKSPACE || process.cwd();
+              const rows = files
+                .slice()
+                .sort((a, b) => String(a.name).localeCompare(String(b.name)))
+                .map((suite) => {
+                  const rel = path.relative(workspaceRoot, suite.name || '');
+                  const assertions = Array.isArray(suite.assertionResults) ? suite.assertionResults : [];
+                  const passed = assertions.filter((a) => a.status === 'passed').length;
+                  const failed = assertions.filter((a) => a.status === 'failed').length;
+                  const durationMs =
+                    typeof suite.startTime === 'number' && typeof suite.endTime === 'number'
+                      ? Math.max(0, Math.round(suite.endTime - suite.startTime))
+                      : 0;
+                  const icon = suite.status === 'passed' ? '✅' : '❌';
+                  return `| ${icon} \`${rel}\` | ${passed}/${assertions.length} | ${failed} | ${durationMs} ms |`;
+                });
+
+              if (rows.length > 0) {
+                suitesMarkdown = [
+                  '<details>',
+                  `<summary>Vitest Suite Breakdown (${passedFiles}/${files.length} files passed)</summary>`,
+                  '',
+                  '| Test Suite | Passed | Failed | Duration |',
+                  '| :--- | ---: | ---: | ---: |',
+                  ...rows,
+                  '',
+                  '</details>',
+                ].join('\n');
+              }
+
+              const failedAssertions = [];
+              for (const suite of files) {
+                const rel = path.relative(workspaceRoot, suite.name || '');
+                for (const a of suite.assertionResults || []) {
+                  if (a.status === 'failed') {
+                    const msg = (a.failureMessages || []).join('\n').trim().slice(0, 600);
+                    failedAssertions.push(`- **\`${rel}\`** — ${a.fullName || a.title}\n  \`\`\`\n  ${msg}\n  \`\`\``);
+                  }
+                }
+              }
+              if (failedAssertions.length > 0) {
+                failuresMarkdown = [
+                  '### Failed Tests',
+                  ...failedAssertions.slice(0, 15),
+                ].join('\n');
+              }
+            } catch (err) {
+              core.warning(`Could not read Vitest JSON report: ${err.message}`);
+            }
+
+            const shortSha = (context.payload.pull_request?.head?.sha || context.sha || '').slice(0, 7);
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            const bodyParts = [
+              marker,
+              `## ${allPassed ? '✅' : '❌'} OpenCarveForge QA Report (\`${shortSha}\`)`,
+              '',
+              '| Check | Status | Details |',
+              '| :--- | :--- | :--- |',
+              `| TypeScript (\`npm run typecheck\`) | ${badge(typecheckOutcome)} | \`tsc --noEmit\` |`,
+              `| Unit & GRBL Safety Tests (\`npm test\`) | ${badge(testOutcome)} | ${testSummaryText} |`,
+              `| Production Build (\`npm run build\`) | ${badge(buildOutcome)} | Vite bundle + worker |`,
+              '',
+            ];
+
+            if (failuresMarkdown) {
+              bodyParts.push(failuresMarkdown, '');
+            }
+            if (suitesMarkdown) {
+              bodyParts.push(suitesMarkdown, '');
+            }
+            bodyParts.push(`[View full workflow logs](${runUrl})`);
+
+            const body = bodyParts.join('\n');
+
+            // Always publish to GitHub Actions Job Summary
+            await core.summary.addRaw(body + '\n').write();
+
+            // Upsert comment on Pull Requests
+            if (context.eventName === 'pull_request' && context.payload.pull_request) {
+              const issueNumber = context.payload.pull_request.number;
+              try {
+                const comments = await github.paginate(github.rest.issues.listComments, {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issueNumber,
+                  per_page: 100,
+                });
+                const existing = comments.find(
+                  (c) => typeof c.body === 'string' && c.body.includes(marker)
+                );
+                if (existing) {
+                  await github.rest.issues.updateComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    comment_id: existing.id,
+                    body,
+                  });
+                } else {
+                  await github.rest.issues.createComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: issueNumber,
+                    body,
+                  });
+                }
+              } catch (err) {
+                core.warning(`Unable to post PR comment (expected for external forks): ${err.message}`);
+              }
+            }
+
+      - name: Enforce CI status
+        if: steps.typecheck.outcome != 'success' || steps.test.outcome != 'success' || steps.build.outcome != 'success'
+        run: |
+          echo "One or more QA checks failed (typecheck=${{ steps.typecheck.outcome }}, test=${{ steps.test.outcome }}, build=${{ steps.build.outcome }})."
+          exit 1
