@@ -11,6 +11,20 @@ Build a zero-install, browser-only 2.5D CAM application in TypeScript that ports
 5. **Typed-Array Buffer Contracts:** Toolpath previews sent from the Web Worker to Three.js must use transferable `Float32Array` vertex buffers and `Uint8Array` move-type flags (`0 = Rapid G0`, `1 = Feed G1`, `2 = Arc G2/G3`).
 6. **Documentation-as-Code Parity (`.agents/skills/docs-sync/SKILL.md`):** No feature or refactor branch may be marked complete if `README.md`, `docs/ARCHITECTURE_CONTEXT.md`, `docs/ROADMAP.md`, Mermaid diagrams, or exported `src/cam/` TSDoc comments are out of sync with code changes. Any agent modifying `src/` or `package.json` must invoke the `docs-sync` skill before finishing.
 
+## Standard Feature & Refactor Workflow
+For any feature, bugfix, or refactor request (unless the user explicitly asks to stay on the current branch or make a quick docs-only edit):
+1. **Branch First:** Start from up-to-date `main` (fast-forwarding from `origin/main` when needed) and automatically create and switch to a descriptive branch (`feat/<slug>`, `fix/<slug>`, or `refactor/<slug>`) before modifying code.
+2. **Load Context & Applicable Skills:** Read `docs/ARCHITECTURE_CONTEXT.md` when modifying solvers, importers, worker messaging, or state persistence, and automatically follow every matching checklist under `.agents/skills/*/SKILL.md`:
+   - `cam-ts-qa` — any change in `src/cam/` or `src/workers/`
+   - `add-job-setting` — any new or modified `JobConfig`, `ToolBit`, `PostProcessorConfig`, or `TextEngravingParams` field
+   - `cad-ui-design` — any UI layout, control, modal, or viewport change in `src/App.tsx` or `src/components/`
+   - `cam-security-review` — any change in importers, `.ocf`/template deserialization, `src/cam/post/grbl.ts`, file dialogs, or `package.json`
+   - `docs-sync` — any change in `src/`, `tests/`, or `package.json`
+   - `docs-screenshots` — when visible UI panels, canvas tools, or 3D visuals change noticeably
+   - `release-publish` — when cutting and tagging a `vX.Y.Z` release
+3. **Verify Before Finishing:** Run `npm run typecheck && npm test && npm run build` and wait for the user's go-ahead before committing and pushing (unless requested upfront).
+4. **Ship via GitHub Pull Request (No Local Merges):** When ready to ship, commit on the feature branch, push it to GitHub (`git push -u origin <branch>`), and open a Pull Request against `main` using `gh pr create --base main --head <branch> --title "..." --body "..."` (falling back to the direct GitHub compare URL `https://github.com/zvercodebender/open-carve-forge/compare/main...<branch>?expand=1` if `gh` is unavailable), then return the PR URL to the user. Do not merge feature branches into `main` locally unless explicitly asked—merges happen via GitHub Pull Requests checked by `.github/workflows/ci.yml`.
+
 ## Agent Roles & Boundaries
 
 ### 1. `@cam-geometry-engineer` (Pure TypeScript CAM Solvers)

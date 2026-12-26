@@ -1,54 +1,92 @@
 # Architecture Context & Design Decisions
 
-This document captures the architectural decisions and roadmap established prior to initializing the repository so Antigravity agents have complete context.
+This document is the living architectural reference for **OpenCarveForge**, documenting core design decisions, coordinate & buffer contracts, module boundaries, default tool presets, persistence formats, and build/deployment wiring. For feature status and upcoming work, see [docs/ROADMAP.md](./ROADMAP.md).
 
-## Core Decisions
-1. **Deliverable Scope:** Strictly a CAM toolpath and GRBL G-code generator producing standalone `.nc` files for CNCjs (no live Web Serial machine streaming required).
-2. **100% TypeScript + WASM Libraries (`clipper2-ts`):**
-   - Chosen over a Python/Docker backend for zero-install browser distribution and single-language contributor ergonomics.
-   - Heavy 2D polygon booleans, pocket clearing, and rest machining delegate to `clipper2-ts` (Clipper2 compiled to WASM).
-   - Medial-axis V-carving uses `d3-delaunay` Voronoi diagrams pruned to interior medial skeletons.
-   - 3D relief carving supports 16-bit grayscale heightmaps (`Float32Array`) directly in a Web Worker, plus STL meshes rasterized to an orthographic Z-depth buffer via Three.js `WebGLRenderTarget` before passing the `Float32Array` to the worker.
-3. **Key Open-Source Gaps Targeted (vs. OpenCarve, Chipload, OpenPostPro):**
-   - **Prismatic V-Carve Inlays:** Matching female pocket + mirrored male plug with explicit glue-gap and top air-gap allowances (matching F-Engrave's inlay math).
-   - **Ramped / Helical Entries & `G2`/`G3` Arc Fitting:** Smooth cutting in hardwoods (Oak, Hard Maple, Cherry, Walnut) without vertical plunge chatter.
-   - **Reusable Toolpath Templates:** Multi-bit operation stacks (e.g., 1/4" clearance end mill + 60° V-bit + cutout profile with tabs) applicable across batch parts.
-   - **Two-Sided Job Flip & XY Tiling:** Alignment pin holes and indexed section splitting for oversized boards.
+## Core Architectural Decisions
+1. **Deliverable Scope:** Strictly a zero-install, browser-only 2.5D/3D CAM toolpath and GRBL 1.1+ G-code generator producing standalone `.nc` files for CNCjs (no backend server and no live Web Serial machine streaming).
+2. **100% Pure-TypeScript CAM Engine (`src/cam/`):**
+   - Chosen over a Python/Docker backend for zero-install browser distribution, instant Web Worker execution, and pure-Node Vitest testability with zero DOM/React/Three.js imports.
+   - **2D Polygon Booleans & Offsetting:** Pure-TypeScript `clipper2-ts` (zero WASM binaries or async runtime init).
+   - **Medial-Axis V-Carving & Prismatic Inlays:** `d3-delaunay` Voronoi extraction pruned to interior medial skeletons with variable V-bit depth ($z = -r / \tan(\theta / 2)$) and F-Engrave-compatible female/male inlay allowances.
+   - **Pure-TS Binary & Vector Importers:** Headless parsers for `.svg`, `.dxf`, `.ttf`/`.otf`/`.woff` (`opentype.js`), `.cxf` single-line stick fonts, B&W bitmap Marching Squares tracing, and 16-bit PNG / 16- & 32-bit TIFF heightmaps (`inflate.ts` zlib/DEFLATE/LZW/PackBits).
+   - **3D Relief Carving:** Accepts 16-bit/32-bit heightmaps directly in the worker, or STL meshes rasterized to an orthographic Z-depth `Float32Array` via Three.js `WebGLRenderTarget` (`StlHeightmapLoader.tsx`) before transferring to the worker.
+3. **Key Capabilities Targeted (Beyond Basic Browser CAM Tools):**
+   - **Prismatic V-Carve Inlays:** Matching female pocket + mirrored male plug with `inlayDepthMm`, `glueGapMm`, `topAirGapMm`, configurable flat-bottom cleanup directions (`concentric`/`x`/`y`/`crosshatch`), and interactive mating cross-section preview.
+   - **Hardwood-Safe Entries & Arcs:** Sloped/helical ramp entries and GRBL Error-33-safe `G2`/`G3` circular arc fitting (`src/cam/arcs.ts`) with customizable GRBL preambles, spindle dwell (`G4 P`), and coolant/vacuum relays (`M7`/`M8`/`M9`).
+   - **Multi-Bit Operation Stacks & Templates:** Per-operation contour/layer assignments, reusable JSON templates, and separate numbered per-tool `.nc` export (or combined `M0` tool-change G-code).
 
-## Target Machine & Default Bit Presets
-- **Reference Router:** FoxAlien Masuter 3S (NEMA 23 closed-loop, 400W spindle, GRBL controller via CNCjs).
-- **Default Tool Library:**
-  - `30° V-Bit` (0.1 mm tip, fine detail V-carve & inlays)
-  - `60° V-Bit` (0.1 mm tip, standard V-carve & inlays)
-  - `1/4" (6.35 mm) Upcut End Mill` (pocket clearing & cutout profiles)
-  - `1/16" (1.5875 mm) Upcut End Mill` (rest machining & small pockets)
-  - `0.5 mm Tapered Ball Nose` (3D heightmap/STL relief finishing)
-  - `24 mm Surfacing Bit` (spoilboard & stock flattening)
+## Coordinate Frames & Geometry Contracts
+- **Units:** Every internal coordinate, tool dimension, depth limit, feed rate (`mm/min`), and allowance in `src/cam/`, `src/workers/`, `src/store/`, IndexedDB, and `.ocf` files is IEEE-754 float64 in **millimeters (`mm`)** (angles in degrees, ratios in `[0, 1]`). Imperial (`in`) conversion lives strictly in the React UI layer via `src/utils/units.ts`.
+- **Stock Space vs. Work Origin:**
+  - Internal geometry and toolpaths live in **stock space**: `(0, 0)` at bottom-left, `+X` right, `+Y` up, `Z = 0.0` at top-of-stock (cutting depths `Z < 0`, safe clearance rapids `Z >= safeZMm`).
+  - Only at G-code emission time does `getWorkOriginOffsetMm()` in `src/cam/post/grbl.ts` shift `(X, Y)` coordinates to the selected Work Origin (`center` default, or any stock corner).
+- **Contour Semantics (`Contour2D`):**
+  - `closed: true` (default) represents closed polygon loops; pockets, V-carving, and Invert/Raised Text use **EvenOdd** parity so nested islands and letter holes (`O`, `A`, `R`) are preserved.
+  - `closed: false` represents open polylines (e.g., `.cxf` / Hershey single-line stick fonts) scored directly along their centerline without closing or wall inflation.
 
-## Phased Implementation Roadmap
-- **Milestone 1 (`feat/vcarve-and-inlay` — Complete):** Ported F-Engrave's prismatic V-carve inlay solver (`src/cam/solvers/inlay.ts`) and medial-axis V-carve solver (`src/cam/solvers/vcarve.ts`) with Vitest golden tests.
-- **Milestone 2 (`feat/pocketing-and-rest` — Complete):** Implemented `clipper2-ts` pocket clearing, islands, interactive holding tabs, helical ramp entries, `G2`/`G3` arc fitting (`src/cam/arcs.ts`), and multi-tool rest machining (`src/cam/solvers/pocket.ts`).
-- **Milestone 3 (`feat/relief-carving` — Complete):** Implemented direct 16-bit PNG & 16/32-bit TIFF decoding (`src/cam/importers/heightmap.ts`), STL orthographic Z-buffer rasterization (`src/components/StlHeightmapLoader.tsx`), and relief roughing/tapered ball-nose finishing (`src/cam/solvers/relief.ts`).
-- **Milestone 4 (`feat/cad-and-templates` — In Progress):** Implemented SVG/DXF/TTF/CXF/Bitmap importers, interactive 2D CAD layout canvas (`Canvas2D.tsx`), layer/operation contour assignment, reusable multi-bit templates (`src/cam/templates.ts`), IndexedDB project autosave (`src/store/indexedDb.ts`), portable `.ocf` JSON serialization (`src/cam/project.ts`) with native Save File dialog (`src/utils/fileDialog.ts`), and custom tool preset saving; remaining items (two-sided flip, XY job tiling, custom template UI editor) are tracked in `docs/ROADMAP.md`.
+## Web Worker Protocol & Buffer Contracts (`src/workers/cam.worker.ts`)
+All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock carving simulation, and GRBL G-code formatting execute off the main thread in an ES module Web Worker:
+- **Request Types (`WorkerRequest`):** `compute`, `import_svg`, `import_dxf`, `trace_bitmap`, `import_heightmap`, `load_font`, and `render_text`. Every request carries a monotonically increasing `requestId` so the UI ignores stale out-of-order responses.
+- **Zero-Copy Transferable Buffers (`compute_result`):**
+  - `vertexBuffer: Float32Array` — flat segment endpoint pairs `[x1, y1, z1, x2, y2, z2, ...]` (6 floats per segment, tessellating `MOVE_ARC` curves for smooth 2D/3D preview).
+  - `moveTypeBuffer: Uint8Array` — 1 byte per segment (`0 = MOVE_RAPID (G0)`, `1 = MOVE_FEED (G1)`, `2 = MOVE_ARC (G2/G3)`).
+  - `simHeights: Float32Array` — 2D carved stock heightfield (`simWidth × simHeight`, default 160-cell resolution) rendered as a shaded wood mesh in `Viewport3D.tsx`.
+
+## Persistence & File Format Architecture
+- **IndexedDB Autosave (`src/store/indexedDb.ts`):** Database `open-carve-forge` (store `projects`, key `autosave-current`), debounced 500 ms plus `pagehide`/`visibilitychange` flush. Stores `ProjectSnapshot` via native structured cloning so `Float32Array` heightmaps require zero Base64 overhead.
+- **Portable `.ocf` Project Files (`src/cam/project.ts`):** JSON files (`format: "open-carve-forge-project"`, `version: 1`) saved/opened via native OS file pickers (`src/utils/fileDialog.ts` using `showSaveFilePicker` with anchor-download fallback). Heightmaps are encoded as lossless IEEE-754 little-endian `Float32Array` Base64.
+- **Backwards Compatibility:** Both IndexedDB hydration and `.ocf` imports flow through `parseProjectFromObject()`, which validates finite numbers and supplies safe defaults for any fields absent in older `.ocf` or legacy `.ovc` files.
+
+## Module Directory Map
+
+| Area | Modules | Responsibility |
+| :--- | :--- | :--- |
+| **Core CAM Types & Orchestration** | `src/cam/types.ts`, `src/cam/engine.ts`, `src/cam/templates.ts`, `src/cam/presets.ts` | Canonical `mm` data types, single/multi-op job dispatch, built-in templates, default tool library |
+| **CAM Solvers & Geometry** | `src/cam/solvers/{vcarve,inlay,pocket,relief}.ts`, `src/cam/clearing.ts`, `src/cam/arcs.ts`, `src/cam/cad.ts`, `src/cam/simulation.ts` | Medial-axis V-carve, prismatic inlay, pocketing/rest/tabs, 3D relief, X/Y/crosshatch cleanup, `G2`/`G3` arc fitting, CAD transforms/layers/invert, 3D wood simulation |
+| **Headless Importers** | `src/cam/importers/{svg,dxf,text,builtinFont,cxf,bitmap,heightmap,inflate}.ts` | Pure-TS SVG, DXF, TTF/OTF/WOFF, CXF/Hershey stick fonts, B&W bitmap tracing, 16-bit PNG & 16/32-bit TIFF decoding |
+| **Post-Processor & Project Schema** | `src/cam/post/grbl.ts`, `src/cam/project.ts` | GRBL 1.1+ `.nc` generation, per-axis runtime estimation, `.ocf` JSON serialize/deserialize |
+| **Worker & State** | `src/workers/cam.worker.ts`, `src/store/{projectStore,indexedDb}.ts` | Off-main-thread CAM worker, Zustand store, IndexedDB autosave |
+| **UI & Utilities** | `src/App.tsx`, `src/components/{Canvas2D,Viewport3D,LayersAndOperationsPanel,InlayCrossSectionDiagram,BitmapTracePanel,HeightmapLoaderPanel,StlHeightmapLoader}.tsx`, `src/utils/{units,fileDialog}.ts` | Mode-scoped dark-workshop sidebar, 2D CAD canvas, React Three Fiber 3D viewport, importer/diagram panels, `mm`/`in` formatting, native file dialogs |
+
+## Target Machine & Default Tool Presets (`src/cam/presets.ts`)
+- **Reference Router:** FoxAlien Masuter 3S (NEMA 23 closed-loop, 400W spindle, GRBL 1.1+ controller via CNCjs).
+
+| Preset ID | Tool Name | Type | Diameter | Angle / Tip | Stepdown | Stepover | Feed / Plunge (`mm/min`) | RPM |
+| :--- | :--- | :--- | ---: | :--- | ---: | ---: | :--- | ---: |
+| `vbit-60` | 60° V-Bit (0.1mm tip) | `vbit` | 12.7 mm | 60° / 0.1 mm | 2.0 mm | 15% | 1200 / 400 | 16000 |
+| `vbit-30` | 30° V-Bit (0.1mm tip) | `vbit` | 6.35 mm | 30° / 0.1 mm | 1.5 mm | 12% | 1000 / 350 | 18000 |
+| `endmill-6.35` | 1/4" (6.35mm) Upcut End Mill | `endmill` | 6.35 mm | — | 2.5 mm | 40% | 1800 / 500 | 16000 |
+| `endmill-1.5875` | 1/16" (1.59mm) Upcut End Mill | `endmill` | 1.5875 mm | — | 1.0 mm | 35% | 900 / 300 | 18000 |
+| `tbn-0.5` | 0.5mm Tapered Ball Nose | `tapered_ballnose` | 6.35 mm | 10° / 0.5 mm | 3.0 mm | 10% | 2000 / 600 | 18000 |
+| `surfacing-24` | 24mm Spoilboard Surfacing Bit | `surfacing` | 24.0 mm | — | 1.0 mm | 65% | 2400 / 400 | 14000 |
+
+## Build, Versioning & Deployment (`vite.config.ts`)
+- **Bundling:** Vite builds an ES module Web Worker (`worker.format = 'es'`) and splits `three`, `@react-three/fiber`, and `@react-three/drei` into a dedicated `three` vendor chunk.
+- **Version Injection (`__APP_VERSION__`):** Resolved at build time from `VITE_APP_VERSION` or Git tag (`vX.Y.Z`) during GitHub Actions tag deploys, falling back to `v<package.json version>-dev` locally. Displayed in the UI badge and GRBL `.nc` header.
+- **GitHub Pages Publishing:** `.github/workflows/deploy-pages.yml` deploys strictly on semantic version tags (`vMAJOR.MINOR.PATCH`) or manual dispatch, resolving `VITE_BASE` for repository subpath hosting (`/open-carve-forge/`).
+
+## Milestone Summary
+- **Milestones 1–3 (Complete):** Medial-axis V-carve & prismatic inlay solvers, `clipper2-ts` pocketing/rest/tabs, `G2`/`G3` arc fitting & helical entries, 16-bit PNG/TIFF & STL 3D relief carving, and GRBL post-processor customization.
+- **Milestone 4 (Active):** SVG/DXF/TTF/CXF/Bitmap importers, 2D CAD canvas, layers & per-op contour assignment, inlay cross-section diagram, X/Y/crosshatch cleanup, Invert/Raised Text mode, IndexedDB autosave & `.ocf` persistence are complete; remaining items (two-sided flip, XY tiling, template editor, playback, UI polish) are tracked in [docs/ROADMAP.md](./ROADMAP.md).
 
 ## System Architecture & Data Flow
 
 ```mermaid
 flowchart LR
   subgraph UI["Main Thread (React + Zustand + Three.js)"]
-    App["App.tsx / Mode-Aware Sidebar"]
+    App["App.tsx / Mode-Scoped Sidebar + utils/units.ts"]
     Store["store/projectStore.ts"]
-    Persist["store/indexedDb.ts + cam/project.ts (.ocf)"]
-    Panels["Layers, Bitmap Trace, 16-Bit & STL Panels"]
-    Canvas2D["Canvas2D.tsx (2D CAD & Tabs)"]
+    Persist["store/indexedDb.ts + cam/project.ts (.ocf) + utils/fileDialog.ts"]
+    Panels["Layers, Inlay Cross-Section, Bitmap Trace, 16-Bit & STL Panels"]
+    Canvas2D["Canvas2D.tsx (2D CAD & Holding Tabs)"]
     View3D["Viewport3D.tsx (R3F Carved Wood & Toolpath)"]
-    Export["GRBL .nc Export & Preview"]
+    Export["GRBL .nc Export & G-Code Inspector"]
   end
 
   subgraph Worker["Web Worker (workers/cam.worker.ts)"]
-    Importers["cam/importers/* (SVG, DXF, TTF/CXF Text, Bitmap, 16-Bit PNG/TIFF)"]
+    Importers["cam/importers/* (SVG, DXF, TTF/CXF, Bitmap, 16-Bit PNG/TIFF + inflate.ts)"]
     Engine["cam/engine.ts + templates.ts + cad.ts"]
-    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief)"]
+    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief) + clearing.ts"]
     Arcs["cam/arcs.ts (G2/G3 Arc Fitting & Tessellation)"]
     Sim["cam/simulation.ts (3D Carved Stock Heightfield)"]
     Post["cam/post/grbl.ts (GRBL 1.1+ Post-Processor)"]
@@ -58,9 +96,9 @@ flowchart LR
   Store <--> Persist
   Panels --> Store
   Canvas2D --> Store
-  App -- "WorkerRequest (Import / Trace / Decode)" --> Importers
+  App -- "WorkerRequest (Import / Trace / Decode / Font)" --> Importers
   Importers -- "Contour2D[] / HeightmapGrid" --> Store
-  Store -- "WorkerRequest (JobConfig)" --> Engine
+  Store -- "WorkerRequest (compute: JobConfig)" --> Engine
   Engine --> Solvers
   Solvers --> Arcs
   Arcs --> Post

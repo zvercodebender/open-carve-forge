@@ -69,3 +69,25 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Expose V-carve medial sample step (`0.25 mm` default) and curve flattening tolerance (`0.05 mm` default) in advanced settings.
 
 ### 3. UI Improvements
+
+- [ ] **Collapsible Sidebar Sections, Workflow Tabs & Resizable Split Pane**
+  - Group sidebar controls into collapsible accordion sections (or top-level `Design` / `Toolpath` / `Export` workflow tabs) with a sidebar collapse toggle for full-screen viewport inspection.
+  - Replace the fixed 50/50 Split view with a draggable 2D/3D pane divider.
+- [ ] **Unified Drag-and-Drop File Import**
+  - Drop `.ocf`, `.svg`, `.dxf`, `.stl`, `.ttf`/`.otf`/`.cxf`, or `.png`/`.tif` files anywhere onto the workspace with a clear drop-zone overlay and automatic routing to the appropriate importer.
+- [ ] **Pre-Flight Safety Checklist & Job Summary Card**
+  - Display a scannable pre-export summary next to Export showing per-tool estimated runtime, deepest Z vs. stock thickness, X/Y cut envelope vs. stock bounds, and clickable warning badges (e.g., through-cut without holding tabs, out-of-bounds contour, bit-clamped depth).
+- [ ] **Keyboard Shortcuts & Quick-Reference Cheat Sheet (`?`)**
+  - Support global shortcuts: `Cmd/Ctrl+S` (save `.ocf`), `Delete`/`Backspace` (remove selected contours), Arrow / `Shift+Arrow` nudging (`1 mm` / `0.1 mm`), `F` (fit stock to view), `1`/`2`/`3` (2D / Split / 3D views), `Esc` (deselect / close modals), and `?` for an interactive shortcut overlay.
+- [ ] **2D Canvas Rulers, Snap-to-Grid, Smart Guides & Numeric Transform Bar**
+  - Add graduated top/left rulers (`mm`/`in`), live cursor `(X, Y)` coordinate readout relative to Work Origin, toggleable grid snapping & center/edge alignment guides while dragging, and an inline `X / Y / W / H / Angle` numeric transform bar.
+- [ ] **Upgraded G-Code Inspector (Full-File, Per-Tool Tabs & 3D Line Highlight)**
+  - Replace the 250-line preview cap with a virtualized full-file viewer, per-tool `.nc` tabs for multi-file jobs, quick-jump filters (`M0`, `M3`, `G0`), one-click Copy, and 3D toolpath highlighting for the clicked G-code line.
+- [ ] **Inline Parameter Tooltips & Visual Hints**
+  - Add contextual `?` hover tooltips with concise plain-English explanations and mini diagrams for key CAM parameters (*Stepover %*, *Work Origin*, *Glue Gap*, *Top Air Gap*, *Cleanup Direction*, *Ramp Entry*).
+- [ ] **Built-In Example Projects / Quick-Start Picker**
+  - Provide one-click starter demos (*Prismatic Inlay*, *Raised-Text Plaque*, *Profile with Tabs*, *Single-Line CXF Engraving*, *3D Relief*) so first-time users can explore every mode immediately.
+- [ ] **Toast Notifications & Actionable Status Feedback**
+  - Surface non-blocking toasts for project saves, `.nc` exports, and import warnings with clear next-step actions.
+- [ ] **High-Contrast / Bright-Workshop Theme Toggle**
+  - Add an optional light / high-contrast theme toggle tailored for laptops and tablets used in bright garage or shop lighting.

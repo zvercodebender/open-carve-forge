@@ -93,18 +93,19 @@ npm run build       # Typecheck + Vite production bundle (including cam.worker.t
 ```mermaid
 flowchart LR
   subgraph UI["Main Thread (React + Zustand + Three.js)"]
-    App["App.tsx / Mode-Aware Sidebar"]
+    App["App.tsx / Mode-Scoped Sidebar + utils/units.ts"]
     Store["store/projectStore.ts"]
-    Persist["store/indexedDb.ts + cam/project.ts (.ocf)"]
+    Persist["store/indexedDb.ts + cam/project.ts (.ocf) + utils/fileDialog.ts"]
+    Panels["Layers, Inlay Cross-Section, Bitmap, 16-Bit & STL Panels"]
     Canvas2D["Canvas2D.tsx (2D CAD & Tabs)"]
     View3D["Viewport3D.tsx (R3F Carved Wood & Toolpath)"]
     Export["GRBL .nc Export"]
   end
 
   subgraph Worker["Web Worker (workers/cam.worker.ts)"]
-    Importers["cam/importers/* (SVG, DXF, TTF/CXF, Bitmap, 16-Bit PNG/TIFF)"]
+    Importers["cam/importers/* (SVG, DXF, TTF/CXF, Bitmap, 16-Bit PNG/TIFF + inflate.ts)"]
     Engine["cam/engine.ts + templates.ts + cad.ts"]
-    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief)"]
+    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief) + clearing.ts"]
     Arcs["cam/arcs.ts (G2/G3 Arc Fitting & Tessellation)"]
     Sim["cam/simulation.ts (3D Carved Stock)"]
     Post["cam/post/grbl.ts (GRBL 1.1+)"]
@@ -112,8 +113,9 @@ flowchart LR
 
   App --> Store
   Store <--> Persist
+  Panels --> Store
   Canvas2D --> Store
-  App -- "Import / Trace / Decode" --> Importers
+  App -- "Import / Trace / Decode / Font" --> Importers
   Importers -- "Contour2D[] / HeightmapGrid" --> Store
   Store -- "WorkerRequest (JobConfig)" --> Engine
   Engine --> Solvers
