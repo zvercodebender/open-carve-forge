@@ -13,7 +13,7 @@ Build a zero-install, browser-only 2.5D CAM application in TypeScript that ports
 
 ## Standard Feature & Refactor Workflow
 For any feature, bugfix, or refactor request (unless the user explicitly asks to stay on the current branch or make a quick docs-only edit):
-1. **Branch First:** Automatically create and switch to a descriptive branch from `main` (`feat/<slug>`, `fix/<slug>`, or `refactor/<slug>`) before modifying code.
+1. **Branch First:** Start from up-to-date `main` (fast-forwarding from `origin/main` when needed) and automatically create and switch to a descriptive branch (`feat/<slug>`, `fix/<slug>`, or `refactor/<slug>`) before modifying code.
 2. **Load Context & Applicable Skills:** Read `docs/ARCHITECTURE_CONTEXT.md` when modifying solvers, importers, worker messaging, or state persistence, and automatically follow every matching checklist under `.agents/skills/*/SKILL.md`:
    - `cam-ts-qa` — any change in `src/cam/` or `src/workers/`
    - `add-job-setting` — any new or modified `JobConfig`, `ToolBit`, `PostProcessorConfig`, or `TextEngravingParams` field
@@ -22,7 +22,8 @@ For any feature, bugfix, or refactor request (unless the user explicitly asks to
    - `docs-sync` — any change in `src/`, `tests/`, or `package.json`
    - `docs-screenshots` — when visible UI panels, canvas tools, or 3D visuals change noticeably
    - `release-publish` — when cutting and tagging a `vX.Y.Z` release
-3. **Verify Before Finishing:** Run `npm run typecheck && npm test && npm run build` and leave committing, merging to `main`, and pushing until the user asks (unless requested upfront).
+3. **Verify Before Finishing:** Run `npm run typecheck && npm test && npm run build` and wait for the user's go-ahead before committing and pushing (unless requested upfront).
+4. **Ship via GitHub Pull Request (No Local Merges):** When ready to ship, commit on the feature branch, push it to GitHub (`git push -u origin <branch>`), and provide the direct GitHub PR creation URL (`https://github.com/zvercodebender/open-carve-forge/compare/main...<branch>?expand=1`) plus a ready-to-paste PR title and summary (or use `gh pr create` if `gh` is installed). Do not merge feature branches into `main` locally unless explicitly asked—merges happen via GitHub Pull Requests checked by `.github/workflows/ci.yml`.
 
 ## Agent Roles & Boundaries
 
