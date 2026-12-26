@@ -129,8 +129,13 @@ flowchart LR
 ## Project Structure
 
 - `AGENTS.md` — Multi-agent roles, coordinate/isolation invariants, and build gates
-- `.agents/skills/cam-ts-qa/SKILL.md` — Automated GRBL G-code safety & geometry verification checklist
+- `.agents/skills/cam-ts-qa/SKILL.md` — Automated GRBL G-code safety, arc/inlay/centerline geometry, & worker buffer verification checklist
+- `.agents/skills/cam-security-review/SKILL.md` — Client-side parser bounds, `.ocf` JSON validation, GRBL comment sanitization, XSS hygiene, & `npm audit` checklist
+- `.agents/skills/cad-ui-design/SKILL.md` — Dark-workshop CAD/CAM UI design system, mode-scoped disclosure, `mm`/`in` input ergonomics, & 1440×900 split-pane conventions
 - `.agents/skills/docs-sync/SKILL.md` — Automated documentation, Mermaid diagram, and TSDoc parity checklist
+- `.agents/skills/add-job-setting/SKILL.md` — End-to-end checklist for adding/updating persisted CAM parameters across types, store, IndexedDB, `.ocf`, `mm`/`in` UI, tests, and docs
+- `.agents/skills/docs-screenshots/SKILL.md` — Standardized 1440×900 workspace screenshot & `public/og-preview.png` refresh workflow
+- `.agents/skills/release-publish/SKILL.md` — Semantic version bump, verification, tagging (`vX.Y.Z`), and GitHub Pages publish workflow
 - `docs/ARCHITECTURE_CONTEXT.md` — Architectural decisions, default tool presets, and system data-flow diagram
 - `docs/ROADMAP.md` — Completed capabilities and remaining feature roadmap
 - `docs/guides/` — Step-by-step how-to guides & parameter references for every operation mode
