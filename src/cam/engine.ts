@@ -7,6 +7,7 @@ import {
   resolvePostProcessorConfig,
   SolvedOperationStep,
 } from './post/grbl';
+import { computePreFlightSummary } from './preflight';
 import { solvePrismaticInlay, solvePrismaticInlayTwoBit } from './solvers/inlay';
 import { solvePocket } from './solvers/pocket';
 import { solveRelief } from './solvers/relief';
@@ -286,6 +287,12 @@ function buildMultiStepResult(
     gcode: combinedGcode,
     estimatedSeconds: packed.estimatedSeconds,
     stepFiles,
+    preflight: computePreFlightSummary(
+      baseJob,
+      allSegments,
+      packed.estimatedSeconds,
+      stepFiles
+    ),
   };
 }
 
@@ -387,6 +394,7 @@ export function computeJob(job: JobConfig, projectName?: string): ToolpathResult
       moveTypeBuffer: packed.moveTypeBuffer,
       gcode: emitGrblGcode(activeJob, segments),
       estimatedSeconds: packed.estimatedSeconds,
+      preflight: computePreFlightSummary(activeJob, segments, packed.estimatedSeconds),
     };
   }
 
@@ -400,5 +408,6 @@ export function computeJob(job: JobConfig, projectName?: string): ToolpathResult
     moveTypeBuffer: packed.moveTypeBuffer,
     gcode,
     estimatedSeconds: packed.estimatedSeconds,
+    preflight: computePreFlightSummary(activeJob, segments, packed.estimatedSeconds),
   };
 }

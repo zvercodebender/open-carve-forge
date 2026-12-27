@@ -46,6 +46,9 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **Rapid-Travel Optimization (Nearest-Neighbor Path Ordering) (`src/cam/optimize.ts`, `src/cam/clearing.ts`, `src/cam/solvers/{vcarve,pocket,inlay}.ts`)**
   - Orders disconnected open strokes, medial-axis chains, linear/crosshatch scanline spans, pocket rings, and inlay contours using nearest-neighbor ordering (with bidirectional reversal and closest-entry-vertex rotation) to minimize lateral `G0` air-travel distance.
   - Strictly preserves cut-order dependencies including inner-hole-before-outer-profile cutouts, roughing-before-finishing, and shallow-to-deep V-carve corner ramps.
+- [x] **Pre-Flight Safety Checklist & Job Summary Card (`src/cam/preflight.ts`, `src/components/PreFlightSummaryCard.tsx`, `src/workers/cam.worker.ts`)**
+  - Computes off-main-thread job summary metrics (deepest Z vs. stock thickness, X/Y cut envelope vs. stock bounds, lateral `G0` air-travel distance, and per-tool runtime/depth breakdown) in `mm`/`in`.
+  - Surfaces high-contrast clickable warning badges (`exceeds_stock_thickness`, `through_cut_no_tabs`, `out_of_stock_bounds`, `bit_clamped_depth`, `multi_bit_tool_change`, `low_safe_z`, `empty_toolpath`) that jump directly to the relevant sidebar tab and section.
 
 ---
 
@@ -76,8 +79,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
 
 - [ ] **Unified Drag-and-Drop File Import** ([#11](https://github.com/zvercodebender/open-carve-forge/issues/11))
   - Drop `.ocf`, `.svg`, `.dxf`, `.stl`, `.ttf`/`.otf`/`.cxf`, or `.png`/`.tif` files anywhere onto the workspace with a clear drop-zone overlay and automatic routing to the appropriate importer.
-- [ ] **Pre-Flight Safety Checklist & Job Summary Card** ([#12](https://github.com/zvercodebender/open-carve-forge/issues/12))
-  - Display a scannable pre-export summary next to Export showing per-tool estimated runtime, deepest Z vs. stock thickness, X/Y cut envelope vs. stock bounds, and clickable warning badges (e.g., through-cut without holding tabs, out-of-bounds contour, bit-clamped depth).
 - [ ] **Keyboard Shortcuts & Quick-Reference Cheat Sheet (`?`)** ([#13](https://github.com/zvercodebender/open-carve-forge/issues/13))
   - Support global shortcuts: `Cmd/Ctrl+S` (save `.ocf`), `Delete`/`Backspace` (remove selected contours), Arrow / `Shift+Arrow` nudging (`1 mm` / `0.1 mm`), `F` (fit stock to view), `1`/`2`/`3` (2D / Split / 3D views), `Esc` (deselect / close modals), and `?` for an interactive shortcut overlay.
 - [ ] **2D Canvas Rulers, Snap-to-Grid, Smart Guides & Numeric Transform Bar** ([#14](https://github.com/zvercodebender/open-carve-forge/issues/14))

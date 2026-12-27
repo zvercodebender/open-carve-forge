@@ -47,6 +47,8 @@ import {
   OperationMode,
   PerStepToolpathFile,
   PlugBorderShape,
+  PreFlightSummary,
+  PreFlightWarning,
   ReliefParams,
   TextAlign,
   TextBorderShape,
@@ -62,6 +64,7 @@ import {
 } from './components/HeightmapLoaderPanel';
 import { InlayCrossSectionDiagram } from './components/InlayCrossSectionDiagram';
 import { LayersPanel, OperationsStackPanel } from './components/LayersAndOperationsPanel';
+import { PreFlightSummaryCard } from './components/PreFlightSummaryCard';
 import { StlHeightmapLoader } from './components/StlHeightmapLoader';
 import { Viewport3D } from './components/Viewport3D';
 import {
@@ -154,6 +157,7 @@ export function App() {
   const [simHeights, setSimHeights] = useState<Float32Array | null>(null);
   const [gcode, setGcode] = useState<string>('');
   const [stepFiles, setStepFiles] = useState<Array<Omit<PerStepToolpathFile, 'segments'>>>([]);
+  const [preflight, setPreflight] = useState<PreFlightSummary | null>(null);
   const [estSeconds, setEstSeconds] = useState<number>(0);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [appendImports, setAppendImports] = useState(false);
@@ -296,6 +300,7 @@ export function App() {
         setGcode(data.gcode);
         setEstSeconds(data.estimatedSeconds);
         setStepFiles(data.stepFiles ?? []);
+        setPreflight(data.preflight ?? null);
         if (data.simHeights && data.simWidth && data.simHeight) {
           setSimWidth(data.simWidth);
           setSimHeight(data.simHeight);
@@ -794,6 +799,18 @@ export function App() {
       e.preventDefault();
       setSplitRatio(DEFAULT_SPLIT_RATIO);
     }
+  };
+
+  const handlePreFlightWarningClick = (warning: PreFlightWarning) => {
+    setLayoutPrefs((prev) => ({
+      ...prev,
+      sidebarCollapsed: false,
+      sidebarTab: warning.targetTab,
+      collapsedSections: {
+        ...prev.collapsedSections,
+        [warning.targetSection]: false,
+      },
+    }));
   };
 
   const showSection = (id: SidebarSectionId) => isSectionVisibleInTab(id, sidebarTab);
@@ -2457,8 +2474,15 @@ export function App() {
           </CollapsibleSection>
         )}
 
-        {/* Footer: Stats, Per-Tool Downloads, G-code Preview, Export */}
+        {/* Footer: Pre-Flight Safety Check, Per-Tool Downloads, G-code Preview, Export */}
         <div className="mt-auto space-y-2 border-t border-slate-800 pt-3">
+          <PreFlightSummaryCard
+            preflight={preflight}
+            stockWidthMm={job.stockWidthMm}
+            stockHeightMm={job.stockHeightMm}
+            displayUnit={displayUnit}
+            onWarningClick={handlePreFlightWarningClick}
+          />
           {stepFiles.length > 1 && (
             <div className="space-y-1 rounded border border-slate-800 bg-slate-950/60 p-2">
               <div className="text-[11px] font-medium text-slate-400">

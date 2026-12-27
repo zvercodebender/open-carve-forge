@@ -304,6 +304,73 @@ export interface PerStepToolpathFile {
   estimatedSeconds: number;
 }
 
+export type PreFlightWarningSeverity = 'danger' | 'warning' | 'info';
+
+export type PreFlightWarningCode =
+  | 'exceeds_stock_thickness'
+  | 'through_cut_no_tabs'
+  | 'out_of_stock_bounds'
+  | 'bit_clamped_depth'
+  | 'multi_bit_tool_change'
+  | 'low_safe_z'
+  | 'empty_toolpath';
+
+export interface PreFlightWarning {
+  id: string;
+  code: PreFlightWarningCode;
+  severity: PreFlightWarningSeverity;
+  title: string;
+  detail: string;
+  targetTab: 'design' | 'toolpath' | 'export';
+  targetSection:
+    | 'input'
+    | 'stock'
+    | 'layers'
+    | 'operations'
+    | 'tool'
+    | 'operationParams'
+    | 'post';
+}
+
+export interface PreFlightToolSummary {
+  stepId: string;
+  stepName: string;
+  toolId: string;
+  toolName: string;
+  estimatedSeconds: number;
+  deepestZMm: number;
+}
+
+/**
+ * Worker-computed pre-flight CNC safety checklist and job envelope summary (`mm` / `s`).
+ */
+export interface PreFlightSummary {
+  hasCuttingMoves: boolean;
+  /** Deepest cutting Z elevation in millimeters (`<= 0`, `Z = 0.0` at top of stock). */
+  deepestZMm: number;
+  /** Positive maximum actual cut depth in millimeters (`mm`). */
+  maxCutDepthActualMm: number;
+  stockThicknessMm: number;
+  isThroughCut: boolean;
+  /** Cutting envelope bounds in stock coordinates (`mm`), or `null` when empty. */
+  cutBoundsMm: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    width: number;
+    height: number;
+  } | null;
+  /** Maximum overhang outside `[0, stockWidthMm] × [0, stockHeightMm]` in millimeters (`mm`). */
+  stockOverhangMm: number;
+  totalEstimatedSeconds: number;
+  /** Total lateral `G0` air-travel distance in millimeters (`mm`). */
+  lateralRapidDistanceMm: number;
+  toolChangeCount: number;
+  perTool: PreFlightToolSummary[];
+  warnings: PreFlightWarning[];
+}
+
 export interface ToolpathResult {
   segments: ToolpathSegment[];
   /** Interleaved [x1, y1, z1, x2, y2, z2, ...] for Three.js LineSegments */
@@ -314,4 +381,6 @@ export interface ToolpathResult {
   estimatedSeconds: number;
   /** Individual per-tool GRBL files when running a multi-operation stack */
   stepFiles?: PerStepToolpathFile[];
+  /** Pre-flight safety checklist & job envelope metrics computed off-main-thread */
+  preflight?: PreFlightSummary;
 }
