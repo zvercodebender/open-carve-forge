@@ -40,6 +40,9 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Pure-TypeScript QCAD / LibreCAD / F-Engrave `.cxf` parser (`L`, `A`, `AR` primitives, stroke chaining, hex/char glyph headers) + built-in Hershey Simplex single-line font, plus direct centerline scoring (no double-wall outlines) in `vcarve` and `profile` modes.
 - [x] **One-Click "Invert / Raised Text" Mode (`src/cam/cad.ts`, `src/cam/engine.ts`, `src/App.tsx`)**
   - Automatically surrounds closed contours with a `Rounded Box`, `Rectangle Box`, or `Circle` frame (`marginMm`, `cornerRadiusMm`) and inverts EvenOdd parity so letters and artwork stand proud above a recessed V-carved or pocketed background (preserving nested letter holes like `O`/`A`/`R`), persisted in IndexedDB & `.ocf`.
+- [x] **Collapsible Sidebar Sections, Workflow Tabs & Resizable Split Pane (`src/App.tsx`, `src/components/CollapsibleSection.tsx`, `src/utils/workspaceLayout.ts`)**
+  - Grouped sidebar controls into collapsible accordion cards with `All` / `Design` / `Toolpath` / `Export` workflow tabs, a collapse/expand-all control, and a full-screen sidebar collapse toggle persisted in `localStorage`.
+  - Replaced the fixed 50/50 split view with a pointer-draggable and keyboard-accessible 2D/3D pane divider (`20%`–`80%`, double-click or Enter to reset 50/50).
 
 ---
 
@@ -70,9 +73,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
 
 ### 3. UI Improvements
 
-- [ ] **Collapsible Sidebar Sections, Workflow Tabs & Resizable Split Pane** ([#10](https://github.com/zvercodebender/open-carve-forge/issues/10))
-  - Group sidebar controls into collapsible accordion sections (or top-level `Design` / `Toolpath` / `Export` workflow tabs) with a sidebar collapse toggle for full-screen viewport inspection.
-  - Replace the fixed 50/50 Split view with a draggable 2D/3D pane divider.
 - [ ] **Unified Drag-and-Drop File Import** ([#11](https://github.com/zvercodebender/open-carve-forge/issues/11))
   - Drop `.ocf`, `.svg`, `.dxf`, `.stl`, `.ttf`/`.otf`/`.cxf`, or `.png`/`.tif` files anywhere onto the workspace with a clear drop-zone overlay and automatic routing to the appropriate importer.
 - [ ] **Pre-Flight Safety Checklist & Job Summary Card** ([#12](https://github.com/zvercodebender/open-carve-forge/issues/12))

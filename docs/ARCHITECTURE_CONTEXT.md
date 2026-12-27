@@ -46,7 +46,7 @@ All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock
 | **Headless Importers** | `src/cam/importers/{svg,dxf,text,builtinFont,cxf,bitmap,heightmap,inflate}.ts` | Pure-TS SVG, DXF, TTF/OTF/WOFF, CXF/Hershey stick fonts, B&W bitmap tracing, 16-bit PNG & 16/32-bit TIFF decoding |
 | **Post-Processor & Project Schema** | `src/cam/post/grbl.ts`, `src/cam/project.ts` | GRBL 1.1+ `.nc` generation, per-axis runtime estimation, `.ocf` JSON serialize/deserialize |
 | **Worker & State** | `src/workers/cam.worker.ts`, `src/store/{projectStore,indexedDb}.ts` | Off-main-thread CAM worker, Zustand store, IndexedDB autosave |
-| **UI & Utilities** | `src/App.tsx`, `src/components/{Canvas2D,Viewport3D,LayersAndOperationsPanel,InlayCrossSectionDiagram,BitmapTracePanel,HeightmapLoaderPanel,StlHeightmapLoader}.tsx`, `src/utils/{units,fileDialog}.ts` | Mode-scoped dark-workshop sidebar, 2D CAD canvas, React Three Fiber 3D viewport, importer/diagram panels, `mm`/`in` formatting, native file dialogs |
+| **UI & Utilities** | `src/App.tsx`, `src/components/{Canvas2D,Viewport3D,CollapsibleSection,LayersAndOperationsPanel,InlayCrossSectionDiagram,BitmapTracePanel,HeightmapLoaderPanel,StlHeightmapLoader}.tsx`, `src/utils/{units,fileDialog,workspaceLayout}.ts` | Mode-scoped dark-workshop sidebar with workflow tabs & collapsible accordions, resizable 2D/3D split viewport, importer/diagram panels, `mm`/`in` formatting, native file dialogs, layout persistence |
 
 ## Target Machine & Default Tool Presets (`src/cam/presets.ts`)
 - **Reference Router:** FoxAlien Masuter 3S (NEMA 23 closed-loop, 400W spindle, GRBL 1.1+ controller via CNCjs).
