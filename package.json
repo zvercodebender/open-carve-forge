@@ -38,7 +38,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "review:pr": "node scripts/review-pr.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^9.114.0",

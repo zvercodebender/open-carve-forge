@@ -88,6 +88,24 @@ npm test            # Vitest pure-Node unit & GRBL safety suite
 npm run build       # Typecheck + Vite production bundle (including cam.worker.ts)
 ```
 
+### Automated Local / Cluster PR Review (Ollama + `gh`)
+
+Review any Pull Request (or local branch diff) against [`.github/pr-review-checklist.md`](.github/pr-review-checklist.md) using an Ollama instance (local or hosted on a Rancher / Kubernetes cluster):
+
+```bash
+# List models available on your Ollama server
+OLLAMA_HOST=https://ollama.your-cluster.local npm run review:pr -- --list-models
+
+# Dry-run review of PR #20 (prints to stdout)
+OLLAMA_HOST=https://ollama.your-cluster.local OLLAMA_MODEL=qwen2.5-coder:32b npm run review:pr -- 20
+
+# Post or update the review comment directly on GitHub PR #20
+OLLAMA_HOST=https://ollama.your-cluster.local OLLAMA_MODEL=qwen2.5-coder:32b npm run review:pr -- 20 --post
+
+# Review local branch changes against main before opening a PR
+OLLAMA_HOST=https://ollama.your-cluster.local npm run review:pr -- --local
+```
+
 ## System Architecture
 
 ```mermaid
@@ -146,6 +164,7 @@ flowchart LR
 - `src/workers/cam.worker.ts` — Off-main-thread Web Worker with zero-copy `ArrayBuffer` transfers
 - `src/store/` — Zustand state store (`projectStore.ts`) and browser IndexedDB autosave adapter (`indexedDb.ts`) for jobs, layers, selections, transforms, custom tools, templates, and holding tabs
 - `src/components/` — React + Tailwind + React Three Fiber 2D/3D workspace & importer panels
+- `scripts/review-pr.mjs` — Zero-dependency Ollama + `gh` CLI pull-request reviewer powered by `.github/pr-review-checklist.md`
 - `tests/` — Vitest pure-Node unit & GRBL G-code safety test suite
 
 ## License
