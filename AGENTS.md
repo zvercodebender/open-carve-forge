@@ -15,6 +15,7 @@ Build a zero-install, browser-only 2.5D CAM application in TypeScript that ports
 For any feature, bugfix, or refactor request (unless the user explicitly asks to stay on the current branch or make a quick docs-only edit):
 1. **Branch First:** Start from up-to-date `main` (fast-forwarding from `origin/main` when needed) and automatically create and switch to a descriptive branch (`feat/<slug>`, `fix/<slug>`, or `refactor/<slug>`) before modifying code.
 2. **Load Context & Applicable Skills:** Read `docs/ARCHITECTURE_CONTEXT.md` when modifying solvers, importers, worker messaging, or state persistence, and automatically follow every matching checklist under `.agents/skills/*/SKILL.md`:
+   - `work-github-issue` — when picking up or completing GitHub issues labeled `status:todo` (or working a specific `#<num>` issue)
    - `cam-ts-qa` — any change in `src/cam/` or `src/workers/`
    - `add-job-setting` — any new or modified `JobConfig`, `ToolBit`, `PostProcessorConfig`, or `TextEngravingParams` field
    - `cad-ui-design` — any UI layout, control, modal, or viewport change in `src/App.tsx` or `src/components/`
@@ -22,8 +23,8 @@ For any feature, bugfix, or refactor request (unless the user explicitly asks to
    - `docs-sync` — any change in `src/`, `tests/`, or `package.json`
    - `docs-screenshots` — when visible UI panels, canvas tools, or 3D visuals change noticeably
    - `release-publish` — when cutting and tagging a `vX.Y.Z` release
-3. **Verify Before Finishing:** Run `npm run typecheck && npm test && npm run build` and wait for the user's go-ahead before committing and pushing (unless requested upfront).
-4. **Ship via GitHub Pull Request (No Local Merges):** When ready to ship, commit on the feature branch, push it to GitHub (`git push -u origin <branch>`), and open a Pull Request against `main` using `gh pr create --base main --head <branch> --title "..." --body "..."` (falling back to the direct GitHub compare URL `https://github.com/zvercodebender/open-carve-forge/compare/main...<branch>?expand=1` if `gh` is unavailable), then return the PR URL to the user. Do not merge feature branches into `main` locally unless explicitly asked—merges happen via GitHub Pull Requests checked by `.github/workflows/ci.yml`.
+3. **Verify Before Finishing:** Run `npm run typecheck && npm test && npm run build` and wait for the user's go-ahead before committing and pushing (unless requested upfront, or executing an autonomous `work-github-issue` run).
+4. **Ship via GitHub Pull Request & Ollama Review (No Local Merges):** When ready to ship, commit on the feature branch, push it to GitHub (`git push -u origin <branch>`), and open a Pull Request against `main` using `gh pr create --base main --head <branch> --title "..." --body "..."` (including `Closes #<num>` when resolving a GitHub issue; falling back to `https://github.com/zvercodebender/open-carve-forge/compare/main...<branch>?expand=1` if `gh` is unavailable). Immediately run `npm run review:pr -- <PR_NUMBER> --post` to post the Rancher Ollama AI review comment onto the PR, transition any linked issue to `status:in-review`, and return the PR URL to the user. Do not merge feature branches into `main` locally unless explicitly asked—merges happen via GitHub Pull Requests checked by `.github/workflows/ci.yml`.
 
 ## Agent Roles & Boundaries
 
