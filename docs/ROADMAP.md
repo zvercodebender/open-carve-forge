@@ -43,6 +43,9 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **Collapsible Sidebar Sections, Workflow Tabs & Resizable Split Pane (`src/App.tsx`, `src/components/CollapsibleSection.tsx`, `src/utils/workspaceLayout.ts`)**
   - Grouped sidebar controls into collapsible accordion cards with `All` / `Design` / `Toolpath` / `Export` workflow tabs, a collapse/expand-all control, and a full-screen sidebar collapse toggle persisted in `localStorage`.
   - Replaced the fixed 50/50 split view with a pointer-draggable and keyboard-accessible 2D/3D pane divider (`20%`–`80%`, double-click or Enter to reset 50/50).
+- [x] **Rapid-Travel Optimization (Nearest-Neighbor Path Ordering) (`src/cam/optimize.ts`, `src/cam/clearing.ts`, `src/cam/solvers/{vcarve,pocket,inlay}.ts`)**
+  - Orders disconnected open strokes, medial-axis chains, linear/crosshatch scanline spans, pocket rings, and inlay contours using nearest-neighbor ordering (with bidirectional reversal and closest-entry-vertex rotation) to minimize lateral `G0` air-travel distance.
+  - Strictly preserves cut-order dependencies including inner-hole-before-outer-profile cutouts, roughing-before-finishing, and shallow-to-deep V-carve corner ramps.
 
 ---
 
@@ -59,8 +62,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
 
 ### 2. CAM Optimization & 3D Workspace Polish
 
-- [ ] **Rapid-Travel Optimization (Nearest-Neighbor Path Ordering)** ([#5](https://github.com/zvercodebender/open-carve-forge/issues/5))
-  - Order disconnected contours, letters, pocket rings, and medial-axis chains to minimize total `G0` air-travel distance.
 - [ ] **Toolpath Playback / Animated Bit Preview** ([#6](https://github.com/zvercodebender/open-carve-forge/issues/6))
   - Play/pause scrubber in `Viewport3D` showing a 3D spinning bit following the toolpath step-by-step.
   - Quick camera preset buttons (`Top`, `Front`, `Side`, `Iso`, `Fit Stock`).

@@ -10,6 +10,8 @@ import {
 } from 'clipper2-ts';
 import { Delaunay } from 'd3-delaunay';
 import { emitFlatClearingMultiPass } from '../clearing';
+import { MutableCursor2D, orderOpenChainsNearestNeighbor } from '../optimize';
+import { getWorkOriginOffsetMm } from '../post/grbl';
 import {
   CleanupPassDirection,
   Contour2D,
@@ -165,17 +167,31 @@ function emitOpenCenterlineScoring(
   maxDepthMm: number,
   stepdownMm: number,
   feedRateMmMin: number,
-  out: ToolpathSegment[]
+  out: ToolpathSegment[],
+  startCursor?: MutableCursor2D
 ): void {
-  if (openContours.length === 0 || maxDepthMm <= 0) return;
+  const validContours = openContours.filter((c) => c.points.length >= 2);
+  if (validContours.length === 0 || maxDepthMm <= 0) return;
   const passes = Math.max(1, Math.ceil(maxDepthMm / Math.max(0.2, stepdownMm)));
+  const cursor: MutableCursor2D =
+    out.length > 0
+      ? { x: out[out.length - 1].x2, y: out[out.length - 1].y2 }
+      : startCursor
+        ? { x: startCursor.x, y: startCursor.y }
+        : { x: validContours[0].points[0].x, y: validContours[0].points[0].y };
 
-  for (const contour of openContours) {
-    const pts = contour.points;
-    if (pts.length < 2) continue;
+  const ordered = orderOpenChainsNearestNeighbor(
+    validContours,
+    (c) => ({ start: c.points[0], end: c.points[c.points.length - 1] }),
+    cursor,
+    true
+  );
 
+  for (const { item: contour, reversed } of ordered) {
+    const basePts = reversed ? contour.points.slice().reverse() : contour.points;
     for (let pass = 1; pass <= passes; pass++) {
       const z = -Math.min(maxDepthMm, pass * stepdownMm);
+      const pts = pass % 2 === 1 ? basePts : basePts.slice().reverse();
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i];
         const b = pts[i + 1];
@@ -514,12 +530,39 @@ export function extractMedialAxisFromPaths(
 
   const stepdown = Math.max(0.2, stepdownMm);
   const passes = Math.max(1, Math.ceil(Math.abs(deepestZ) / stepdown));
+  const cursor: MutableCursor2D = { x: chains[0][0].x, y: chains[0][0].y };
+  const allowChainReverse = maxRadiusFilterMm === undefined;
 
   for (let pass = 1; pass <= passes; pass++) {
     const prevFloorZ = pass === 1 ? 0 : Math.max(-maxDepthMm, -(pass - 1) * stepdown);
     const passFloorZ = Math.max(-maxDepthMm, -pass * stepdown);
 
-    for (const chain of chains) {
+    const activeChains = chains.filter((chain) => {
+      for (let i = 0; i < chain.length - 1; i++) {
+        const a = chain[i];
+        const b = chain[i + 1];
+        if (pass > 1 && Math.min(a.zTarget, b.zTarget) >= prevFloorZ - 1e-4) {
+          continue;
+        }
+        const z1 = Math.max(passFloorZ, a.zTarget);
+        const z2 = Math.max(passFloorZ, b.zTarget);
+        if (z1 < -1e-5 || z2 < -1e-5) return true;
+      }
+      return false;
+    });
+
+    const orderedChains = orderOpenChainsNearestNeighbor(
+      activeChains,
+      (chain) => ({
+        start: { x: chain[0].x, y: chain[0].y },
+        end: { x: chain[chain.length - 1].x, y: chain[chain.length - 1].y },
+      }),
+      cursor,
+      allowChainReverse
+    );
+
+    for (const { item: rawChain, reversed } of orderedChains) {
+      const chain = reversed ? rawChain.slice().reverse() : rawChain;
       for (let i = 0; i < chain.length - 1; i++) {
         let a = chain[i];
         let b = chain[i + 1];
@@ -603,12 +646,18 @@ export function solveVCarveTwoBit(
 
   // Direct centerline scoring for open single-stroke contours (e.g. .cxf / Hershey stick fonts)
   if (openContours.length > 0) {
+    const { offsetX, offsetY } = getWorkOriginOffsetMm(
+      job.stockWidthMm,
+      job.stockHeightMm,
+      job.origin ?? 'bottom_left'
+    );
     emitOpenCenterlineScoring(
       openContours,
       maxDepthMm,
       stepdownMm,
       job.tool.feedRateMmMin,
-      vbitSegments
+      vbitSegments,
+      { x: offsetX, y: offsetY }
     );
   }
 

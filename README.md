@@ -64,7 +64,7 @@ Combine multiple carving, pocketing, and profile cutout steps on the same stock 
   - **Prismatic V-Carve Inlays (`inlay.ts`, `clearing.ts`, `InlayCrossSectionDiagram.tsx`):** F-Engrave female pocket & mirrored male plug with `inlayDepth`, `glueGap`, `topAirGap`, medial-axis corner ramping, plug borders, two-bit flat cleanup (`Concentric` / `Linear X` / `Linear Y` / `Crosshatch`), and an interactive 2D mating cross-section diagram (exploded/seated fit slider, stroke-width scrub, live hover dimension callouts, and depth-clamp warnings).
   - **2D Pocketing, Rest Machining & Profile Cutouts (`pocket.ts`):** `clipper2-ts` island-aware pocketing, one-click **Invert / Raised Artwork** mode, multi-tool rest machining, 3D helical ramp entries for circular pockets & tight plunge zones, and interactive draggable holding tabs.
   - **3D Relief Carving (`relief.ts`):** Tapered ball-nose/endmill collision dilation, Z-level roughing, and `raster_x`/`raster_y`/`raster_45` serpentine finishing.
-  - **`G2`/`G3` Arc Fitting (`arcs.ts`, `post/grbl.ts`):** Tangent circular arc fitting (`MOVE_ARC`) emitting GRBL 1.1+ Error-33-safe `G2`/`G3` with incremental `I`/`J` offsets.
+  - **`G2`/`G3` Arc Fitting & Rapid-Travel Optimization (`arcs.ts`, `optimize.ts`, `post/grbl.ts`):** Tangent circular arc fitting (`MOVE_ARC`) emitting GRBL 1.1+ Error-33-safe `G2`/`G3` with incremental `I`/`J` offsets, plus nearest-neighbor path ordering (with inner-before-outer profile cutout safety and bidirectional chain traversal) to minimize `G0` air-travel distance.
 - **Interactive 2D/3D Workspace (`Canvas2D.tsx`, `Viewport3D.tsx`, `CollapsibleSection.tsx`, `LayersAndOperationsPanel.tsx`):**
   - Resizable Split 2D/3D workspace (draggable/keyboard-accessible divider + full-screen sidebar collapse toggle) with `All` / `Design` / `Toolpath` / `Export` workflow tabs, collapsible accordion sections, drag/scale/rotate/mirror/align/distribute layout tools, layer visibility/locking, per-operation contour subset assignment, draggable holding tabs, worker-side 3D carved wood simulation (`simulation.ts`), `mm`/`in` display toggle, configurable Work Origin, and single/combined/separate-file GRBL `.nc` export.
 - **GRBL 1.1+ Post-Processor Customization (`src/cam/post/grbl.ts`, `src/cam/engine.ts`):**
@@ -123,7 +123,7 @@ flowchart LR
   subgraph Worker["Web Worker (workers/cam.worker.ts)"]
     Importers["cam/importers/* (SVG, DXF, TTF/CXF, Bitmap, 16-Bit PNG/TIFF + inflate.ts)"]
     Engine["cam/engine.ts + templates.ts + cad.ts"]
-    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief) + clearing.ts"]
+    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief) + clearing.ts + optimize.ts"]
     Arcs["cam/arcs.ts (G2/G3 Arc Fitting & Tessellation)"]
     Sim["cam/simulation.ts (3D Carved Stock)"]
     Post["cam/post/grbl.ts (GRBL 1.1+)"]

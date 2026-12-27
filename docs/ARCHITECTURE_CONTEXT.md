@@ -42,7 +42,7 @@ All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock
 | Area | Modules | Responsibility |
 | :--- | :--- | :--- |
 | **Core CAM Types & Orchestration** | `src/cam/types.ts`, `src/cam/engine.ts`, `src/cam/templates.ts`, `src/cam/presets.ts` | Canonical `mm` data types, single/multi-op job dispatch, built-in templates, default tool library |
-| **CAM Solvers & Geometry** | `src/cam/solvers/{vcarve,inlay,pocket,relief}.ts`, `src/cam/clearing.ts`, `src/cam/arcs.ts`, `src/cam/cad.ts`, `src/cam/simulation.ts` | Medial-axis V-carve, prismatic inlay, pocketing/rest/tabs, 3D relief, X/Y/crosshatch cleanup, `G2`/`G3` arc fitting, CAD transforms/layers/invert, 3D wood simulation |
+| **CAM Solvers & Geometry** | `src/cam/solvers/{vcarve,inlay,pocket,relief}.ts`, `src/cam/clearing.ts`, `src/cam/optimize.ts`, `src/cam/arcs.ts`, `src/cam/cad.ts`, `src/cam/simulation.ts` | Medial-axis V-carve, prismatic inlay, pocketing/rest/tabs, 3D relief, X/Y/crosshatch cleanup, nearest-neighbor rapid-travel & inner-before-outer ordering, `G2`/`G3` arc fitting, CAD transforms/layers/invert, 3D wood simulation |
 | **Headless Importers** | `src/cam/importers/{svg,dxf,text,builtinFont,cxf,bitmap,heightmap,inflate}.ts` | Pure-TS SVG, DXF, TTF/OTF/WOFF, CXF/Hershey stick fonts, B&W bitmap tracing, 16-bit PNG & 16/32-bit TIFF decoding |
 | **Post-Processor & Project Schema** | `src/cam/post/grbl.ts`, `src/cam/project.ts` | GRBL 1.1+ `.nc` generation, per-axis runtime estimation, `.ocf` JSON serialize/deserialize |
 | **Worker & State** | `src/workers/cam.worker.ts`, `src/store/{projectStore,indexedDb}.ts` | Off-main-thread CAM worker, Zustand store, IndexedDB autosave |
@@ -86,7 +86,7 @@ flowchart LR
   subgraph Worker["Web Worker (workers/cam.worker.ts)"]
     Importers["cam/importers/* (SVG, DXF, TTF/CXF, Bitmap, 16-Bit PNG/TIFF + inflate.ts)"]
     Engine["cam/engine.ts + templates.ts + cad.ts"]
-    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief) + clearing.ts"]
+    Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief) + clearing.ts + optimize.ts"]
     Arcs["cam/arcs.ts (G2/G3 Arc Fitting & Tessellation)"]
     Sim["cam/simulation.ts (3D Carved Stock Heightfield)"]
     Post["cam/post/grbl.ts (GRBL 1.1+ Post-Processor)"]
