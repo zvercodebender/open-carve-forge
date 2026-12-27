@@ -156,6 +156,7 @@ flowchart LR
 - `.agents/skills/add-job-setting/SKILL.md` — End-to-end checklist for adding/updating persisted CAM parameters across types, store, IndexedDB, `.ocf`, `mm`/`in` UI, tests, and docs
 - `.agents/skills/docs-screenshots/SKILL.md` — Standardized 1440×900 workspace screenshot & `public/og-preview.png` refresh workflow
 - `.agents/skills/release-publish/SKILL.md` — Semantic version bump, verification, tagging (`vX.Y.Z`), and GitHub Pages publish workflow
+- `.agents/skills/work-github-issue/SKILL.md` — End-to-end workflow to pick up `status:todo` GitHub issues, implement on a branch, open a PR (`Closes #<num>`), run Ollama PR review, and mark `status:in-review`
 - `docs/ARCHITECTURE_CONTEXT.md` — Architectural decisions, default tool presets, and system data-flow diagram
 - `docs/ROADMAP.md` — Completed capabilities and remaining feature roadmap
 - `docs/guides/` — Step-by-step how-to guides & parameter references for every operation mode
