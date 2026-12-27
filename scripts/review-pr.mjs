@@ -24,6 +24,17 @@ export const DEFAULT_NUM_CTX = 8192;
 export const DEFAULT_MAX_OUTPUT_TOKENS = 1024;
 export const DEFAULT_TIMEOUT_SEC = 900;
 
+/**
+ * Convenient shorthand aliases accepted by `--model` / `OLLAMA_MODEL` / `OLLAMA_MODELS`.
+ */
+export const MODEL_ALIASES = Object.freeze({
+  fast: 'qwen2.5-coder:3b',
+  balanced: 'qwen2.5-coder:7b',
+  deep: 'qwen2.5-coder:14b',
+  max: 'qwen2.5-coder:32b',
+  llama: 'llama3.2:latest',
+});
+
 const IGNORED_FILE_PATTERNS = [
   /^package-lock\.json$/,
   /^LICENSE$/,
@@ -43,20 +54,156 @@ export function normalizeOllamaHost(rawHost) {
 }
 
 /**
- * Assigns review priority so CAM solvers, worker, and store changes are always included first.
+ * Resolves a model alias (`fast`, `balanced`, `deep`, `max`, `llama`) or passes custom model tags through.
+ */
+export function resolveModelName(rawModel) {
+  const trimmed = String(rawModel ?? '').trim();
+  if (!trimmed) return DEFAULT_OLLAMA_MODEL;
+  const lower = trimmed.toLowerCase();
+  return MODEL_ALIASES[lower] ?? trimmed;
+}
+
+/**
+ * Parses a comma-separated list (or array) of model names/aliases into a deduplicated ordered array.
+ */
+export function parseModelList(rawInput) {
+  const rawList = Array.isArray(rawInput) ? rawInput : [rawInput];
+  const models = [];
+  const seen = new Set();
+
+  for (const entry of rawList) {
+    for (const part of String(entry ?? '').split(',')) {
+      const cleaned = part.trim();
+      if (!cleaned) continue;
+      const resolved = resolveModelName(cleaned);
+      if (!seen.has(resolved)) {
+        seen.add(resolved);
+        models.push(resolved);
+      }
+    }
+  }
+
+  return models.length > 0 ? models : [DEFAULT_OLLAMA_MODEL];
+}
+
+/**
+ * Assigns review priority so GRBL/CNC safety-critical modules and performance-critical CAM solvers
+ * are always reviewed first within the prompt budget:
+ * - `0`: GRBL post-processor, pre-flight safety, arc Error-33 fitting
+ * - `1`: CAM geometry solvers, clearing, rapid-travel optimizer, 3D stock sim, engine
+ * - `2`: Web Worker, `.ocf` persistence, binary/vector importers, remaining `src/cam/`
+ * - `3`: Store & utilities (`src/store/`, `src/utils/`)
+ * - `4`: React UI & 2D/3D viewports (`src/`)
+ * - `5`: Automated safety & unit tests (`tests/`)
+ * - `6`: Review scripts & CI workflows (`scripts/`, `.github/`)
+ * - `7`: Documentation & metadata
  */
 export function priorityOfFile(filename) {
-  if (filename.startsWith('src/cam/')) return 0;
-  if (filename.startsWith('src/workers/')) return 1;
-  if (filename.startsWith('src/store/')) return 2;
-  if (filename.startsWith('src/')) return 3;
-  if (filename.startsWith('tests/')) return 4;
-  if (filename.startsWith('scripts/') || filename.startsWith('.github/')) return 5;
-  return 6;
+  const norm = String(filename ?? '').replace(/\\/g, '/');
+  if (
+    norm.startsWith('src/cam/post/') ||
+    norm === 'src/cam/preflight.ts' ||
+    norm === 'src/cam/arcs.ts'
+  ) {
+    return 0;
+  }
+  if (
+    norm.startsWith('src/cam/solvers/') ||
+    norm === 'src/cam/clearing.ts' ||
+    norm === 'src/cam/optimize.ts' ||
+    norm === 'src/cam/simulation.ts' ||
+    norm === 'src/cam/engine.ts'
+  ) {
+    return 1;
+  }
+  if (
+    norm.startsWith('src/workers/') ||
+    norm === 'src/cam/project.ts' ||
+    norm.startsWith('src/cam/importers/') ||
+    norm.startsWith('src/cam/')
+  ) {
+    return 2;
+  }
+  if (norm.startsWith('src/store/') || norm.startsWith('src/utils/')) {
+    return 3;
+  }
+  if (norm.startsWith('src/')) {
+    return 4;
+  }
+  if (norm.startsWith('tests/')) {
+    return 5;
+  }
+  if (norm.startsWith('scripts/') || norm.startsWith('.github/')) {
+    return 6;
+  }
+  return 7;
+}
+
+/**
+ * Formats an actionable, human-friendly diagnostic message when Ollama is unreachable,
+ * rejects auth, lacks a model, or times out.
+ */
+export function formatOllamaError(err, { host, model, timeoutSec }) {
+  const code = err?.code || err?.cause?.code;
+  const status = err?.status;
+  const rawMsg = err?.message || String(err);
+
+  if (code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' || code === 'ENETUNREACH') {
+    return (
+      `Cannot connect to Ollama at ${host} [${code}]. ` +
+      `Verify the Ollama pod/Ingress is reachable, check OLLAMA_HOST, or run \`kubectl port-forward\`.`
+    );
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+    return (
+      `DNS lookup failed for ${host} [${code}]. ` +
+      `Verify your internal cluster hostname or VPN/LAN DNS resolution.`
+    );
+  }
+  if (
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+    code === 'CERT_HAS_EXPIRED'
+  ) {
+    return (
+      `TLS certificate verification failed for ${host} [${code}]. ` +
+      `For self-signed cluster certificates, set NODE_EXTRA_CA_CERTS=/path/to/ca.crt.`
+    );
+  }
+  if (code === 'ETIMEDOUT' || /timed out/i.test(rawMsg)) {
+    return (
+      `Ollama request timed out after ${timeoutSec}s for model \`${model}\` at ${host} [ETIMEDOUT]. ` +
+      `Try a faster model (e.g. --model fast), lower --max-chars, or increase Ingress proxy-read-timeout.`
+    );
+  }
+  if (status === 401 || status === 403) {
+    return (
+      `Authentication rejected by ${host} (HTTP ${status}). ` +
+      `Verify OLLAMA_API_KEY / --api-key Bearer credentials.`
+    );
+  }
+  if (status === 404) {
+    return (
+      `Model \`${model}\` was not found on ${host} (HTTP 404). ` +
+      `Pull it via \`curl ${host}/api/pull -d '{"name":"${model}"}'\` or run \`--list-models\`.`
+    );
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return (
+      `Upstream proxy/gateway error from ${host} (HTTP ${status}). ` +
+      `Check Ollama pod health (\`kubectl get pods\`) and Ingress proxy-read-timeout.`
+    );
+  }
+
+  const codeTag = code ? ` [${code}]` : '';
+  const causeMsg = err?.cause?.message ? ` (${err.cause.message})` : '';
+  return `Ollama review error for \`${model}\` at ${host}: ${rawMsg}${codeTag}${causeMsg}`;
 }
 
 /**
  * Filters, prioritizes, and caps changed file patches to fit safely inside the prompt budget.
+ * Gracefully skips malformed or unreadable file entries and reports any per-file warnings.
  */
 export function selectDiffFiles(files, options = {}) {
   const maxDiffChars = options.maxDiffChars ?? DEFAULT_MAX_DIFF_CHARS;
@@ -64,18 +211,45 @@ export function selectDiffFiles(files, options = {}) {
 
   const reviewable = [];
   const skipped = [];
+  const warnings = [];
+
+  if (!Array.isArray(files)) {
+    return {
+      diffChunks: [],
+      usedChars: 0,
+      truncatedFiles: [],
+      omittedFiles: [],
+      skipped: [],
+      warnings: ['Received non-array changed-files list from git/GitHub.'],
+    };
+  }
 
   for (const file of files) {
-    if (
-      !file ||
-      typeof file.filename !== 'string' ||
-      IGNORED_FILE_PATTERNS.some((re) => re.test(file.filename)) ||
-      !file.patch
-    ) {
-      if (file?.filename) skipped.push(file.filename);
-      continue;
+    try {
+      if (!file || typeof file.filename !== 'string' || !file.filename.trim()) {
+        warnings.push('Skipped malformed diff entry with missing filename.');
+        continue;
+      }
+      if (IGNORED_FILE_PATTERNS.some((re) => re.test(file.filename))) {
+        skipped.push(file.filename);
+        continue;
+      }
+      if (typeof file.patch !== 'string' || file.patch.length === 0) {
+        skipped.push(file.filename);
+        continue;
+      }
+      if (file.patch.includes('\0')) {
+        skipped.push(file.filename);
+        warnings.push(`Skipped binary/NUL-byte patch in ${file.filename}.`);
+        continue;
+      }
+      reviewable.push(file);
+    } catch (err) {
+      const label = typeof file?.filename === 'string' ? file.filename : '(unknown file)';
+      warnings.push(
+        `Failed to process diff for ${label}: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
-    reviewable.push(file);
   }
 
   reviewable.sort((a, b) => {
@@ -121,6 +295,7 @@ export function selectDiffFiles(files, options = {}) {
     truncatedFiles: [...new Set(truncatedFiles)],
     omittedFiles,
     skipped,
+    warnings,
   };
 }
 
@@ -134,7 +309,10 @@ export function buildReviewPrompt({ targetLabel, title, body, allFiles, selectio
     `\nChanged files (${allFiles.length} total; ${selection.diffChunks.length} included in diff):`,
     ...allFiles
       .slice(0, 80)
-      .map((f) => `- ${f.filename} (${f.status ?? 'modified'}, +${f.additions ?? 0}/-${f.deletions ?? 0})`),
+      .map(
+        (f) =>
+          `- ${f.filename} (${f.status ?? 'modified'}, +${f.additions ?? 0}/-${f.deletions ?? 0})`
+      ),
     selection.omittedFiles.length > 0
       ? `\nOmitted due to char budget: ${selection.omittedFiles.join(', ')}`
       : '',
@@ -146,9 +324,16 @@ export function buildReviewPrompt({ targetLabel, title, body, allFiles, selectio
 }
 
 /**
- * Formats the final GitHub PR review comment with an idempotent upsert marker.
+ * Formats a single-model or multi-model GitHub PR review comment with an idempotent upsert marker.
  */
-export function formatPrReviewComment({ model, shortSha, reviewText, selection, elapsedSec }) {
+export function formatPrReviewComment({
+  model,
+  shortSha,
+  reviewText,
+  selection,
+  elapsedSec,
+  modelReviews,
+}) {
   const notes = [];
   if (selection.truncatedFiles.length > 0) {
     notes.push(`Truncated large diffs: \`${selection.truncatedFiles.join('`, `')}\``);
@@ -159,16 +344,40 @@ export function formatPrReviewComment({ model, shortSha, reviewText, selection, 
   if (selection.skipped.length > 0) {
     notes.push(`Skipped non-code/generated files: \`${selection.skipped.join('`, `')}\``);
   }
-
-  const timing =
-    typeof elapsedSec === 'number' && Number.isFinite(elapsedSec)
-      ? ` · ${elapsedSec.toFixed(1)}s`
-      : '';
+  if (Array.isArray(selection.warnings) && selection.warnings.length > 0) {
+    notes.push(`Warnings: ${selection.warnings.join('; ')}`);
+  }
 
   const footer =
     notes.length > 0
       ? `*Coverage notes: ${notes.join(' · ')}*`
       : '*Reviewed full diff against `.github/pr-review-checklist.md`.*';
+
+  if (Array.isArray(modelReviews) && modelReviews.length > 1) {
+    const modelHeader = modelReviews.map((r) => `\`${r.model}\``).join(' + ');
+    const totalSec = modelReviews.reduce(
+      (sum, r) => sum + (typeof r.elapsedSec === 'number' ? r.elapsedSec : 0),
+      0
+    );
+    const sections = modelReviews.map((r) => {
+      const sec = typeof r.elapsedSec === 'number' ? ` · ${r.elapsedSec.toFixed(1)}s` : '';
+      return `### Model: \`${r.model}\`${sec}\n\n${String(r.reviewText).trim()}`;
+    });
+    return [
+      AI_REVIEW_MARKER,
+      `## 🤖 Automated Multi-Model AI Review — ${modelHeader} (\`${shortSha}\` · ${totalSec.toFixed(1)}s)`,
+      '',
+      ...sections.flatMap((s, idx) => (idx === 0 ? [s] : ['', '---', '', s])),
+      '',
+      '---',
+      footer,
+    ].join('\n');
+  }
+
+  const timing =
+    typeof elapsedSec === 'number' && Number.isFinite(elapsedSec)
+      ? ` · ${elapsedSec.toFixed(1)}s`
+      : '';
 
   return [
     AI_REVIEW_MARKER,
@@ -216,12 +425,17 @@ export function parseOllamaNdjson(ndjsonText) {
 
 /**
  * Parses CLI arguments and environment variable defaults.
+ * Supports single or multiple models via repeatable `--model`, comma-separated `--model a,b`,
+ * shorthand aliases (`fast`, `balanced`, `deep`, `max`, `llama`), or `OLLAMA_MODELS`/`OLLAMA_MODEL`.
  */
 export function parseCliArgs(argv, env = process.env) {
   const positiveInt = (raw, fallback) => {
     const n = Number.parseInt(String(raw ?? ''), 10);
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
+
+  const envModels = env.OLLAMA_MODELS || env.OLLAMA_MODEL || DEFAULT_OLLAMA_MODEL;
+  const cliModels = [];
 
   const config = {
     prNumber: null,
@@ -231,7 +445,9 @@ export function parseCliArgs(argv, env = process.env) {
     listModels: false,
     help: false,
     host: normalizeOllamaHost(env.OLLAMA_HOST || DEFAULT_OLLAMA_HOST),
-    model: (env.OLLAMA_MODEL || DEFAULT_OLLAMA_MODEL).trim(),
+    model: DEFAULT_OLLAMA_MODEL,
+    models: parseModelList(envModels),
+    fallbackModel: env.OLLAMA_FALLBACK_MODEL ? resolveModelName(env.OLLAMA_FALLBACK_MODEL) : null,
     apiKey: (env.OLLAMA_API_KEY || '').trim(),
     maxDiffChars: positiveInt(env.OLLAMA_MAX_DIFF_CHARS, DEFAULT_MAX_DIFF_CHARS),
     maxPerFileChars: positiveInt(env.OLLAMA_MAX_PER_FILE_CHARS, DEFAULT_MAX_PER_FILE_CHARS),
@@ -257,7 +473,9 @@ export function parseCliArgs(argv, env = process.env) {
     } else if (arg === '--host' && i + 1 < argv.length) {
       config.host = normalizeOllamaHost(argv[++i]);
     } else if (arg === '--model' && i + 1 < argv.length) {
-      config.model = argv[++i].trim();
+      cliModels.push(argv[++i]);
+    } else if (arg === '--fallback-model' && i + 1 < argv.length) {
+      config.fallbackModel = resolveModelName(argv[++i]);
     } else if (arg === '--api-key' && i + 1 < argv.length) {
       config.apiKey = argv[++i].trim();
     } else if (arg === '--max-chars' && i + 1 < argv.length) {
@@ -274,6 +492,11 @@ export function parseCliArgs(argv, env = process.env) {
       throw new Error(`Unknown argument: ${arg} (run with --help for usage)`);
     }
   }
+
+  if (cliModels.length > 0) {
+    config.models = parseModelList(cliModels);
+  }
+  config.model = config.models[0];
 
   return config;
 }
@@ -403,9 +626,7 @@ function httpRequest({ url, method = 'GET', headers = {}, bodyBuffer, timeoutMs,
     );
 
     req.setTimeout(timeoutMs, () => {
-      const err = new Error(
-        `Request timed out after ${Math.round(timeoutMs / 1000)}s (check Ingress proxy-read-timeout or try a smaller --max-chars / faster model)`
-      );
+      const err = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
       err.code = 'ETIMEDOUT';
       req.destroy(err);
     });
@@ -421,7 +642,7 @@ function httpRequest({ url, method = 'GET', headers = {}, bodyBuffer, timeoutMs,
   });
 }
 
-async function fetchOllamaModels(host, apiKey, timeoutSec = 30) {
+async function fetchOllamaModels(host, apiKey, timeoutSec = 20) {
   const { status, body } = await httpRequest({
     url: `${host}/api/tags`,
     method: 'GET',
@@ -429,7 +650,9 @@ async function fetchOllamaModels(host, apiKey, timeoutSec = 30) {
     timeoutMs: timeoutSec * 1000,
   });
   if (status < 200 || status >= 300) {
-    throw new Error(`GET ${host}/api/tags failed (HTTP ${status}): ${body.slice(0, 200)}`);
+    const err = new Error(`GET ${host}/api/tags failed (HTTP ${status}): ${body.slice(0, 200)}`);
+    err.status = status;
+    throw err;
   }
   const data = JSON.parse(body);
   return Array.isArray(data?.models) ? data.models : [];
@@ -568,35 +791,86 @@ function upsertGitHubPrComment(repoSlug, prNumber, body) {
 }
 
 function printHelp() {
+  const aliasList = Object.entries(MODEL_ALIASES)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(', ');
+
   console.log(`OpenCarveForge Ollama PR Reviewer (Rancher cluster or local)
 
 Usage:
   npm run review:pr -- [PR_NUMBER] [options]
 
 Options:
-  --pr <number>       GitHub PR number (default: auto-detected from current branch)
-  --post              Post or update the review comment on the GitHub PR via \`gh\`
-  --local             Review local branch diff against --base (no GitHub PR required)
-  --base <ref>        Base git ref for --local mode (default: main)
-  --host <url>        Ollama server URL (default: $OLLAMA_HOST or ${DEFAULT_OLLAMA_HOST})
-  --model <name>      Ollama model name (default: $OLLAMA_MODEL or ${DEFAULT_OLLAMA_MODEL})
-  --api-key <token>   Optional Bearer token if Ollama sits behind auth ($OLLAMA_API_KEY)
-  --max-chars <n>     Max diff characters sent to model (default: ${DEFAULT_MAX_DIFF_CHARS})
-  --num-ctx <n>       Ollama context window size (default: ${DEFAULT_NUM_CTX})
-  --max-tokens <n>    Max review output tokens / num_predict (default: ${DEFAULT_MAX_OUTPUT_TOKENS})
-  --timeout <sec>     Socket/response timeout in seconds (default: ${DEFAULT_TIMEOUT_SEC})
-  --list-models       List available models on the configured Ollama server and exit
-  -h, --help          Show this help message
+  --pr <number>             GitHub PR number (default: auto-detected from current branch)
+  --post                    Post or update the review comment on the GitHub PR via \`gh\`
+  --local                   Review local branch diff against --base (no GitHub PR required)
+  --base <ref>              Base git ref for --local mode (default: main)
+  --host <url>              Ollama server URL (default: $OLLAMA_HOST or ${DEFAULT_OLLAMA_HOST})
+  --model <name[,name2]>    Model name(s) or alias(es); repeatable or comma-separated
+                            (default: $OLLAMA_MODELS / $OLLAMA_MODEL or ${DEFAULT_OLLAMA_MODEL})
+                            Aliases: ${aliasList}
+  --fallback-model <name>   Optional fallback model if primary model fails ($OLLAMA_FALLBACK_MODEL)
+  --api-key <token>         Optional Bearer token if Ollama sits behind auth ($OLLAMA_API_KEY)
+  --max-chars <n>           Max diff characters sent to model (default: ${DEFAULT_MAX_DIFF_CHARS})
+  --num-ctx <n>             Ollama context window size (default: ${DEFAULT_NUM_CTX})
+  --max-tokens <n>          Max review output tokens / num_predict (default: ${DEFAULT_MAX_OUTPUT_TOKENS})
+  --timeout <sec>           Socket/response timeout in seconds (default: ${DEFAULT_TIMEOUT_SEC})
+  --list-models             List available models on the configured Ollama server and exit
+  -h, --help                Show this help message
 
 Examples:
   OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- --list-models
-  OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- 21
-  OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- 21 --post
+  OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- 21 --model fast
+  OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- 21 --model fast,llama --post
+  OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- 21 --model deep --fallback-model fast
   OLLAMA_HOST=http://127.0.0.1:11434 npm run review:pr -- --local
 
 Tip (Rancher self-signed TLS CA):
   NODE_EXTRA_CA_CERTS=/path/to/homelab-ca.crt OLLAMA_HOST=https://ollama.inhouse-broker.org npm run review:pr -- 21
 `);
+}
+
+async function runSingleModelReview({ config, model, systemPrompt, userPrompt }) {
+  const startedAt = Date.now();
+  let streamingStarted = false;
+  try {
+    const result = await callOllamaChat({
+      host: config.host,
+      model,
+      apiKey: config.apiKey,
+      numCtx: config.numCtx,
+      maxOutputTokens: config.maxOutputTokens,
+      timeoutSec: config.timeoutSec,
+      systemPrompt,
+      userPrompt,
+      onProgressToken: (count) => {
+        if (!streamingStarted) {
+          streamingStarted = true;
+          process.stderr.write(`Generating review (${model})`);
+        }
+        if (count % 25 === 0) {
+          process.stderr.write('.');
+        }
+      },
+    });
+    if (streamingStarted) {
+      process.stderr.write('\n');
+    }
+    const elapsedSec = (Date.now() - startedAt) / 1000;
+    const tokenStats =
+      result.promptTokens || result.completionTokens
+        ? ` (prompt: ${result.promptTokens ?? '?'} tok, output: ${result.completionTokens ?? '?'} tok)`
+        : '';
+    console.error(`Completed ${model} in ${elapsedSec.toFixed(1)}s${tokenStats}.`);
+    return {
+      model,
+      reviewText: result.content,
+      elapsedSec,
+    };
+  } catch (err) {
+    if (streamingStarted) process.stderr.write('\n');
+    throw err;
+  }
 }
 
 async function main() {
@@ -608,15 +882,20 @@ async function main() {
   }
 
   if (config.listModels) {
-    const models = await fetchOllamaModels(config.host, config.apiKey);
-    if (models.length === 0) {
-      console.log(`No models reported by ${config.host}`);
-      return;
-    }
-    console.log(`Available models on ${config.host}:`);
-    for (const m of models) {
-      const sizeGb = typeof m.size === 'number' ? ` (${(m.size / 1e9).toFixed(1)} GB)` : '';
-      console.log(`  - ${m.name}${sizeGb}`);
+    try {
+      const models = await fetchOllamaModels(config.host, config.apiKey);
+      if (models.length === 0) {
+        console.log(`No models reported by ${config.host}`);
+        return;
+      }
+      console.log(`Available models on ${config.host}:`);
+      for (const m of models) {
+        const sizeGb = typeof m.size === 'number' ? ` (${(m.size / 1e9).toFixed(1)} GB)` : '';
+        console.log(`  - ${m.name}${sizeGb}`);
+      }
+    } catch (err) {
+      console.error(formatOllamaError(err, config));
+      process.exitCode = 1;
     }
     return;
   }
@@ -669,6 +948,10 @@ async function main() {
     maxPerFileChars: config.maxPerFileChars,
   });
 
+  for (const warn of selection.warnings) {
+    console.error(`Warning: ${warn}`);
+  }
+
   if (selection.diffChunks.length === 0) {
     console.log('No reviewable text diffs found (only lockfiles, binaries, or screenshots changed).');
     return;
@@ -683,71 +966,87 @@ async function main() {
   });
 
   console.error(
-    `Reviewing ${targetLabel} (${selection.diffChunks.length}/${allFiles.length} files, ${selection.usedChars} diff chars, ctx=${config.numCtx}) with ${config.model} at ${config.host}...`
+    `Reviewing ${targetLabel} (${selection.diffChunks.length}/${allFiles.length} files, ${selection.usedChars} diff chars, ctx=${config.numCtx}) with [${config.models.join(', ')}] at ${config.host}...`
   );
 
-  const startedAt = Date.now();
-  let streamingStarted = false;
-  let result;
-  try {
-    result = await callOllamaChat({
-      host: config.host,
-      model: config.model,
-      apiKey: config.apiKey,
-      numCtx: config.numCtx,
-      maxOutputTokens: config.maxOutputTokens,
-      timeoutSec: config.timeoutSec,
-      systemPrompt,
-      userPrompt,
-      onProgressToken: (count) => {
-        if (!streamingStarted) {
-          streamingStarted = true;
-          process.stderr.write('Generating review');
+  const completedReviews = [];
+  const failures = [];
+
+  for (const model of config.models) {
+    try {
+      const rev = await runSingleModelReview({ config, model, systemPrompt, userPrompt });
+      completedReviews.push(rev);
+    } catch (err) {
+      const friendly = formatOllamaError(err, {
+        host: config.host,
+        model,
+        timeoutSec: config.timeoutSec,
+      });
+      console.error(`\n${friendly}`);
+      failures.push({ model, err, friendly });
+
+      if (err?.status === 404) {
+        try {
+          const available = await fetchOllamaModels(config.host, config.apiKey);
+          if (available.length > 0) {
+            console.error(
+              `Available models on ${config.host}: ${available.map((m) => m.name).join(', ')}`
+            );
+          }
+        } catch {
+          // ignore secondary lookup error
         }
-        if (count % 25 === 0) {
-          process.stderr.write('.');
-        }
-      },
-    });
-    if (streamingStarted) {
-      process.stderr.write('\n');
-    }
-  } catch (err) {
-    if (streamingStarted) process.stderr.write('\n');
-    const code = err?.code || err?.cause?.code;
-    const causeMsg = err?.cause?.message ? ` (${err.cause.message})` : '';
-    const codeTag = code ? ` [${code}]` : '';
-    console.error(`\nFailed to run Ollama review: ${err.message}${codeTag}${causeMsg}`);
-    if (err.status === 404) {
-      try {
-        const models = await fetchOllamaModels(config.host, config.apiKey);
-        if (models.length > 0) {
-          console.error(
-            `Available models on ${config.host}: ${models.map((m) => m.name).join(', ')}`
-          );
-        }
-      } catch {
-        // ignore secondary listing error
       }
     }
+  }
+
+  // Try optional --fallback-model if all requested models failed
+  if (
+    completedReviews.length === 0 &&
+    config.fallbackModel &&
+    !config.models.includes(config.fallbackModel)
+  ) {
+    console.error(`\nTrying fallback model \`${config.fallbackModel}\`...`);
+    try {
+      const rev = await runSingleModelReview({
+        config,
+        model: config.fallbackModel,
+        systemPrompt,
+        userPrompt,
+      });
+      completedReviews.push(rev);
+    } catch (err) {
+      console.error(
+        `\n${formatOllamaError(err, {
+          host: config.host,
+          model: config.fallbackModel,
+          timeoutSec: config.timeoutSec,
+        })}`
+      );
+    }
+  }
+
+  if (completedReviews.length === 0) {
     process.exitCode = 1;
     return;
   }
 
-  const elapsedSec = (Date.now() - startedAt) / 1000;
-  const formatted = formatPrReviewComment({
-    model: config.model,
-    shortSha,
-    reviewText: result.content,
-    selection,
-    elapsedSec,
-  });
-
-  const tokenStats =
-    result.promptTokens || result.completionTokens
-      ? ` (prompt: ${result.promptTokens ?? '?'} tok, output: ${result.completionTokens ?? '?'} tok)`
-      : '';
-  console.error(`Completed in ${elapsedSec.toFixed(1)}s${tokenStats}.`);
+  const formatted =
+    completedReviews.length > 1
+      ? formatPrReviewComment({
+          model: completedReviews.map((r) => r.model).join(' + '),
+          shortSha,
+          reviewText: '',
+          selection,
+          modelReviews: completedReviews,
+        })
+      : formatPrReviewComment({
+          model: completedReviews[0].model,
+          shortSha,
+          reviewText: completedReviews[0].reviewText,
+          selection,
+          elapsedSec: completedReviews[0].elapsedSec,
+        });
 
   if (config.post) {
     if (config.local || !resolvedPrNumber || !repoSlug) {
@@ -760,7 +1059,9 @@ async function main() {
   } else {
     console.log('\n' + formatted);
     if (!config.local && resolvedPrNumber) {
-      console.error(`\nDry-run preview only. Re-run with --post to publish to PR #${resolvedPrNumber}.`);
+      console.error(
+        `\nDry-run preview only. Re-run with --post to publish to PR #${resolvedPrNumber}.`
+      );
     }
   }
 }
