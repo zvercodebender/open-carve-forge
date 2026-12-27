@@ -46,48 +46,48 @@ This document tracks implemented capabilities on `main` alongside remaining road
 ## Remaining Features
 
 ### 1. Planned Roadmap Items
-- [ ] **Two-Sided Job Flip & XY Job Tiling**
+- [ ] **Two-Sided Job Flip & XY Job Tiling** ([#2](https://github.com/zvercodebender/open-carve-forge/issues/2))
   - Generate symmetric alignment pin / dowel holes for accurate two-sided stock flips.
   - Split oversized toolpaths into indexed XY tiles for carving boards larger than the CNC bed (e.g., FoxAlien Masuter 3S).
-- [ ] **Custom Multi-Op Template Library UI Editor**
+- [ ] **Custom Multi-Op Template Library UI Editor** ([#3](https://github.com/zvercodebender/open-carve-forge/issues/3))
   - Visual UI editor to create, edit, delete, import, and export custom multi-operation template stacks (backed by existing `saveTemplate` / `importTemplateJson` / `exportTemplateJson` store actions).
-- [ ] **Worker Progress & Cancellation**
+- [ ] **Worker Progress & Cancellation** ([#4](https://github.com/zvercodebender/open-carve-forge/issues/4))
   - Stream progress percentage updates during heavy 3D relief or dense-SVG calculations and support cancelling/restarting in-flight worker jobs.
 
 ### 2. CAM Optimization & 3D Workspace Polish
 
-- [ ] **Rapid-Travel Optimization (Nearest-Neighbor Path Ordering)**
+- [ ] **Rapid-Travel Optimization (Nearest-Neighbor Path Ordering)** ([#5](https://github.com/zvercodebender/open-carve-forge/issues/5))
   - Order disconnected contours, letters, pocket rings, and medial-axis chains to minimize total `G0` air-travel distance.
-- [ ] **Toolpath Playback / Animated Bit Preview**
+- [ ] **Toolpath Playback / Animated Bit Preview** ([#6](https://github.com/zvercodebender/open-carve-forge/issues/6))
   - Play/pause scrubber in `Viewport3D` showing a 3D spinning bit following the toolpath step-by-step.
   - Quick camera preset buttons (`Top`, `Front`, `Side`, `Iso`, `Fit Stock`).
-- [ ] **Per-Operation & Roughing-vs-Finishing Color Coding**
+- [ ] **Per-Operation & Roughing-vs-Finishing Color Coding** ([#7](https://github.com/zvercodebender/open-carve-forge/issues/7))
   - Visually distinguish roughing passes, finishing passes, and multi-op template steps in the 3D viewport.
-- [ ] **Undo / Redo History**
+- [ ] **Undo / Redo History** ([#8](https://github.com/zvercodebender/open-carve-forge/issues/8))
   - Undo/redo stack for contour transforms, text edits, and job parameter changes.
-- [ ] **Solver Precision Controls in UI**
+- [ ] **Solver Precision Controls in UI** ([#9](https://github.com/zvercodebender/open-carve-forge/issues/9))
   - Expose V-carve medial sample step (`0.25 mm` default) and curve flattening tolerance (`0.05 mm` default) in advanced settings.
 
 ### 3. UI Improvements
 
-- [ ] **Collapsible Sidebar Sections, Workflow Tabs & Resizable Split Pane**
+- [ ] **Collapsible Sidebar Sections, Workflow Tabs & Resizable Split Pane** ([#10](https://github.com/zvercodebender/open-carve-forge/issues/10))
   - Group sidebar controls into collapsible accordion sections (or top-level `Design` / `Toolpath` / `Export` workflow tabs) with a sidebar collapse toggle for full-screen viewport inspection.
   - Replace the fixed 50/50 Split view with a draggable 2D/3D pane divider.
-- [ ] **Unified Drag-and-Drop File Import**
+- [ ] **Unified Drag-and-Drop File Import** ([#11](https://github.com/zvercodebender/open-carve-forge/issues/11))
   - Drop `.ocf`, `.svg`, `.dxf`, `.stl`, `.ttf`/`.otf`/`.cxf`, or `.png`/`.tif` files anywhere onto the workspace with a clear drop-zone overlay and automatic routing to the appropriate importer.
-- [ ] **Pre-Flight Safety Checklist & Job Summary Card**
+- [ ] **Pre-Flight Safety Checklist & Job Summary Card** ([#12](https://github.com/zvercodebender/open-carve-forge/issues/12))
   - Display a scannable pre-export summary next to Export showing per-tool estimated runtime, deepest Z vs. stock thickness, X/Y cut envelope vs. stock bounds, and clickable warning badges (e.g., through-cut without holding tabs, out-of-bounds contour, bit-clamped depth).
-- [ ] **Keyboard Shortcuts & Quick-Reference Cheat Sheet (`?`)**
+- [ ] **Keyboard Shortcuts & Quick-Reference Cheat Sheet (`?`)** ([#13](https://github.com/zvercodebender/open-carve-forge/issues/13))
   - Support global shortcuts: `Cmd/Ctrl+S` (save `.ocf`), `Delete`/`Backspace` (remove selected contours), Arrow / `Shift+Arrow` nudging (`1 mm` / `0.1 mm`), `F` (fit stock to view), `1`/`2`/`3` (2D / Split / 3D views), `Esc` (deselect / close modals), and `?` for an interactive shortcut overlay.
-- [ ] **2D Canvas Rulers, Snap-to-Grid, Smart Guides & Numeric Transform Bar**
+- [ ] **2D Canvas Rulers, Snap-to-Grid, Smart Guides & Numeric Transform Bar** ([#14](https://github.com/zvercodebender/open-carve-forge/issues/14))
   - Add graduated top/left rulers (`mm`/`in`), live cursor `(X, Y)` coordinate readout relative to Work Origin, toggleable grid snapping & center/edge alignment guides while dragging, and an inline `X / Y / W / H / Angle` numeric transform bar.
-- [ ] **Upgraded G-Code Inspector (Full-File, Per-Tool Tabs & 3D Line Highlight)**
+- [ ] **Upgraded G-Code Inspector (Full-File, Per-Tool Tabs & 3D Line Highlight)** ([#15](https://github.com/zvercodebender/open-carve-forge/issues/15))
   - Replace the 250-line preview cap with a virtualized full-file viewer, per-tool `.nc` tabs for multi-file jobs, quick-jump filters (`M0`, `M3`, `G0`), one-click Copy, and 3D toolpath highlighting for the clicked G-code line.
-- [ ] **Inline Parameter Tooltips & Visual Hints**
+- [ ] **Inline Parameter Tooltips & Visual Hints** ([#16](https://github.com/zvercodebender/open-carve-forge/issues/16))
   - Add contextual `?` hover tooltips with concise plain-English explanations and mini diagrams for key CAM parameters (*Stepover %*, *Work Origin*, *Glue Gap*, *Top Air Gap*, *Cleanup Direction*, *Ramp Entry*).
-- [ ] **Built-In Example Projects / Quick-Start Picker**
+- [ ] **Built-In Example Projects / Quick-Start Picker** ([#17](https://github.com/zvercodebender/open-carve-forge/issues/17))
   - Provide one-click starter demos (*Prismatic Inlay*, *Raised-Text Plaque*, *Profile with Tabs*, *Single-Line CXF Engraving*, *3D Relief*) so first-time users can explore every mode immediately.
-- [ ] **Toast Notifications & Actionable Status Feedback**
+- [ ] **Toast Notifications & Actionable Status Feedback** ([#18](https://github.com/zvercodebender/open-carve-forge/issues/18))
   - Surface non-blocking toasts for project saves, `.nc` exports, and import warnings with clear next-step actions.
-- [ ] **High-Contrast / Bright-Workshop Theme Toggle**
+- [ ] **High-Contrast / Bright-Workshop Theme Toggle** ([#19](https://github.com/zvercodebender/open-carve-forge/issues/19))
   - Add an optional light / high-contrast theme toggle tailored for laptops and tablets used in bright garage or shop lighting.
