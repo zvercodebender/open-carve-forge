@@ -96,11 +96,11 @@ Review any Pull Request (or local branch diff) against [`.github/pr-review-check
 # List models available on your Ollama server
 OLLAMA_HOST=https://ollama.your-cluster.local npm run review:pr -- --list-models
 
-# Dry-run review of PR #20 (prints to stdout)
-OLLAMA_HOST=https://ollama.your-cluster.local OLLAMA_MODEL=qwen2.5-coder:32b npm run review:pr -- 20
+# Dry-run review of PR #20 (prints to stdout; default model: qwen2.5-coder:3b)
+OLLAMA_HOST=https://ollama.your-cluster.local npm run review:pr -- 20
 
 # Post or update the review comment directly on GitHub PR #20
-OLLAMA_HOST=https://ollama.your-cluster.local OLLAMA_MODEL=qwen2.5-coder:32b npm run review:pr -- 20 --post
+OLLAMA_HOST=https://ollama.your-cluster.local npm run review:pr -- 20 --post
 
 # Review local branch changes against main before opening a PR
 OLLAMA_HOST=https://ollama.your-cluster.local npm run review:pr -- --local

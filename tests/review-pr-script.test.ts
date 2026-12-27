@@ -5,6 +5,7 @@ import {
   formatPrReviewComment,
   normalizeOllamaHost,
   parseCliArgs,
+  parseOllamaNdjson,
   parseUnifiedDiffToFiles,
   priorityOfFile,
   selectDiffFiles,
@@ -20,8 +21,13 @@ describe('Ollama PR review script helpers (scripts/review-pr.mjs)', () => {
   });
 
   it('parses CLI flags and environment defaults cleanly', () => {
+    const defaults = parseCliArgs([], {});
+    expect(defaults.model).toBe('qwen2.5-coder:3b');
+    expect(defaults.numCtx).toBe(8192);
+    expect(defaults.maxOutputTokens).toBe(1024);
+
     const cfg = parseCliArgs(
-      ['20', '--post', '--model', 'qwen2.5-coder:32b', '--num-ctx', '65536'],
+      ['20', '--post', '--model', 'qwen2.5-coder:32b', '--num-ctx', '65536', '--max-tokens', '1500', '--timeout', '1200'],
       { OLLAMA_HOST: 'https://ollama.cluster.local/' }
     );
     expect(cfg.prNumber).toBe(20);
@@ -29,8 +35,28 @@ describe('Ollama PR review script helpers (scripts/review-pr.mjs)', () => {
     expect(cfg.host).toBe('https://ollama.cluster.local');
     expect(cfg.model).toBe('qwen2.5-coder:32b');
     expect(cfg.numCtx).toBe(65536);
+    expect(cfg.maxOutputTokens).toBe(1500);
+    expect(cfg.timeoutSec).toBe(1200);
 
     expect(() => parseCliArgs(['--unknown-flag'])).toThrow(/Unknown argument/);
+  });
+
+  it('accumulates streamed Ollama NDJSON chunks and surfaces stream errors', () => {
+    const ndjson = [
+      JSON.stringify({ message: { content: '### Summary\n' }, done: false }),
+      JSON.stringify({ message: { content: 'Looks safe.' }, done: false }),
+      JSON.stringify({ message: { content: '' }, done: true, prompt_eval_count: 420, eval_count: 85 }),
+    ].join('\n');
+
+    expect(parseOllamaNdjson(ndjson)).toEqual({
+      content: '### Summary\nLooks safe.',
+      promptTokens: 420,
+      completionTokens: 85,
+    });
+
+    expect(() =>
+      parseOllamaNdjson(JSON.stringify({ error: 'model not found' }))
+    ).toThrow(/model not found/);
   });
 
   it('prioritizes src/cam and workers ahead of docs and skips lockfiles/screenshots', () => {

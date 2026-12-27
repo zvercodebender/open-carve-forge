@@ -4,6 +4,8 @@ export const DEFAULT_OLLAMA_MODEL: string;
 export const DEFAULT_MAX_DIFF_CHARS: number;
 export const DEFAULT_MAX_PER_FILE_CHARS: number;
 export const DEFAULT_NUM_CTX: number;
+export const DEFAULT_MAX_OUTPUT_TOKENS: number;
+export const DEFAULT_TIMEOUT_SEC: number;
 
 export interface DiffFileEntry {
   filename: string;
@@ -34,6 +36,14 @@ export interface CliConfig {
   maxDiffChars: number;
   maxPerFileChars: number;
   numCtx: number;
+  maxOutputTokens: number;
+  timeoutSec: number;
+}
+
+export interface OllamaStreamResult {
+  content: string;
+  promptTokens?: number;
+  completionTokens?: number;
 }
 
 export function normalizeOllamaHost(rawHost: string | undefined): string;
@@ -56,6 +66,7 @@ export function formatPrReviewComment(params: {
   selection: DiffSelectionResult;
   elapsedSec?: number;
 }): string;
+export function parseOllamaNdjson(ndjsonText: string): OllamaStreamResult;
 export function parseCliArgs(
   argv: string[],
   env?: Record<string, string | undefined>

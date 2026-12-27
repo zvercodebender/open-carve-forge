@@ -33,8 +33,8 @@ Focus on real defects, physical CNC safety risks, architectural invariant violat
    - Code changes in `src/` or `package.json` should keep `README.md`, `docs/ARCHITECTURE_CONTEXT.md`, `docs/ROADMAP.md`, and affected `docs/guides/*` in sync.
 
 ## Output Format
-Respond in concise GitHub-flavored Markdown with these exact sections:
-- **Summary** (2–3 sentences describing the PR's scope and overall risk)
-- **Critical / Safety Issues** (bugs, GRBL/CNC hazards, security or invariant violations with exact `file` references — write *"None found."* if clear)
-- **Potential Bugs & Edge Cases** (logic edge cases, missing tests, backwards-compatibility risks — write *"None found."* if clear)
-- **Suggestions** (at most 3 concrete, high-value improvements — omit trivial nitpicks)
+Respond in concise GitHub-flavored Markdown (under ~350 words). **Do NOT repeat, copy, or echo the PR diff, file listings, or PR description back into your review.** Output ONLY these four headings:
+- `## Summary` (2–3 sentences describing the PR's scope and overall risk)
+- `## Critical / Safety Issues` (bugs, GRBL/CNC hazards, security or invariant violations with exact `file` references — write *"None found."* if clear)
+- `## Potential Bugs & Edge Cases` (logic edge cases, missing tests, backwards-compatibility risks — write *"None found."* if clear)
+- `## Suggestions` (at most 3 concrete, high-value improvements — omit trivial nitpicks)

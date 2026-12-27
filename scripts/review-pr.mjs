@@ -2,21 +2,27 @@
 /**
  * OpenCarveForge Automated PR Reviewer using Ollama (Rancher cluster or local) + GitHub CLI (`gh`).
  *
- * Zero runtime dependencies: uses Node 20+ built-in `fetch` and `execFileSync` with `gh` / `git`.
+ * Zero runtime dependencies: uses Node 20+ built-ins (`node:http`, `node:https`, `execFileSync`)
+ * with NDJSON streaming (`stream: true`) so long prompt prefill / generation on Rancher CPU or GPU
+ * pods never triggers Undici's 300s `headersTimeout` or idle Ingress proxy timeouts.
  * Reads the shared review rubric from `.github/pr-review-checklist.md`.
  */
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const AI_REVIEW_MARKER = '<!-- open-carve-forge-ai-review -->';
 export const DEFAULT_OLLAMA_HOST = 'http://127.0.0.1:11434';
-export const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:14b';
-export const DEFAULT_MAX_DIFF_CHARS = 60000;
-export const DEFAULT_MAX_PER_FILE_CHARS = 16000;
-export const DEFAULT_NUM_CTX = 32768;
+export const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:3b';
+export const DEFAULT_MAX_DIFF_CHARS = 12000;
+export const DEFAULT_MAX_PER_FILE_CHARS = 6000;
+export const DEFAULT_NUM_CTX = 8192;
+export const DEFAULT_MAX_OUTPUT_TOKENS = 1024;
+export const DEFAULT_TIMEOUT_SEC = 900;
 
 const IGNORED_FILE_PATTERNS = [
   /^package-lock\.json$/,
@@ -52,10 +58,7 @@ export function priorityOfFile(filename) {
 /**
  * Filters, prioritizes, and caps changed file patches to fit safely inside the prompt budget.
  */
-export function selectDiffFiles(
-  files,
-  options = {}
-) {
+export function selectDiffFiles(files, options = {}) {
   const maxDiffChars = options.maxDiffChars ?? DEFAULT_MAX_DIFF_CHARS;
   const maxPerFileChars = options.maxPerFileChars ?? DEFAULT_MAX_PER_FILE_CHARS;
 
@@ -179,6 +182,39 @@ export function formatPrReviewComment({ model, shortSha, reviewText, selection, 
 }
 
 /**
+ * Accumulates an Ollama `/api/chat` NDJSON stream payload into final text + token stats.
+ */
+export function parseOllamaNdjson(ndjsonText) {
+  let content = '';
+  let promptTokens;
+  let completionTokens;
+
+  for (const rawLine of String(ndjsonText ?? '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const chunk = JSON.parse(line);
+    if (chunk?.error) {
+      throw new Error(`Ollama stream error: ${chunk.error}`);
+    }
+    if (typeof chunk?.message?.content === 'string') {
+      content += chunk.message.content;
+    }
+    if (typeof chunk?.prompt_eval_count === 'number') {
+      promptTokens = chunk.prompt_eval_count;
+    }
+    if (typeof chunk?.eval_count === 'number') {
+      completionTokens = chunk.eval_count;
+    }
+  }
+
+  return {
+    content: content.trim(),
+    promptTokens,
+    completionTokens,
+  };
+}
+
+/**
  * Parses CLI arguments and environment variable defaults.
  */
 export function parseCliArgs(argv, env = process.env) {
@@ -200,6 +236,8 @@ export function parseCliArgs(argv, env = process.env) {
     maxDiffChars: positiveInt(env.OLLAMA_MAX_DIFF_CHARS, DEFAULT_MAX_DIFF_CHARS),
     maxPerFileChars: positiveInt(env.OLLAMA_MAX_PER_FILE_CHARS, DEFAULT_MAX_PER_FILE_CHARS),
     numCtx: positiveInt(env.OLLAMA_NUM_CTX, DEFAULT_NUM_CTX),
+    maxOutputTokens: positiveInt(env.OLLAMA_MAX_OUTPUT_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS),
+    timeoutSec: positiveInt(env.OLLAMA_TIMEOUT_SEC, DEFAULT_TIMEOUT_SEC),
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -226,6 +264,10 @@ export function parseCliArgs(argv, env = process.env) {
       config.maxDiffChars = positiveInt(argv[++i], DEFAULT_MAX_DIFF_CHARS);
     } else if (arg === '--num-ctx' && i + 1 < argv.length) {
       config.numCtx = positiveInt(argv[++i], DEFAULT_NUM_CTX);
+    } else if (arg === '--max-tokens' && i + 1 < argv.length) {
+      config.maxOutputTokens = positiveInt(argv[++i], DEFAULT_MAX_OUTPUT_TOKENS);
+    } else if (arg === '--timeout' && i + 1 < argv.length) {
+      config.timeoutSec = positiveInt(argv[++i], DEFAULT_TIMEOUT_SEC);
     } else if (/^\d+$/.test(arg) && config.prNumber === null) {
       config.prNumber = Number.parseInt(arg, 10);
     } else {
@@ -281,68 +323,197 @@ export function parseUnifiedDiffToFiles(diffText) {
   return files;
 }
 
-function buildAuthHeaders(apiKey) {
+function buildAuthHeaders(apiKey, bodyBuffer) {
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
+  if (bodyBuffer) {
+    headers['Content-Length'] = String(bodyBuffer.length);
+  }
   return headers;
 }
 
-async function fetchOllamaModels(host, apiKey) {
-  const res = await fetch(`${host}/api/tags`, {
+/**
+ * Performs an HTTP/HTTPS request via `node:http`/`node:https` with explicit socket timeout
+ * (avoiding Node `fetch`/Undici's hard-coded 300s `headersTimeout` during long LLM prefill).
+ */
+function httpRequest({ url, method = 'GET', headers = {}, bodyBuffer, timeoutMs, onLine }) {
+  return new Promise((resolve, reject) => {
+    const parsedUrl = new URL(url);
+    const transport = parsedUrl.protocol === 'https:' ? https : http;
+
+    const req = transport.request(
+      parsedUrl,
+      {
+        method,
+        headers,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        let rawBody = '';
+        let lineBuffer = '';
+        let settled = false;
+
+        const fail = (err) => {
+          if (settled) return;
+          settled = true;
+          res.destroy();
+          reject(err);
+        };
+
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          if (onLine && status >= 200 && status < 300) {
+            lineBuffer += chunk;
+            const lines = lineBuffer.split('\n');
+            lineBuffer = lines.pop() ?? '';
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed) continue;
+              try {
+                onLine(trimmed);
+              } catch (err) {
+                fail(err);
+                return;
+              }
+            }
+          } else {
+            rawBody += chunk;
+          }
+        });
+
+        res.on('end', () => {
+          if (settled) return;
+          if (onLine && status >= 200 && status < 300 && lineBuffer.trim()) {
+            try {
+              onLine(lineBuffer.trim());
+            } catch (err) {
+              fail(err);
+              return;
+            }
+          }
+          settled = true;
+          resolve({ status, body: rawBody });
+        });
+
+        res.on('error', fail);
+      }
+    );
+
+    req.setTimeout(timeoutMs, () => {
+      const err = new Error(
+        `Request timed out after ${Math.round(timeoutMs / 1000)}s (check Ingress proxy-read-timeout or try a smaller --max-chars / faster model)`
+      );
+      err.code = 'ETIMEDOUT';
+      req.destroy(err);
+    });
+
+    req.on('error', (err) => {
+      reject(err);
+    });
+
+    if (bodyBuffer) {
+      req.write(bodyBuffer);
+    }
+    req.end();
+  });
+}
+
+async function fetchOllamaModels(host, apiKey, timeoutSec = 30) {
+  const { status, body } = await httpRequest({
+    url: `${host}/api/tags`,
     method: 'GET',
     headers: buildAuthHeaders(apiKey),
+    timeoutMs: timeoutSec * 1000,
   });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`GET ${host}/api/tags failed (HTTP ${res.status}): ${text.slice(0, 200)}`);
+  if (status < 200 || status >= 300) {
+    throw new Error(`GET ${host}/api/tags failed (HTTP ${status}): ${body.slice(0, 200)}`);
   }
-  const data = await res.json();
+  const data = JSON.parse(body);
   return Array.isArray(data?.models) ? data.models : [];
 }
 
-async function callOllamaChat({ host, model, apiKey, numCtx, systemPrompt, userPrompt }) {
-  const res = await fetch(`${host}/api/chat`, {
-    method: 'POST',
-    headers: buildAuthHeaders(apiKey),
-    body: JSON.stringify({
+async function callOllamaChat({
+  host,
+  model,
+  apiKey,
+  numCtx,
+  maxOutputTokens,
+  timeoutSec,
+  systemPrompt,
+  userPrompt,
+  onProgressToken,
+}) {
+  const payload = Buffer.from(
+    JSON.stringify({
       model,
-      stream: false,
+      stream: true,
       options: {
         temperature: 0.2,
         num_ctx: numCtx,
+        num_predict: maxOutputTokens,
       },
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
     }),
+    'utf8'
+  );
+
+  let content = '';
+  let promptTokens;
+  let completionTokens;
+  let tokenCount = 0;
+
+  const { status, body } = await httpRequest({
+    url: `${host}/api/chat`,
+    method: 'POST',
+    headers: buildAuthHeaders(apiKey, payload),
+    bodyBuffer: payload,
+    timeoutMs: timeoutSec * 1000,
+    onLine: (line) => {
+      const chunk = JSON.parse(line);
+      if (chunk?.error) {
+        throw new Error(`Ollama stream error: ${chunk.error}`);
+      }
+      if (typeof chunk?.message?.content === 'string' && chunk.message.content.length > 0) {
+        content += chunk.message.content;
+        tokenCount++;
+        if (onProgressToken) onProgressToken(tokenCount);
+      }
+      if (typeof chunk?.prompt_eval_count === 'number') {
+        promptTokens = chunk.prompt_eval_count;
+      }
+      if (typeof chunk?.eval_count === 'number') {
+        completionTokens = chunk.eval_count;
+      }
+    },
   });
 
-  const text = await res.text();
-  if (!res.ok) {
-    let detail = text.slice(0, 400);
+  if (status < 200 || status >= 300) {
+    let detail = body.slice(0, 400);
     try {
-      const parsed = JSON.parse(text);
+      const parsed = JSON.parse(body);
       if (parsed?.error) detail = parsed.error;
     } catch {
       // keep raw snippet
     }
-    const err = new Error(`Ollama API error (HTTP ${res.status}): ${detail}`);
-    err.status = res.status;
+    const err = new Error(`Ollama API error (HTTP ${status}): ${detail}`);
+    err.status = status;
     throw err;
   }
 
-  const data = JSON.parse(text);
-  const content = data?.message?.content;
-  if (!content || typeof content !== 'string') {
+  if (!content.trim()) {
     throw new Error('Ollama returned an empty review response.');
   }
+
   return {
     content: content.trim(),
-    promptTokens: data?.prompt_eval_count,
-    completionTokens: data?.eval_count,
+    promptTokens,
+    completionTokens,
   };
 }
 
@@ -412,17 +583,19 @@ Options:
   --api-key <token>   Optional Bearer token if Ollama sits behind auth ($OLLAMA_API_KEY)
   --max-chars <n>     Max diff characters sent to model (default: ${DEFAULT_MAX_DIFF_CHARS})
   --num-ctx <n>       Ollama context window size (default: ${DEFAULT_NUM_CTX})
+  --max-tokens <n>    Max review output tokens / num_predict (default: ${DEFAULT_MAX_OUTPUT_TOKENS})
+  --timeout <sec>     Socket/response timeout in seconds (default: ${DEFAULT_TIMEOUT_SEC})
   --list-models       List available models on the configured Ollama server and exit
   -h, --help          Show this help message
 
 Examples:
-  OLLAMA_HOST=https://ollama.homelab.local npm run review:pr -- --list-models
-  OLLAMA_HOST=https://ollama.homelab.local OLLAMA_MODEL=qwen2.5-coder:32b npm run review:pr -- 20
-  OLLAMA_HOST=https://ollama.homelab.local npm run review:pr -- 20 --post
+  OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- --list-models
+  OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- 21
+  OLLAMA_HOST=http://ollama.inhouse-broker.org npm run review:pr -- 21 --post
   OLLAMA_HOST=http://127.0.0.1:11434 npm run review:pr -- --local
 
 Tip (Rancher self-signed TLS CA):
-  NODE_EXTRA_CA_CERTS=/path/to/homelab-ca.crt OLLAMA_HOST=https://ollama.homelab.local npm run review:pr -- 20
+  NODE_EXTRA_CA_CERTS=/path/to/homelab-ca.crt OLLAMA_HOST=https://ollama.inhouse-broker.org npm run review:pr -- 21
 `);
 }
 
@@ -510,10 +683,11 @@ async function main() {
   });
 
   console.error(
-    `Reviewing ${targetLabel} (${selection.diffChunks.length}/${allFiles.length} files, ${selection.usedChars} diff chars) with ${config.model} at ${config.host}...`
+    `Reviewing ${targetLabel} (${selection.diffChunks.length}/${allFiles.length} files, ${selection.usedChars} diff chars, ctx=${config.numCtx}) with ${config.model} at ${config.host}...`
   );
 
   const startedAt = Date.now();
+  let streamingStarted = false;
   let result;
   try {
     result = await callOllamaChat({
@@ -521,11 +695,29 @@ async function main() {
       model: config.model,
       apiKey: config.apiKey,
       numCtx: config.numCtx,
+      maxOutputTokens: config.maxOutputTokens,
+      timeoutSec: config.timeoutSec,
       systemPrompt,
       userPrompt,
+      onProgressToken: (count) => {
+        if (!streamingStarted) {
+          streamingStarted = true;
+          process.stderr.write('Generating review');
+        }
+        if (count % 25 === 0) {
+          process.stderr.write('.');
+        }
+      },
     });
+    if (streamingStarted) {
+      process.stderr.write('\n');
+    }
   } catch (err) {
-    console.error(`\nFailed to run Ollama review: ${err.message}`);
+    if (streamingStarted) process.stderr.write('\n');
+    const code = err?.code || err?.cause?.code;
+    const causeMsg = err?.cause?.message ? ` (${err.cause.message})` : '';
+    const codeTag = code ? ` [${code}]` : '';
+    console.error(`\nFailed to run Ollama review: ${err.message}${codeTag}${causeMsg}`);
     if (err.status === 404) {
       try {
         const models = await fetchOllamaModels(config.host, config.apiKey);
