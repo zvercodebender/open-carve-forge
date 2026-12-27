@@ -18,6 +18,7 @@ import {
   HeightmapGrid,
   JobConfig,
   PerStepToolpathFile,
+  PreFlightSummary,
   TextEngravingParams,
 } from '../cam/types';
 
@@ -88,6 +89,7 @@ export type WorkerResponse =
       gcode: string;
       estimatedSeconds: number;
       stepFiles?: Array<Omit<PerStepToolpathFile, 'segments'>>;
+      preflight?: PreFlightSummary;
       simWidth?: number;
       simHeight?: number;
       simHeights?: Float32Array;
@@ -401,6 +403,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     gcode: result.gcode,
     estimatedSeconds: result.estimatedSeconds,
     stepFiles: result.stepFiles?.map(({ segments: _segs, ...meta }) => meta),
+    preflight: result.preflight,
     simWidth,
     simHeight,
     simHeights,
