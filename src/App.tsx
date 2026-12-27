@@ -1,27 +1,31 @@
 import {
   Box,
-  ChevronDown,
-  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Code2,
   Columns2,
   Download,
   FileCode2,
   FolderOpen,
+  GripVertical,
   Image as ImageIcon,
   Layers,
   Mountain,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenTool,
   Pin,
   Play,
   RotateCcw,
   Save,
   Sliders,
+  Sparkles,
   Trash2,
   Type,
   Upload,
   Wrench,
 } from 'lucide-react';
-import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, KeyboardEvent, PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildInvertFrameContour,
   DEFAULT_INVERT_RAISED,
@@ -51,6 +55,7 @@ import {
 } from './cam/types';
 import { BitmapTracePanel } from './components/BitmapTracePanel';
 import { Canvas2D } from './components/Canvas2D';
+import { CollapsibleSection } from './components/CollapsibleSection';
 import {
   HeightmapLoaderPanel,
   HeightmapMetadata,
@@ -70,6 +75,18 @@ import {
   saveTextFileWithDialog,
 } from './utils/fileDialog';
 import { displayToMm, feedUnitLabel, mmToDisplay, unitLabel } from './utils/units';
+import {
+  computeSplitRatioFromPointer,
+  DEFAULT_SPLIT_RATIO,
+  isSectionVisibleInTab,
+  loadWorkspaceLayoutPrefs,
+  MAX_SPLIT_RATIO,
+  MIN_SPLIT_RATIO,
+  nudgeSplitRatio,
+  saveWorkspaceLayoutPrefs,
+  SidebarSectionId,
+  SidebarWorkflowTab,
+} from './utils/workspaceLayout';
 import type { WorkerRequest, WorkerResponse } from './workers/cam.worker';
 
 function formatSavedTime(iso: string | null): string {
@@ -147,12 +164,12 @@ export function App() {
   const [lastHeightmapMeta, setLastHeightmapMeta] = useState<HeightmapMetadata | null>(null);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
   const [showInlayDiagramModal, setShowInlayDiagramModal] = useState(false);
-  const [stockCollapsed, setStockCollapsed] = useState(false);
-  const [postCollapsed, setPostCollapsed] = useState(true);
-  const [toolCollapsed, setToolCollapsed] = useState(false);
+  const [layoutPrefs, setLayoutPrefs] = useState(() => loadWorkspaceLayoutPrefs());
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
   const [showSaveToolForm, setShowSaveToolForm] = useState(false);
   const [customToolName, setCustomToolName] = useState('');
 
+  const splitContainerRef = useRef<HTMLDivElement>(null);
   const appendImportsRef = useRef(appendImports);
   appendImportsRef.current = appendImports;
   const lastHeightmapFilenameRef = useRef('heightmap');
@@ -688,40 +705,150 @@ export function App() {
     return isPostCustomized ? 'Rapids' : 'Defaults';
   })();
 
+  useEffect(() => {
+    saveWorkspaceLayoutPrefs(layoutPrefs);
+  }, [layoutPrefs]);
+
+  const { sidebarCollapsed, sidebarTab, splitRatio, collapsedSections } = layoutPrefs;
+  const isSectionCollapsed = (id: SidebarSectionId) => Boolean(collapsedSections[id]);
+  const toggleSection = (id: SidebarSectionId) =>
+    setLayoutPrefs((prev) => ({
+      ...prev,
+      collapsedSections: {
+        ...prev.collapsedSections,
+        [id]: !prev.collapsedSections[id],
+      },
+    }));
+  const setSidebarCollapsed = (collapsed: boolean) =>
+    setLayoutPrefs((prev) => ({ ...prev, sidebarCollapsed: collapsed }));
+  const setSidebarTab = (tab: SidebarWorkflowTab) =>
+    setLayoutPrefs((prev) => ({
+      ...prev,
+      sidebarTab: tab,
+      collapsedSections:
+        tab === 'export'
+          ? { ...prev.collapsedSections, post: false }
+          : prev.collapsedSections,
+    }));
+  const setSplitRatio = (ratio: number) =>
+    setLayoutPrefs((prev) => ({ ...prev, splitRatio: ratio }));
+
+  const accordionIds: SidebarSectionId[] = ['input', 'stock', 'tool', 'operationParams', 'post'];
+  const allAccordionsCollapsed = accordionIds.every((id) => Boolean(collapsedSections[id]));
+  const toggleAllAccordions = () => {
+    const nextState = !allAccordionsCollapsed;
+    setLayoutPrefs((prev) => ({
+      ...prev,
+      collapsedSections: {
+        ...prev.collapsedSections,
+        input: nextState,
+        stock: nextState,
+        tool: nextState,
+        operationParams: nextState,
+        post: nextState,
+      },
+    }));
+  };
+
+  const handleSplitPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsResizingSplit(true);
+    const rect = splitContainerRef.current?.getBoundingClientRect();
+    if (rect) {
+      setSplitRatio(computeSplitRatioFromPointer(e.clientX, rect.left, rect.width));
+    }
+  };
+
+  const handleSplitPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!isResizingSplit) return;
+    const rect = splitContainerRef.current?.getBoundingClientRect();
+    if (rect) {
+      setSplitRatio(computeSplitRatioFromPointer(e.clientX, rect.left, rect.width));
+    }
+  };
+
+  const handleSplitPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
+    if (!isResizingSplit) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setIsResizingSplit(false);
+  };
+
+  const handleSplitKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 0.01 : 0.05;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setSplitRatio(nudgeSplitRatio(splitRatio, -step));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setSplitRatio(nudgeSplitRatio(splitRatio, step));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setSplitRatio(MIN_SPLIT_RATIO);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setSplitRatio(MAX_SPLIT_RATIO);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setSplitRatio(DEFAULT_SPLIT_RATIO);
+    }
+  };
+
+  const showSection = (id: SidebarSectionId) => isSectionVisibleInTab(id, sidebarTab);
+  const inputSummaryBadge =
+    job.mode === 'relief' && job.heightmap
+      ? `${job.heightmap.width}×${job.heightmap.height}`
+      : `${job.contours.length} contour${job.contours.length === 1 ? '' : 's'}`;
+  const splitLeftPct = Math.round(splitRatio * 100);
+
   return (
-    <div className="flex h-full w-full">
+    <div className={`flex h-full w-full overflow-hidden ${isResizingSplit ? 'select-none' : ''}`}>
       {/* Left Sidebar Controls */}
-      <aside className="w-[340px] border-r border-slate-800 bg-slate-900 p-4 flex flex-col gap-3.5 overflow-y-auto">
-        {/* Header + Unit Toggle */}
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+      {!sidebarCollapsed && (
+      <aside className="w-[360px] shrink-0 border-r border-slate-800 bg-slate-900 p-3.5 flex flex-col gap-3 overflow-y-auto overflow-x-hidden">
+        {/* Header + Unit Toggle + Collapse */}
+        <div className="flex items-center justify-between gap-1.5 border-b border-slate-800 pb-2.5">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Layers className="h-5 w-5 shrink-0 text-sky-400" />
-            <h1 className="font-semibold text-base tracking-tight truncate">OpenCarveForge</h1>
+            <Layers className="h-4 w-4 shrink-0 text-sky-400" />
+            <h1 className="font-semibold text-sm tracking-tight whitespace-nowrap">OpenCarveForge</h1>
             <span
-              className="shrink-0 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+              className="shrink-0 rounded border border-slate-700 bg-slate-800 px-1 py-0.5 font-mono text-[9px] text-slate-400"
               title="OpenCarveForge release version"
             >
               {__APP_VERSION__}
             </span>
           </div>
-          <div className="flex rounded border border-slate-700 bg-slate-950 p-0.5 text-xs">
+          <div className="flex items-center gap-1 shrink-0">
+            <div className="flex rounded border border-slate-700 bg-slate-950 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setDisplayUnit('mm')}
+                className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                  displayUnit === 'mm' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                mm
+              </button>
+              <button
+                type="button"
+                onClick={() => setDisplayUnit('in')}
+                className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition ${
+                  displayUnit === 'in' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                in
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => setDisplayUnit('mm')}
-              className={`rounded px-2 py-0.5 font-medium transition ${
-                displayUnit === 'mm' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200'
-              }`}
+              onClick={() => setSidebarCollapsed(true)}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar for full-screen viewport inspection"
+              className="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 p-1 text-slate-300 hover:text-white transition"
             >
-              mm
-            </button>
-            <button
-              type="button"
-              onClick={() => setDisplayUnit('in')}
-              className={`rounded px-2 py-0.5 font-medium transition ${
-                displayUnit === 'in' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              in
+              <PanelLeftClose className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -794,42 +921,98 @@ export function App() {
           </div>
         </div>
 
-        {/* Geometry Input */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-              2D Vectors
-            </label>
-            <label className="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={appendImports}
-                onChange={(e) => setAppendImports(e.target.checked)}
-              />
-              <span>Append to stock</span>
-            </label>
+        {/* Workflow Stage Tabs + Collapse/Expand All */}
+        <div className="flex items-center gap-1.5">
+          <div
+            role="tablist"
+            aria-label="Sidebar workflow sections"
+            className="grid flex-1 grid-cols-4 gap-0.5 rounded border border-slate-800 bg-slate-950 p-0.5"
+          >
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'design', label: 'Design' },
+                { id: 'toolpath', label: 'Toolpath' },
+                { id: 'export', label: 'Export' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === tab.id}
+                onClick={() => setSidebarTab(tab.id)}
+                className={`rounded px-1.5 py-1 text-[11px] font-medium transition ${
+                  sidebarTab === tab.id
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".svg,image/svg+xml"
-            onChange={handleSvgFileChange}
-            className="hidden"
-          />
-          <input
-            ref={dxfInputRef}
-            type="file"
-            accept=".dxf,application/dxf,image/vnd.dxf"
-            onChange={handleDxfFileChange}
-            className="hidden"
-          />
-          <input
-            ref={fontInputRef}
-            type="file"
-            accept=".ttf,.otf,.woff,.cxf"
-            onChange={handleFontFileChange}
-            className="hidden"
-          />
+          {sidebarTab === 'all' && (
+            <button
+              type="button"
+              onClick={toggleAllAccordions}
+              aria-label={allAccordionsCollapsed ? 'Expand all sidebar sections' : 'Collapse all sidebar sections'}
+              title={allAccordionsCollapsed ? 'Expand all sections' : 'Collapse all sections'}
+              className="shrink-0 rounded border border-slate-800 bg-slate-950 hover:bg-slate-800 p-1.5 text-slate-400 hover:text-slate-200 transition"
+            >
+              {allAccordionsCollapsed ? (
+                <ChevronsUpDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronsDownUp className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {/* Geometry Input */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".svg,image/svg+xml"
+          onChange={handleSvgFileChange}
+          className="hidden"
+        />
+        <input
+          ref={dxfInputRef}
+          type="file"
+          accept=".dxf,application/dxf,image/vnd.dxf"
+          onChange={handleDxfFileChange}
+          className="hidden"
+        />
+        <input
+          ref={fontInputRef}
+          type="file"
+          accept=".ttf,.otf,.woff,.cxf"
+          onChange={handleFontFileChange}
+          className="hidden"
+        />
+        {showSection('input') && (
+          <CollapsibleSection
+            title="Geometry & Relief Input"
+            icon={<Upload className="h-3.5 w-3.5 text-sky-400" />}
+            collapsed={isSectionCollapsed('input')}
+            onToggle={() => toggleSection('input')}
+            badge={<span className="font-mono text-[10px] text-slate-400">{inputSummaryBadge}</span>}
+          >
+            <div className="space-y-2 pt-0.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+                  2D Vectors
+                </label>
+                <label className="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={appendImports}
+                    onChange={(e) => setAppendImports(e.target.checked)}
+                  />
+                  <span>Append to stock</span>
+                </label>
+              </div>
           <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
@@ -1113,32 +1296,25 @@ export function App() {
               </button>
             </div>
           )}
-        </div>
+            </div>
+          </CollapsibleSection>
+        )}
 
         {/* Stock & Machine Setup */}
-        <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-          <button
-            type="button"
-            onClick={() => setStockCollapsed((v) => !v)}
-            className="w-full flex items-center justify-between text-xs font-medium text-slate-200 hover:text-white"
+        {showSection('stock') && (
+          <CollapsibleSection
+            title={`Stock & Machine (${uLabel})`}
+            icon={<Sliders className="h-3.5 w-3.5 text-sky-400" />}
+            collapsed={isSectionCollapsed('stock')}
+            onToggle={() => toggleSection('stock')}
+            badge={
+              isSectionCollapsed('stock') ? (
+                <span className="font-mono text-[10px] text-slate-400">
+                  {toDisp(job.stockWidthMm)}×{toDisp(job.stockHeightMm)}×{toDisp(job.stockThicknessMm)}
+                </span>
+              ) : undefined
+            }
           >
-            <span className="flex items-center gap-1.5">
-              {stockCollapsed ? (
-                <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-              )}
-              <Sliders className="h-3.5 w-3.5 text-sky-400" />
-              Stock &amp; Machine ({uLabel})
-            </span>
-            {stockCollapsed && (
-              <span className="font-mono text-[10px] text-slate-400">
-                {toDisp(job.stockWidthMm)}×{toDisp(job.stockHeightMm)}×{toDisp(job.stockThicknessMm)}
-              </span>
-            )}
-          </button>
-
-          {!stockCollapsed && (
             <>
               <div className="grid grid-cols-3 gap-2">
                 <label className="block text-[11px] text-slate-400">
@@ -1250,209 +1426,53 @@ export function App() {
                 </div>
               )}
             </>
-          )}
-        </div>
-
-        {/* GRBL Post-Processor Customization */}
-        <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-          <button
-            type="button"
-            onClick={() => setPostCollapsed((v) => !v)}
-            className="w-full flex items-center justify-between text-xs font-medium text-slate-200 hover:text-white"
-          >
-            <span className="flex items-center gap-1.5">
-              {postCollapsed ? (
-                <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-              )}
-              <Code2 className="h-3.5 w-3.5 text-sky-400" />
-              GRBL Post-Processor
-            </span>
-            <span
-              className={`font-mono text-[10px] ${
-                isPostCustomized ? 'text-sky-400' : 'text-slate-500'
-              }`}
-            >
-              {postBadge}
-            </span>
-          </button>
-
-          {!postCollapsed && (
-            <div className="space-y-2 pt-0.5">
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block text-[11px] text-slate-400">
-                  <span>Coolant / Vacuum</span>
-                  <select
-                    value={resolvedPost.coolantMode}
-                    onChange={(e) =>
-                      updatePostProcessor({ coolantMode: e.target.value as CoolantMode })
-                    }
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
-                    title="Emit M7/M8 on spindle start and M9 on spindle stop / tool change"
-                  >
-                    <option value="none">None</option>
-                    <option value="m7">M7 (Mist / Aux)</option>
-                    <option value="m8">M8 (Flood / Vac)</option>
-                    <option value="both">M7 + M8 (Both)</option>
-                  </select>
-                </label>
-                <label
-                  className="block text-[11px] text-slate-400"
-                  title="Emits G4 P<sec> after every M3 spindle start so spindle reaches full RPM before plunging"
-                >
-                  <span>Spin-Up Dwell (s)</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    value={resolvedPost.spindleDwellSec}
-                    onChange={(e) =>
-                      updatePostProcessor({
-                        spindleDwellSec: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                  />
-                </label>
-              </div>
-
-              <div className="space-y-1">
-                <span className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-                  Rapid Speed Estimation ({fLabel})
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <label className="block text-[11px] text-slate-400">
-                    <span>X Rapid</span>
-                    <input
-                      type="number"
-                      step={feedStep}
-                      value={Math.round(toDisp(resolvedPost.rapidRateXMmMin))}
-                      onChange={(e) =>
-                        updatePostProcessor({
-                          rapidRateXMmMin: fromDisp(e.target.value, 100),
-                        })
-                      }
-                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                    />
-                  </label>
-                  <label className="block text-[11px] text-slate-400">
-                    <span>Y Rapid</span>
-                    <input
-                      type="number"
-                      step={feedStep}
-                      value={Math.round(toDisp(resolvedPost.rapidRateYMmMin))}
-                      onChange={(e) =>
-                        updatePostProcessor({
-                          rapidRateYMmMin: fromDisp(e.target.value, 100),
-                        })
-                      }
-                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                    />
-                  </label>
-                  <label className="block text-[11px] text-slate-400">
-                    <span>Z Rapid</span>
-                    <input
-                      type="number"
-                      step={feedStep}
-                      value={Math.round(toDisp(resolvedPost.rapidRateZMmMin))}
-                      onChange={(e) =>
-                        updatePostProcessor({
-                          rapidRateZMmMin: fromDisp(e.target.value, 50),
-                        })
-                      }
-                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <label className="block text-[11px] text-slate-400">
-                <span>Header Preamble (after G21/G90/G17 &amp; Safe Z)</span>
-                <textarea
-                  rows={2}
-                  value={resolvedPost.preamble}
-                  onChange={(e) => updatePostProcessor({ preamble: e.target.value })}
-                  placeholder="e.g. G54 ; Work offset"
-                  className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-100"
-                />
-              </label>
-
-              <label className="block text-[11px] text-slate-400">
-                <span>Footer Postamble (before M2)</span>
-                <textarea
-                  rows={2}
-                  value={resolvedPost.postamble}
-                  onChange={(e) => updatePostProcessor({ postamble: e.target.value })}
-                  placeholder="e.g. G53 G0 Z-2 ; Park Z"
-                  className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-100"
-                />
-              </label>
-
-              {isPostCustomized && (
-                <button
-                  type="button"
-                  onClick={() => updatePostProcessor({ ...DEFAULT_POST_PROCESSOR })}
-                  className="w-full rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] text-slate-300 transition"
-                >
-                  Reset Post-Processor Defaults
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+          </CollapsibleSection>
+        )}
 
         {/* Layers & Contours Visibility / Grouping (2D/2.5D modes only) */}
-        {usesVectors && <LayersPanel />}
+        {usesVectors && showSection('layers') && <LayersPanel />}
 
         {/* Multi-Op Stack & Per-Operation Contour Subset Assignment */}
-        <OperationsStackPanel stepCount={stepFiles.length} />
+        {showSection('operations') && <OperationsStackPanel stepCount={stepFiles.length} />}
 
         {/* Single-Operation Controls */}
         {!hasMultiOpStack && (
           <>
-            <div className="space-y-1.5">
-              <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                Operation Mode
-              </label>
-              <select
-                value={job.mode}
-                onChange={(e) => setJob({ ...job, mode: e.target.value as OperationMode })}
-                className="w-full rounded bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100"
-              >
-                <option value="vcarve">V-Carve (Medial Axis)</option>
-                <option value="inlay_female_pocket">V-Carve Inlay (Female Pocket)</option>
-                <option value="inlay_male_plug">V-Carve Inlay (Mirrored Male Plug)</option>
-                <option value="pocket">2D Pocket (+ Rest Machining)</option>
-                <option value="profile">2D Profile Cutout (+ Tabs)</option>
-                <option value="relief">3D Relief Carving</option>
-              </select>
-            </div>
+            {showSection('operations') && (
+              <div className="space-y-1.5">
+                <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                  Operation Mode
+                </label>
+                <select
+                  value={job.mode}
+                  onChange={(e) => setJob({ ...job, mode: e.target.value as OperationMode })}
+                  className="w-full rounded bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100"
+                >
+                  <option value="vcarve">V-Carve (Medial Axis)</option>
+                  <option value="inlay_female_pocket">V-Carve Inlay (Female Pocket)</option>
+                  <option value="inlay_male_plug">V-Carve Inlay (Mirrored Male Plug)</option>
+                  <option value="pocket">2D Pocket (+ Rest Machining)</option>
+                  <option value="profile">2D Profile Cutout (+ Tabs)</option>
+                  <option value="relief">3D Relief Carving</option>
+                </select>
+              </div>
+            )}
 
             {/* Full Tool Editor */}
-            <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-              <button
-                type="button"
-                onClick={() => setToolCollapsed((v) => !v)}
-                className="w-full flex items-center justify-between text-xs font-medium text-slate-200 hover:text-white"
+            {showSection('tool') && (
+              <CollapsibleSection
+                title="Tool Geometry & Feeds"
+                icon={<Wrench className="h-3.5 w-3.5 text-sky-400" />}
+                collapsed={isSectionCollapsed('tool')}
+                onToggle={() => toggleSection('tool')}
+                badge={
+                  isSectionCollapsed('tool') ? (
+                    <span className="truncate max-w-[130px] text-[10px] text-slate-400">
+                      {job.tool.name}
+                    </span>
+                  ) : undefined
+                }
               >
-                <span className="flex items-center gap-1.5">
-                  {toolCollapsed ? (
-                    <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-                  )}
-                  <Wrench className="h-3.5 w-3.5 text-sky-400" />
-                  Tool Geometry &amp; Feeds
-                </span>
-                {toolCollapsed && (
-                  <span className="truncate max-w-[130px] text-[10px] text-slate-400">
-                    {job.tool.name}
-                  </span>
-                )}
-              </button>
-
-              {!toolCollapsed && (
                 <>
                   <select
                     value={job.tool.id}
@@ -1684,17 +1704,29 @@ export function App() {
                     )}
                   </div>
                 </>
-              )}
-            </div>
+              </CollapsibleSection>
+            )}
 
             {/* Rest-Machining / Flat Clearance Bit Selector (Pocket & V-Carve) */}
-            {(job.mode === 'pocket' || job.mode === 'vcarve') && (
-              <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-xs font-medium text-emerald-400">
-                  {job.mode === 'pocket'
-                    ? 'Rest Machining (Prior Roughing Bit)'
-                    : 'Flat-Bottom Clearance Bit'}
-                </div>
+            {showSection('operationParams') && (job.mode === 'pocket' || job.mode === 'vcarve') && (
+              <CollapsibleSection
+                title={
+                  job.mode === 'pocket'
+                    ? 'Rest Machining & Raised Artwork'
+                    : 'Flat Clearance & Raised Artwork'
+                }
+                titleClassName="text-emerald-400"
+                icon={<Sparkles className="h-3.5 w-3.5 text-emerald-400" />}
+                collapsed={isSectionCollapsed('operationParams')}
+                onToggle={() => toggleSection('operationParams')}
+                badge={
+                  isSectionCollapsed('operationParams') ? (
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {job.invertRaised?.enabled ? 'Raised' : job.clearanceTool ? '2-Bit' : 'Single'}
+                    </span>
+                  ) : undefined
+                }
+              >
                 <select
                   value={job.clearanceTool?.id ?? ''}
                   onChange={(e) => {
@@ -1849,14 +1881,27 @@ export function App() {
                     </div>
                   )}
                 </div>
-              </div>
+              </CollapsibleSection>
             )}
 
             {/* Holding Tabs (Profile Cutout Mode) */}
-            {job.mode === 'profile' && (
-              <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-                <label className="flex justify-between items-center text-xs font-medium text-emerald-400">
-                  <span>Holding Tabs</span>
+            {showSection('operationParams') && job.mode === 'profile' && (
+              <CollapsibleSection
+                title="Holding Tabs"
+                titleClassName="text-emerald-400"
+                icon={<Pin className="h-3.5 w-3.5 text-emerald-400" />}
+                collapsed={isSectionCollapsed('operationParams')}
+                onToggle={() => toggleSection('operationParams')}
+                badge={
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {tabsEnabled
+                      ? `${(job.profileTabs?.manualTabs?.length ?? 0) || job.profileTabs?.tabCount || 0} tabs`
+                      : 'Off'}
+                  </span>
+                }
+              >
+                <label className="flex justify-between items-center text-xs font-medium text-slate-200">
+                  <span>Enable Holding Tabs</span>
                   <input
                     type="checkbox"
                     checked={tabsEnabled}
@@ -1969,13 +2014,25 @@ export function App() {
                     </div>
                   </div>
                 )}
-              </div>
+              </CollapsibleSection>
             )}
 
             {/* 3D Relief Controls */}
-            {job.mode === 'relief' && job.relief && (
-              <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-xs font-medium text-amber-400">3D Relief Strategy</div>
+            {showSection('operationParams') && job.mode === 'relief' && job.relief && (
+              <CollapsibleSection
+                title="3D Relief Strategy"
+                titleClassName="text-amber-400"
+                icon={<Mountain className="h-3.5 w-3.5 text-amber-400" />}
+                collapsed={isSectionCollapsed('operationParams')}
+                onToggle={() => toggleSection('operationParams')}
+                badge={
+                  isSectionCollapsed('operationParams') ? (
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {job.relief.strategy.replace('raster_', '').toUpperCase()}
+                    </span>
+                  ) : undefined
+                }
+              >
                 <label className="flex justify-between items-center text-xs text-slate-300">
                   <span>Raster Direction</span>
                   <select
@@ -2056,13 +2113,25 @@ export function App() {
                     </label>
                   </>
                 )}
-              </div>
+              </CollapsibleSection>
             )}
 
             {/* Prismatic Inlay Allowances + Medial Axis + Plug Border + Two-Bit Cleanup */}
-            {job.mode.startsWith('inlay_') && job.inlay && (
-              <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-xs font-medium text-sky-400">Prismatic Inlay Allowances</div>
+            {showSection('operationParams') && job.mode.startsWith('inlay_') && job.inlay && (
+              <CollapsibleSection
+                title="Prismatic Inlay Allowances"
+                titleClassName="text-sky-400"
+                icon={<Sparkles className="h-3.5 w-3.5 text-sky-400" />}
+                collapsed={isSectionCollapsed('operationParams')}
+                onToggle={() => toggleSection('operationParams')}
+                badge={
+                  isSectionCollapsed('operationParams') ? (
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {toDisp(job.inlay.inlayDepthMm)} {uLabel}
+                    </span>
+                  ) : undefined
+                }
+              >
                 <label className="flex justify-between text-xs text-slate-300">
                   <span>Inlay Depth ({uLabel})</span>
                   <input
@@ -2243,9 +2312,149 @@ export function App() {
                   displayUnit={displayUnit}
                   onToggleExpand={() => setShowInlayDiagramModal(true)}
                 />
-              </div>
+              </CollapsibleSection>
             )}
           </>
+        )}
+
+        {/* GRBL Post-Processor Customization */}
+        {showSection('post') && (
+          <CollapsibleSection
+            title="GRBL Post-Processor"
+            icon={<Code2 className="h-3.5 w-3.5 text-sky-400" />}
+            collapsed={isSectionCollapsed('post')}
+            onToggle={() => toggleSection('post')}
+            badge={
+              <span
+                className={`font-mono text-[10px] ${
+                  isPostCustomized ? 'text-sky-400' : 'text-slate-500'
+                }`}
+              >
+                {postBadge}
+              </span>
+            }
+          >
+            <div className="space-y-2 pt-0.5">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[11px] text-slate-400">
+                  <span>Coolant / Vacuum</span>
+                  <select
+                    value={resolvedPost.coolantMode}
+                    onChange={(e) =>
+                      updatePostProcessor({ coolantMode: e.target.value as CoolantMode })
+                    }
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
+                    title="Emit M7/M8 on spindle start and M9 on spindle stop / tool change"
+                  >
+                    <option value="none">None</option>
+                    <option value="m7">M7 (Mist / Aux)</option>
+                    <option value="m8">M8 (Flood / Vac)</option>
+                    <option value="both">M7 + M8 (Both)</option>
+                  </select>
+                </label>
+                <label
+                  className="block text-[11px] text-slate-400"
+                  title="Emits G4 P<sec> after every M3 spindle start so spindle reaches full RPM before plunging"
+                >
+                  <span>Spin-Up Dwell (s)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={resolvedPost.spindleDwellSec}
+                    onChange={(e) =>
+                      updatePostProcessor({
+                        spindleDwellSec: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-1">
+                <span className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+                  Rapid Speed Estimation ({fLabel})
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <label className="block text-[11px] text-slate-400">
+                    <span>X Rapid</span>
+                    <input
+                      type="number"
+                      step={feedStep}
+                      value={Math.round(toDisp(resolvedPost.rapidRateXMmMin))}
+                      onChange={(e) =>
+                        updatePostProcessor({
+                          rapidRateXMmMin: fromDisp(e.target.value, 100),
+                        })
+                      }
+                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-slate-400">
+                    <span>Y Rapid</span>
+                    <input
+                      type="number"
+                      step={feedStep}
+                      value={Math.round(toDisp(resolvedPost.rapidRateYMmMin))}
+                      onChange={(e) =>
+                        updatePostProcessor({
+                          rapidRateYMmMin: fromDisp(e.target.value, 100),
+                        })
+                      }
+                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-slate-400">
+                    <span>Z Rapid</span>
+                    <input
+                      type="number"
+                      step={feedStep}
+                      value={Math.round(toDisp(resolvedPost.rapidRateZMmMin))}
+                      onChange={(e) =>
+                        updatePostProcessor({
+                          rapidRateZMmMin: fromDisp(e.target.value, 50),
+                        })
+                      }
+                      className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-right text-slate-100"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <label className="block text-[11px] text-slate-400">
+                <span>Header Preamble (after G21/G90/G17 &amp; Safe Z)</span>
+                <textarea
+                  rows={2}
+                  value={resolvedPost.preamble}
+                  onChange={(e) => updatePostProcessor({ preamble: e.target.value })}
+                  placeholder="e.g. G54 ; Work offset"
+                  className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-100"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-400">
+                <span>Footer Postamble (before M2)</span>
+                <textarea
+                  rows={2}
+                  value={resolvedPost.postamble}
+                  onChange={(e) => updatePostProcessor({ postamble: e.target.value })}
+                  placeholder="e.g. G53 G0 Z-2 ; Park Z"
+                  className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-[11px] font-mono text-slate-100"
+                />
+              </label>
+
+              {isPostCustomized && (
+                <button
+                  type="button"
+                  onClick={() => updatePostProcessor({ ...DEFAULT_POST_PROCESSOR })}
+                  className="w-full rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] text-slate-300 transition"
+                >
+                  Reset Post-Processor Defaults
+                </button>
+              )}
+            </div>
+          </CollapsibleSection>
         )}
 
         {/* Footer: Stats, Per-Tool Downloads, G-code Preview, Export */}
@@ -2303,73 +2512,137 @@ export function App() {
           </div>
         </div>
       </aside>
+      )}
 
       {/* Main Workspace: 2D CAD Layout Canvas + 3D Toolpath Preview */}
-      <main className="flex-1 relative flex flex-col min-w-0">
+      <main className="flex-1 relative flex flex-col min-w-0 overflow-hidden">
         {/* Top Workspace View Switcher */}
-        <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950 px-3 py-1.5 text-xs">
-          <div className="flex items-center gap-1 rounded border border-slate-800 bg-slate-900 p-0.5">
-            <button
-              type="button"
-              onClick={() => setActiveView('2d')}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
-                activeView === '2d'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <PenTool className="h-3.5 w-3.5" />
-              2D Layout
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('split')}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
-                activeView === 'split'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Columns2 className="h-3.5 w-3.5" />
-              Split 2D / 3D
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('3d')}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
-                activeView === '3d'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Box className="h-3.5 w-3.5" />
-              3D Preview
-            </button>
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-3 py-1.5 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                aria-label="Expand sidebar"
+                title="Show sidebar controls"
+                className="flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:text-white transition shrink-0"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5 text-sky-400" />
+                <span>Sidebar</span>
+              </button>
+            )}
+            <div className="flex items-center gap-1 rounded border border-slate-800 bg-slate-900 p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveView('2d')}
+                className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                  activeView === '2d'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <PenTool className="h-3.5 w-3.5" />
+                2D Layout
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('split')}
+                className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                  activeView === 'split'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                Split 2D / 3D
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('3d')}
+                className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                  activeView === '3d'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                3D Preview
+              </button>
+            </div>
           </div>
-          <div className="text-[11px] text-slate-400">
-            {visibleContours.length}/{job.contours.length} visible contour(s) ·{' '}
-            {hasMultiOpStack
-              ? `${job.operations!.filter((o) => o.enabled !== false).length} active op(s)`
-              : job.mode.replace(/_/g, ' ')}
+          <div className="flex items-center gap-2 text-[11px] text-slate-400 truncate">
+            {activeView === 'split' && (
+              <span
+                className={`hidden sm:inline-block rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                  isResizingSplit
+                    ? 'border-sky-500/70 bg-sky-950/60 text-sky-300'
+                    : 'border-slate-800 bg-slate-900 text-slate-500'
+                }`}
+                title="Current 2D / 3D split pane ratio (double-click divider to reset 50/50)"
+              >
+                {splitLeftPct}% / {100 - splitLeftPct}%
+              </span>
+            )}
+            <span className="truncate">
+              {visibleContours.length}/{job.contours.length} visible contour(s) ·{' '}
+              {hasMultiOpStack
+                ? `${job.operations!.filter((o) => o.enabled !== false).length} active op(s)`
+                : job.mode.replace(/_/g, ' ')}
+            </span>
           </div>
         </div>
 
-        <div className="flex-1 flex min-h-0 relative">
+        <div
+          ref={splitContainerRef}
+          className="flex-1 flex min-h-0 min-w-0 overflow-hidden relative"
+        >
           {(activeView === '2d' || activeView === 'split') && (
             <div
-              className={`${
-                activeView === 'split' ? 'w-1/2 border-r border-slate-800' : 'w-full'
-              } h-full min-w-0`}
+              style={activeView === 'split' ? { width: `${splitRatio * 100}%` } : undefined}
+              className={`${activeView === 'split' ? 'shrink-0' : 'w-full'} h-full min-w-0 relative`}
             >
               <Canvas2D
                 vertexBuffer={vertexBuffer}
                 moveTypeBuffer={moveTypeBuffer}
               />
+              {isResizingSplit && <div className="absolute inset-0 z-20 cursor-col-resize" />}
+            </div>
+          )}
+
+          {activeView === 'split' && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize 2D and 3D split panes"
+              aria-valuemin={Math.round(MIN_SPLIT_RATIO * 100)}
+              aria-valuemax={Math.round(MAX_SPLIT_RATIO * 100)}
+              aria-valuenow={splitLeftPct}
+              tabIndex={0}
+              title="Drag to resize 2D / 3D panes · Double-click or press Enter to reset 50/50"
+              onPointerDown={handleSplitPointerDown}
+              onPointerMove={handleSplitPointerMove}
+              onPointerUp={handleSplitPointerEnd}
+              onPointerCancel={handleSplitPointerEnd}
+              onDoubleClick={() => setSplitRatio(DEFAULT_SPLIT_RATIO)}
+              onKeyDown={handleSplitKeyDown}
+              className={`group relative z-10 w-1.5 shrink-0 cursor-col-resize border-x border-slate-800 flex items-center justify-center transition-colors focus:outline-none focus:ring-1 focus:ring-sky-400 ${
+                isResizingSplit
+                  ? 'bg-sky-500/80'
+                  : 'bg-slate-900 hover:bg-sky-500/60'
+              }`}
+            >
+              <GripVertical
+                className={`h-4 w-3 pointer-events-none transition-colors ${
+                  isResizingSplit
+                    ? 'text-white'
+                    : 'text-slate-600 group-hover:text-sky-100'
+                }`}
+              />
             </div>
           )}
 
           {(activeView === '3d' || activeView === 'split') && (
-            <div className={`${activeView === 'split' ? 'w-1/2' : 'w-full'} h-full min-w-0`}>
+            <div className={`${activeView === 'split' ? 'flex-1' : 'w-full'} h-full min-w-0 relative`}>
               <Viewport3D
                 stockWidthMm={job.stockWidthMm}
                 stockHeightMm={job.stockHeightMm}
@@ -2383,6 +2656,7 @@ export function App() {
                 simHeight={simHeight}
                 simHeights={simHeights}
               />
+              {isResizingSplit && <div className="absolute inset-0 z-20 cursor-col-resize" />}
             </div>
           )}
         </div>
