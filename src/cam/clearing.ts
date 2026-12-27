@@ -5,6 +5,13 @@ import {
   Paths64,
 } from 'clipper2-ts';
 import {
+  MutableCursor2D,
+  orderClosedLoopsNearestNeighbor,
+  orderOpenChainsNearestNeighbor,
+  partitionPaths64IntoRegions,
+  rotateClosedLoop,
+} from './optimize';
+import {
   CleanupPassDirection,
   MOVE_FEED,
   ToolBit,
@@ -192,13 +199,30 @@ function emitClosedPaths(
   z: number,
   feedRate: number,
   scale: number,
-  out: ToolpathSegment[]
+  out: ToolpathSegment[],
+  cursor?: MutableCursor2D
 ): void {
-  for (const path of paths) {
-    if (path.length < 3) continue;
-    for (let i = 0; i < path.length; i++) {
-      const p1 = path[i];
-      const p2 = path[(i + 1) % path.length];
+  const validPaths = paths.filter((p) => p.length >= 3);
+  if (validPaths.length === 0) return;
+
+  const activeCursor: MutableCursor2D =
+    cursor ??
+    (out.length > 0
+      ? { x: out[out.length - 1].x2, y: out[out.length - 1].y2 }
+      : { x: validPaths[0][0].x / scale, y: validPaths[0][0].y / scale });
+
+  const ordered = orderClosedLoopsNearestNeighbor(
+    validPaths,
+    (path) => path.map((pt) => ({ x: pt.x / scale, y: pt.y / scale })),
+    activeCursor,
+    true
+  );
+
+  for (const { item: path, entryIndex } of ordered) {
+    const rotated = rotateClosedLoop(path, entryIndex);
+    for (let i = 0; i < rotated.length; i++) {
+      const p1 = rotated[i];
+      const p2 = rotated[(i + 1) % rotated.length];
       const x1 = p1.x / scale;
       const y1 = p1.y / scale;
       const x2 = p2.x / scale;
@@ -215,6 +239,35 @@ function emitClosedPaths(
         feedRate,
       });
     }
+  }
+}
+
+function emitOrderedScanSpansAtZ(
+  spans: ReadonlyArray<ScanSpan2D>,
+  z: number,
+  feedRateMmMin: number,
+  out: ToolpathSegment[],
+  cursor: MutableCursor2D
+): void {
+  if (spans.length === 0) return;
+  const ordered = orderOpenChainsNearestNeighbor(
+    spans,
+    (s) => ({ start: { x: s.x1, y: s.y1 }, end: { x: s.x2, y: s.y2 } }),
+    cursor,
+    true
+  );
+
+  for (const { item: s, reversed } of ordered) {
+    out.push({
+      type: MOVE_FEED,
+      x1: reversed ? s.x2 : s.x1,
+      y1: reversed ? s.y2 : s.y1,
+      z1: z,
+      x2: reversed ? s.x1 : s.x2,
+      y2: reversed ? s.y1 : s.y2,
+      z2: z,
+      feedRate: feedRateMmMin,
+    });
   }
 }
 
@@ -245,52 +298,53 @@ export function emitFlatClearingAtZ(
   const scale = options?.scale ?? 1000;
   const skipOuter = Boolean(options?.skipOuterBoundary);
   const step = Math.max(0.25, stepoverMm);
+  const cursor: MutableCursor2D =
+    out.length > 0
+      ? { x: out[out.length - 1].x2, y: out[out.length - 1].y2 }
+      : { x: region[0][0].x / scale, y: region[0][0].y / scale };
 
   if (direction === 'concentric') {
     const arcTol = ARC_TOLERANCE_MM * scale;
     const startK = skipOuter ? 1 : 0;
-    for (let k = startK; k < MAX_OFFSET_RINGS; k++) {
-      const ring =
-        k === 0
-          ? region
-          : inflatePaths(
-              region,
-              -k * step * scale,
-              joinType,
-              EndType.Polygon,
-              MITER_LIMIT,
-              arcTol
-            );
-      if (ring.length === 0) break;
-      emitClosedPaths(ring, z, feedRateMmMin, scale, out);
+    const subRegions = partitionPaths64IntoRegions(region, scale);
+    const orderedSubRegions = orderClosedLoopsNearestNeighbor(
+      subRegions,
+      (sub) => sub[0].map((pt) => ({ x: pt.x / scale, y: pt.y / scale })),
+      cursor,
+      true
+    );
+    for (const { item: subRegion } of orderedSubRegions) {
+      for (let k = startK; k < MAX_OFFSET_RINGS; k++) {
+        const ring =
+          k === 0
+            ? subRegion
+            : inflatePaths(
+                subRegion,
+                -k * step * scale,
+                joinType,
+                EndType.Polygon,
+                MITER_LIMIT,
+                arcTol
+              );
+        if (ring.length === 0) break;
+        emitClosedPaths(ring, z, feedRateMmMin, scale, out, cursor);
+      }
     }
     return;
   }
 
-  const spans: ScanSpan2D[] = [];
   if (direction === 'linear_x' || direction === 'crosshatch') {
-    spans.push(...generateHorizontalScanlines(region, step, scale));
+    const hSpans = generateHorizontalScanlines(region, step, scale);
+    emitOrderedScanSpansAtZ(hSpans, z, feedRateMmMin, out, cursor);
   }
   if (direction === 'linear_y' || direction === 'crosshatch') {
-    spans.push(...generateVerticalScanlines(region, step, scale));
-  }
-
-  for (const s of spans) {
-    out.push({
-      type: MOVE_FEED,
-      x1: s.x1,
-      y1: s.y1,
-      z1: z,
-      x2: s.x2,
-      y2: s.y2,
-      z2: z,
-      feedRate: feedRateMmMin,
-    });
+    const vSpans = generateVerticalScanlines(region, step, scale);
+    emitOrderedScanSpansAtZ(vSpans, z, feedRateMmMin, out, cursor);
   }
 
   // Trace region perimeter once to clean scanline edge scallops (unless caller already traced it)
   if (!skipOuter) {
-    emitClosedPaths(region, z, feedRateMmMin, scale, out);
+    emitClosedPaths(region, z, feedRateMmMin, scale, out, cursor);
   }
 }
 
@@ -321,60 +375,69 @@ export function emitFlatClearingMultiPass(
   const stepdown = Math.max(0.2, tool.stepdownMm);
   const stepover = Math.max(0.25, tool.diameterMm * Math.max(0.05, tool.stepoverRatio));
   const passes = Math.max(1, Math.ceil(targetDepthMm / stepdown));
+  const cursor: MutableCursor2D =
+    out.length > 0
+      ? { x: out[out.length - 1].x2, y: out[out.length - 1].y2 }
+      : { x: region[0][0].x / scale, y: region[0][0].y / scale };
 
   if (direction === 'concentric') {
     const arcTol = ARC_TOLERANCE_MM * scale;
-    const rings: Paths64[] = [];
     const startK = skipOuter ? 1 : 0;
-    for (let k = startK; k < MAX_OFFSET_RINGS; k++) {
-      const ring =
-        k === 0
-          ? region
-          : inflatePaths(
-              region,
-              -k * stepover * scale,
-              joinType,
-              EndType.Polygon,
-              MITER_LIMIT,
-              arcTol
-            );
-      if (ring.length === 0) break;
-      rings.push(ring);
-    }
+    const subRegions = partitionPaths64IntoRegions(region, scale);
+    const orderedSubRegions = orderClosedLoopsNearestNeighbor(
+      subRegions,
+      (sub) => sub[0].map((pt) => ({ x: pt.x / scale, y: pt.y / scale })),
+      cursor,
+      true
+    );
 
-    for (let pass = 1; pass <= passes; pass++) {
-      const z = -Math.min(targetDepthMm, pass * stepdown);
-      for (const ring of rings) {
-        emitClosedPaths(ring, z, tool.feedRateMmMin, scale, out);
+    for (const { item: subRegion } of orderedSubRegions) {
+      const rings: Paths64[] = [];
+      for (let k = startK; k < MAX_OFFSET_RINGS; k++) {
+        const ring =
+          k === 0
+            ? subRegion
+            : inflatePaths(
+                subRegion,
+                -k * stepover * scale,
+                joinType,
+                EndType.Polygon,
+                MITER_LIMIT,
+                arcTol
+              );
+        if (ring.length === 0) break;
+        rings.push(ring);
+      }
+
+      for (let pass = 1; pass <= passes; pass++) {
+        const z = -Math.min(targetDepthMm, pass * stepdown);
+        for (const ring of rings) {
+          emitClosedPaths(ring, z, tool.feedRateMmMin, scale, out, cursor);
+        }
       }
     }
     return;
   }
 
-  const spans: ScanSpan2D[] = [];
-  if (direction === 'linear_x' || direction === 'crosshatch') {
-    spans.push(...generateHorizontalScanlines(region, stepover, scale));
-  }
-  if (direction === 'linear_y' || direction === 'crosshatch') {
-    spans.push(...generateVerticalScanlines(region, stepover, scale));
-  }
+  const hSpans =
+    direction === 'linear_x' || direction === 'crosshatch'
+      ? generateHorizontalScanlines(region, stepover, scale)
+      : [];
+  const vSpans =
+    direction === 'linear_y' || direction === 'crosshatch'
+      ? generateVerticalScanlines(region, stepover, scale)
+      : [];
 
   for (let pass = 1; pass <= passes; pass++) {
     const z = -Math.min(targetDepthMm, pass * stepdown);
-    for (const s of spans) {
-      out.push({
-        type: MOVE_FEED,
-        x1: s.x1,
-        y1: s.y1,
-        z1: z,
-        x2: s.x2,
-        y2: s.y2,
-        z2: z,
-        feedRate: tool.feedRateMmMin,
-      });
+    if (hSpans.length > 0) {
+      emitOrderedScanSpansAtZ(hSpans, z, tool.feedRateMmMin, out, cursor);
+    }
+    if (vSpans.length > 0) {
+      emitOrderedScanSpansAtZ(vSpans, z, tool.feedRateMmMin, out, cursor);
     }
     if (!skipOuter) {
-      emitClosedPaths(region, z, tool.feedRateMmMin, scale, out);
+      emitClosedPaths(region, z, tool.feedRateMmMin, scale, out, cursor);
     }
   }
 }

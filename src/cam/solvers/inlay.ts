@@ -11,6 +11,11 @@ import {
 } from 'clipper2-ts';
 import { emitFlatClearingAtZ, emitFlatClearingMultiPass } from '../clearing';
 import {
+  MutableCursor2D,
+  orderClosedLoopsNearestNeighbor,
+  rotateClosedLoop,
+} from '../optimize';
+import {
   CleanupPassDirection,
   Contour2D,
   InlayParams,
@@ -303,11 +308,26 @@ function emitClosedPathsAtZ(
   feedRate: number,
   out: ToolpathSegment[]
 ): void {
-  for (const path of paths) {
-    if (path.length < 3) continue;
-    for (let i = 0; i < path.length; i++) {
-      const p1 = path[i];
-      const p2 = path[(i + 1) % path.length];
+  const validPaths = paths.filter((p) => p.length >= 3);
+  if (validPaths.length === 0) return;
+
+  const cursor: MutableCursor2D =
+    out.length > 0
+      ? { x: out[out.length - 1].x2, y: out[out.length - 1].y2 }
+      : { x: validPaths[0][0].x / CLIPPER_SCALE, y: validPaths[0][0].y / CLIPPER_SCALE };
+
+  const ordered = orderClosedLoopsNearestNeighbor(
+    validPaths,
+    (path) => path.map((pt) => ({ x: pt.x / CLIPPER_SCALE, y: pt.y / CLIPPER_SCALE })),
+    cursor,
+    true
+  );
+
+  for (const { item: path, entryIndex } of ordered) {
+    const rotated = rotateClosedLoop(path, entryIndex);
+    for (let i = 0; i < rotated.length; i++) {
+      const p1 = rotated[i];
+      const p2 = rotated[(i + 1) % rotated.length];
       const x1 = p1.x / CLIPPER_SCALE;
       const y1 = p1.y / CLIPPER_SCALE;
       const x2 = p2.x / CLIPPER_SCALE;

@@ -11,6 +11,15 @@ import {
 } from 'clipper2-ts';
 import { pointInPolygon } from '../cad';
 import {
+  MutableCursor2D,
+  orderClosedLoopsNearestNeighbor,
+  orderOpenChainsNearestNeighbor,
+  orderProfileLoopsInnerBeforeOuter,
+  partitionPaths64IntoRegions,
+  rotateClosedLoop,
+} from '../optimize';
+import { getWorkOriginOffsetMm } from '../post/grbl';
+import {
   HoldingTabParams,
   JobConfig,
   ManualHoldingTab,
@@ -618,27 +627,53 @@ function solveProfileCutout(job: JobConfig, normalized: Paths64): ToolpathSegmen
   const segments: ToolpathSegment[] = [];
   const rampFeed = Math.max(50, Math.min(job.tool.feedRateMmMin, job.tool.plungeRateMmMin));
   const useHelical = job.helicalEntry !== false;
+  const profileEntries = loopPoints.map((pts, idx) => ({
+    pts,
+    manualTabs: loopManualTabs[idx],
+  }));
+  const { offsetX, offsetY } = getWorkOriginOffsetMm(
+    job.stockWidthMm,
+    job.stockHeightMm,
+    job.origin ?? 'bottom_left'
+  );
+  const profileCursor: MutableCursor2D = { x: offsetX, y: offsetY };
 
   for (let pass = 1; pass <= passes; pass++) {
     const zStart = pass === 1 ? 0 : -Math.min(targetDepthMm, (pass - 1) * stepdownMm);
     const zTarget = -Math.min(targetDepthMm, pass * stepdownMm);
 
-    for (let i = 0; i < loopPoints.length; i++) {
-      const pts = loopPoints[i];
+    // Strictly cut interior holes/islands before enclosing outer profile cutouts,
+    // optimizing air-travel within each nesting tier via nearest-neighbor ordering
+    const orderedProfiles = orderProfileLoopsInnerBeforeOuter(
+      profileEntries,
+      (entry) => entry.pts,
+      profileCursor,
+      true
+    );
+
+    for (const { item: entry, entryIndex } of orderedProfiles) {
+      const pts = rotateClosedLoop(entry.pts, entryIndex);
       const tabsOnThisPass =
         job.profileTabs &&
-        ((job.profileTabs.manualTabs && loopManualTabs[i].length > 0) ||
+        ((job.profileTabs.manualTabs && entry.manualTabs.length > 0) ||
           (!job.profileTabs.manualTabs &&
             job.profileTabs.tabCount > 0 &&
             zTarget < Math.min(0, -targetDepthMm + job.profileTabs.tabHeightMm) - 1e-4));
 
       const circle = useHelical && !tabsOnThisPass ? detectCircleLoop(pts) : null;
       if (circle) {
-        emitHelicalDescent(
+        const startAngle =
+          segments.length > 0
+            ? Math.atan2(
+                segments[segments.length - 1].y2 - circle.cy,
+                segments[segments.length - 1].x2 - circle.cx
+              )
+            : 0;
+        const endPt = emitHelicalDescent(
           circle.cx,
           circle.cy,
           circle.r,
-          0,
+          startAngle,
           zStart,
           zTarget,
           circle.clockwise,
@@ -646,6 +681,8 @@ function solveProfileCutout(job: JobConfig, normalized: Paths64): ToolpathSegmen
           job.tool.feedRateMmMin,
           segments
         );
+        profileCursor.x = endPt.x;
+        profileCursor.y = endPt.y;
       } else {
         emitRampedLoop(
           pts,
@@ -656,8 +693,12 @@ function solveProfileCutout(job: JobConfig, normalized: Paths64): ToolpathSegmen
           segments,
           job.profileTabs,
           targetDepthMm,
-          loopManualTabs[i]
+          entry.manualTabs
         );
+        if (segments.length > 0) {
+          profileCursor.x = segments[segments.length - 1].x2;
+          profileCursor.y = segments[segments.length - 1].y2;
+        }
       }
     }
   }
@@ -686,15 +727,33 @@ export function solvePocket(
     if (openContours.length === 0) return profileSegs;
 
     // Score open centerline strokes (e.g. .cxf / Hershey stick fonts) directly on-path
+    // ordered via nearest-neighbor to minimize air travel across disconnected letters
     const targetDepthMm = Math.abs(job.maxCutDepthMm);
     const stepdownMm = Math.max(0.2, job.tool.stepdownMm);
     const passes = Math.max(1, Math.ceil(targetDepthMm / stepdownMm));
-    for (const c of openContours) {
+    const { offsetX, offsetY } = getWorkOriginOffsetMm(
+      job.stockWidthMm,
+      job.stockHeightMm,
+      job.origin ?? 'bottom_left'
+    );
+    const openCursor: MutableCursor2D =
+      profileSegs.length > 0
+        ? { x: profileSegs[profileSegs.length - 1].x2, y: profileSegs[profileSegs.length - 1].y2 }
+        : { x: offsetX, y: offsetY };
+    const orderedOpen = orderOpenChainsNearestNeighbor(
+      openContours,
+      (c) => ({ start: c.points[0], end: c.points[c.points.length - 1] }),
+      openCursor,
+      true
+    );
+    for (const { item: c, reversed } of orderedOpen) {
+      const basePts = reversed ? c.points.slice().reverse() : c.points;
       for (let pass = 1; pass <= passes; pass++) {
         const z = -Math.min(targetDepthMm, pass * stepdownMm);
-        for (let i = 0; i < c.points.length - 1; i++) {
-          const a = c.points[i];
-          const b = c.points[i + 1];
+        const pts = pass % 2 === 1 ? basePts : basePts.slice().reverse();
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
           if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) continue;
           profileSegs.push({
             type: MOVE_FEED,
@@ -771,25 +830,27 @@ export function solvePocket(
     }
   }
 
-  // Precompute concentric inward clearing rings directly from activeToolCenterDomain
-  const clearingRings: Paths64[] = [];
-  for (let k = 0; k < MAX_OFFSET_RINGS; k++) {
-    const ring =
-      k === 0
-        ? activeToolCenterDomain
-        : inflatePaths(
-            activeToolCenterDomain,
-            -k * stepoverMm * CLIPPER_SCALE,
-            JoinType.Miter,
-            EndType.Polygon,
-            MITER_LIMIT,
-            arcTol
-          );
-    if (ring.length === 0) break;
-    clearingRings.push(ring);
-  }
+  // Partition disjoint pocket regions (outer boundary + its islands) so each pocket clears
+  // all of its concentric rings & Z stepdowns locally before rapid-hopping to the next nearest pocket
+  const rawRegions = partitionPaths64IntoRegions(activeToolCenterDomain, CLIPPER_SCALE);
+  if (rawRegions.length === 0) return [];
 
-  if (clearingRings.length === 0) return [];
+  const { offsetX, offsetY } = getWorkOriginOffsetMm(
+    job.stockWidthMm,
+    job.stockHeightMm,
+    job.origin ?? 'bottom_left'
+  );
+  const pocketCursor: MutableCursor2D = { x: offsetX, y: offsetY };
+  const orderedRegions = orderClosedLoopsNearestNeighbor(
+    rawRegions,
+    (regionPaths) => path64ToPoints(regionPaths[0]),
+    pocketCursor,
+    true
+  );
+
+  // Reset cursor to work origin before emitting passes so first entry vertex minimizes initial rapid
+  pocketCursor.x = offsetX;
+  pocketCursor.y = offsetY;
 
   const segments: ToolpathSegment[] = [];
   const rampFeed = Math.max(50, Math.min(job.tool.feedRateMmMin, job.tool.plungeRateMmMin));
@@ -797,77 +858,124 @@ export function solvePocket(
   const domainLoops = activeToolCenterDomain.map((p) => path64ToPoints(p));
   const tanRamp = Math.tan((DEFAULT_RAMP_ANGLE_DEG * Math.PI) / 180);
 
-  for (let pass = 1; pass <= passes; pass++) {
-    const zStart = pass === 1 ? 0 : -Math.min(targetDepthMm, (pass - 1) * stepdownMm);
-    const zTarget = -Math.min(targetDepthMm, pass * stepdownMm);
-    const desiredRampLen = Math.max(MIN_RAMP_LENGTH_MM, Math.abs(zTarget - zStart) / tanRamp);
-
-    for (const ring of clearingRings) {
-      for (const path of ring) {
-        const pts = path64ToPoints(path);
-
-        if (useHelical) {
-          // Case 1: Circular pocket ring -> helical G2/G3 entry directly along the ring
-          const circle = detectCircleLoop(pts);
-          if (circle) {
-            emitHelicalDescent(
-              circle.cx,
-              circle.cy,
-              circle.r,
-              0,
-              zStart,
-              zTarget,
-              circle.clockwise,
-              rampFeed,
-              job.tool.feedRateMmMin,
-              segments
+  for (const { item: regionPaths } of orderedRegions) {
+    // Precompute concentric inward clearing rings for this connected pocket region
+    const clearingRings: Paths64[] = [];
+    for (let k = 0; k < MAX_OFFSET_RINGS; k++) {
+      const ring =
+        k === 0
+          ? regionPaths
+          : inflatePaths(
+              regionPaths,
+              -k * stepoverMm * CLIPPER_SCALE,
+              JoinType.Miter,
+              EndType.Polygon,
+              MITER_LIMIT,
+              arcTol
             );
-            continue;
-          }
+      if (ring.length === 0) break;
+      clearingRings.push(ring);
+    }
 
-          // Case 2: Tight plunge zone (perimeter shorter than 5° linear ramp) -> safe inscribed helix
-          const { totalLen } = computeClosedLoopLengths(pts);
-          if (totalLen < desiredRampLen && pts.length >= 3) {
-            let cx = 0;
-            let cy = 0;
-            for (const p of pts) {
-              cx += p.x;
-              cy += p.y;
+    if (clearingRings.length === 0) continue;
+    const ringPointSets = clearingRings.map((ring) => ring.map((path) => path64ToPoints(path)));
+
+    for (let pass = 1; pass <= passes; pass++) {
+      const zStart = pass === 1 ? 0 : -Math.min(targetDepthMm, (pass - 1) * stepdownMm);
+      const zTarget = -Math.min(targetDepthMm, pass * stepdownMm);
+      const desiredRampLen = Math.max(MIN_RAMP_LENGTH_MM, Math.abs(zTarget - zStart) / tanRamp);
+
+      for (const ringLoops of ringPointSets) {
+        const orderedRingLoops = orderClosedLoopsNearestNeighbor(
+          ringLoops,
+          (pts) => pts,
+          pocketCursor,
+          true
+        );
+
+        for (const { item: rawPts, entryIndex } of orderedRingLoops) {
+          const pts = rotateClosedLoop(rawPts, entryIndex);
+
+          if (useHelical) {
+            // Case 1: Circular pocket ring -> helical G2/G3 entry directly along the ring
+            const circle = detectCircleLoop(pts);
+            if (circle) {
+              const startAngle =
+                segments.length > 0
+                  ? Math.atan2(
+                      segments[segments.length - 1].y2 - circle.cy,
+                      segments[segments.length - 1].x2 - circle.cx
+                    )
+                  : 0;
+              const endPt = emitHelicalDescent(
+                circle.cx,
+                circle.cy,
+                circle.r,
+                startAngle,
+                zStart,
+                zTarget,
+                circle.clockwise,
+                rampFeed,
+                job.tool.feedRateMmMin,
+                segments
+              );
+              pocketCursor.x = endPt.x;
+              pocketCursor.y = endPt.y;
+              continue;
             }
-            cx /= pts.length;
-            cy /= pts.length;
-            const centerPt: Point2D = { x: cx, y: cy };
 
-            if (pointInPolygon(centerPt, pts)) {
-              const clearance = minDistanceToDomain(centerPt, domainLoops);
-              if (clearance >= 0.35) {
-                const rHelix = Math.min(
-                  clearance * 0.85,
-                  Math.max(MIN_HELIX_RADIUS_MM, job.tool.diameterMm * 0.4),
-                  3.0
-                );
-                if (rHelix >= MIN_HELIX_RADIUS_MM) {
-                  const endPt = emitHelicalDescent(
-                    cx,
-                    cy,
-                    rHelix,
-                    0,
-                    zStart,
-                    zTarget,
-                    false, // CCW climb-milling helix
-                    rampFeed,
-                    job.tool.feedRateMmMin,
-                    segments
+            // Case 2: Tight plunge zone (perimeter shorter than 5° linear ramp) -> safe inscribed helix
+            const { totalLen } = computeClosedLoopLengths(pts);
+            if (totalLen < desiredRampLen && pts.length >= 3) {
+              let cx = 0;
+              let cy = 0;
+              for (const p of pts) {
+                cx += p.x;
+                cy += p.y;
+              }
+              cx /= pts.length;
+              cy /= pts.length;
+              const centerPt: Point2D = { x: cx, y: cy };
+
+              if (pointInPolygon(centerPt, pts)) {
+                const clearance = minDistanceToDomain(centerPt, domainLoops);
+                if (clearance >= 0.35) {
+                  const rHelix = Math.min(
+                    clearance * 0.85,
+                    Math.max(MIN_HELIX_RADIUS_MM, job.tool.diameterMm * 0.4),
+                    3.0
                   );
-                  emitLevelLoopFromLead(pts, endPt, zTarget, job.tool.feedRateMmMin, segments);
-                  continue;
+                  if (rHelix >= MIN_HELIX_RADIUS_MM) {
+                    const endPt = emitHelicalDescent(
+                      cx,
+                      cy,
+                      rHelix,
+                      0,
+                      zStart,
+                      zTarget,
+                      false, // CCW climb-milling helix
+                      rampFeed,
+                      job.tool.feedRateMmMin,
+                      segments
+                    );
+                    emitLevelLoopFromLead(pts, endPt, zTarget, job.tool.feedRateMmMin, segments);
+                    if (segments.length > 0) {
+                      pocketCursor.x = segments[segments.length - 1].x2;
+                      pocketCursor.y = segments[segments.length - 1].y2;
+                    }
+                    continue;
+                  }
                 }
               }
             }
           }
-        }
 
-        emitRampedLoop(pts, zStart, zTarget, job.tool.feedRateMmMin, rampFeed, segments);
+          emitRampedLoop(pts, zStart, zTarget, job.tool.feedRateMmMin, rampFeed, segments);
+          if (segments.length > 0) {
+            pocketCursor.x = segments[segments.length - 1].x2;
+            pocketCursor.y = segments[segments.length - 1].y2;
+          }
+        }
       }
     }
   }
