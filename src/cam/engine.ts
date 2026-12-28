@@ -14,6 +14,7 @@ import { solveRelief } from './solvers/relief';
 import { solveMedialAxisVCarve, solveVCarveTwoBit } from './solvers/vcarve';
 import { buildStepFilename, createJobForStep } from './templates';
 import {
+  alignMirroredReliefSegments,
   clipSegmentsToTileBox,
   computeTileGrid,
   generateAlignmentPinSegments,
@@ -47,7 +48,7 @@ function dispatchSolver(job: JobConfig): ToolpathSegment[] {
       raw = solvePocket(job);
       break;
     case 'relief':
-      return solveRelief(job);
+      return alignMirroredReliefSegments(solveRelief(job), job);
   }
   return fitArcsToSegments(raw, job.arcFitting);
 }
@@ -352,7 +353,12 @@ function expandStepsForTiling(
         id: `${step.id}-${tile.label.toLowerCase()}`,
         name: `${tile.label} ${step.name}`,
       };
-      const tileHeader = `; Tile ${tile.label} (Col ${tile.col + 1}/${tile.cols}, Row ${tile.row + 1}/${tile.rows})${
+      const spanNote =
+        tile.tileSpanXMm < tilingCfg.tileWidthMm - 1e-3 ||
+        tile.tileSpanYMm < tilingCfg.tileHeightMm - 1e-3
+          ? `, span ${tile.tileSpanXMm.toFixed(1)}x${tile.tileSpanYMm.toFixed(1)}mm`
+          : '';
+      const tileHeader = `; Tile ${tile.label} (Col ${tile.col + 1}/${tile.cols}, Row ${tile.row + 1}/${tile.rows}${spanNote})${
         shiftOrigin
           ? ` — Index board X=${tile.originXMm.toFixed(1)}mm, Y=${tile.originYMm.toFixed(1)}mm`
           : ' — Global stock origin'

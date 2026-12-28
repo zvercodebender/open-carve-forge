@@ -129,8 +129,9 @@ export function computeAlignmentPinPositions(
   if (safeW === 0 || safeH === 0) return [];
   const halfW = safeW / 2;
   const halfH = safeH / 2;
-  const insetX = Math.max(0, Math.min(cfg.pinInsetMm, halfW * 0.45));
-  const insetY = Math.max(0, Math.min(cfg.pinInsetMm, halfH * 0.45));
+  const minSafeInset = cfg.pinDiameterMm / 2;
+  const insetX = Math.max(0, Math.min(Math.max(cfg.pinInsetMm, minSafeInset), halfW * 0.45));
+  const insetY = Math.max(0, Math.min(Math.max(cfg.pinInsetMm, minSafeInset), halfH * 0.45));
 
   if (cfg.pinCount === 2) {
     return cfg.flipAxis === 'x'
@@ -318,9 +319,65 @@ export function mirrorJobForBackSide(job: JobConfig, flipAxis: 'x' | 'y'): JobCo
  */
 export function orientJobForTwoSidedFlip(job: JobConfig): JobConfig {
   if (!job.twoSidedFlip?.enabled) return job;
+  if (
+    !Number.isFinite(job.stockWidthMm) ||
+    job.stockWidthMm <= 0 ||
+    !Number.isFinite(job.stockHeightMm) ||
+    job.stockHeightMm <= 0
+  ) {
+    return job;
+  }
   const flipCfg = resolveTwoSidedFlipParams(job.twoSidedFlip);
   if (flipCfg.activeSide !== 'bottom') return job;
   return mirrorJobForBackSide(job, flipCfg.flipAxis);
+}
+
+/**
+ * Translates 3D relief toolpath segments by the residual margin between a heightmap's
+ * physical footprint (`(width - 1) * pixelSizeMm × (height - 1) * pixelSizeMm`) and the
+ * full stock dimensions when machining the bottom side of a two-sided flip job.
+ *
+ * Because `solveRelief()` always anchors heightmap cell `(0, 0)` at stock `(0, 0)`,
+ * mirroring the heightmap grid alone reflects pixels within `[0, maxX] × [0, maxY]`.
+ * Shifting by `(stockWidthMm - maxX, 0)` for `flipAxis === 'x'` (or `(0, stockHeightMm - maxY)`
+ * for `flipAxis === 'y'`) maps every relief point `x` to exact stock reflection `stockWidthMm - x`
+ * (or `stockHeightMm - y`) even when the relief is smaller than or asymmetric on the stock (`mm`).
+ *
+ * @param segments Relief toolpath segments in stock coordinates (`mm`).
+ * @param job Oriented job configuration containing `heightmap`, `stockWidthMm`, `stockHeightMm`, and `twoSidedFlip` (`mm`).
+ * @returns Aligned relief segments in stock coordinates (`mm`).
+ */
+export function alignMirroredReliefSegments(
+  segments: ToolpathSegment[],
+  job: JobConfig
+): ToolpathSegment[] {
+  if (
+    segments.length === 0 ||
+    !job.heightmap ||
+    !job.twoSidedFlip?.enabled ||
+    !Number.isFinite(job.stockWidthMm) ||
+    !Number.isFinite(job.stockHeightMm)
+  ) {
+    return segments;
+  }
+  const flipCfg = resolveTwoSidedFlipParams(job.twoSidedFlip);
+  if (flipCfg.activeSide !== 'bottom') return segments;
+
+  const hmMaxX = Math.max(0, (job.heightmap.width - 1) * job.heightmap.pixelSizeMm);
+  const hmMaxY = Math.max(0, (job.heightmap.height - 1) * job.heightmap.pixelSizeMm);
+  const shiftX = flipCfg.flipAxis === 'x' ? job.stockWidthMm - hmMaxX : 0;
+  const shiftY = flipCfg.flipAxis === 'y' ? job.stockHeightMm - hmMaxY : 0;
+  if (Math.abs(shiftX) < 1e-9 && Math.abs(shiftY) < 1e-9) return segments;
+
+  return segments.map((seg) => ({
+    ...seg,
+    x1: seg.x1 + shiftX,
+    y1: seg.y1 + shiftY,
+    x2: seg.x2 + shiftX,
+    y2: seg.y2 + shiftY,
+    cx: seg.cx !== undefined ? seg.cx + shiftX : undefined,
+    cy: seg.cy !== undefined ? seg.cy + shiftY : undefined,
+  }));
 }
 
 /**
@@ -474,6 +531,10 @@ export interface TileBox {
   originXMm: number;
   /** Nominal board-index origin Y in stock coordinates (`row * tileHeightMm`, in `mm`). */
   originYMm: number;
+  /** Actual stock span covered by this tile along X in millimeters (`mm`; shorter on non-divisible final columns). */
+  tileSpanXMm: number;
+  /** Actual stock span covered by this tile along Y in millimeters (`mm`; shorter on non-divisible final rows). */
+  tileSpanYMm: number;
   /** Inclusive clipping bounds (including half-overlap margins) in stock space (`mm`). */
   minX: number;
   maxX: number;
@@ -508,12 +569,12 @@ export function computeTileGrid(
     for (let col = 0; col < cols; col++) {
       const originXMm = col * cfg.tileWidthMm;
       const originYMm = row * cfg.tileHeightMm;
+      const tileSpanXMm = Math.min(cfg.tileWidthMm, Math.max(0, safeW - originXMm));
+      const tileSpanYMm = Math.min(cfg.tileHeightMm, Math.max(0, safeH - originYMm));
       const minX = col === 0 ? -Infinity : Math.max(0, originXMm - halfOverlap);
-      const maxX =
-        col === cols - 1 ? Infinity : Math.min(safeW, originXMm + cfg.tileWidthMm + halfOverlap);
+      const maxX = col === cols - 1 ? Infinity : originXMm + cfg.tileWidthMm + halfOverlap;
       const minY = row === 0 ? -Infinity : Math.max(0, originYMm - halfOverlap);
-      const maxY =
-        row === rows - 1 ? Infinity : Math.min(safeH, originYMm + cfg.tileHeightMm + halfOverlap);
+      const maxY = row === rows - 1 ? Infinity : originYMm + cfg.tileHeightMm + halfOverlap;
 
       tiles.push({
         col,
@@ -523,6 +584,8 @@ export function computeTileGrid(
         label: `R${row + 1}C${col + 1}`,
         originXMm,
         originYMm,
+        tileSpanXMm,
+        tileSpanYMm,
         minX,
         maxX,
         minY,
@@ -651,26 +714,35 @@ function isArcCompletelyInsideBox(seg: ToolpathSegment, box: TileBox): boolean {
 }
 
 /**
- * Identifies synthetic vertical approach plunges inserted by `withSafeTransitions`
- * (`Z > 0 -> next.z1` immediately preceding a cutting move at `(seg.x2, seg.y2, seg.z2)`),
- * while preserving genuine vertical peck-drilling cuts (e.g., alignment dowel holes).
+ * Identifies synthetic vertical plunges and inter-pass Z-stepdowns inserted by
+ * `withSafeTransitions` (so they are cleanly re-emitted per tile only when the following
+ * cutting move survives clipping), while preserving genuine vertical peck-drilling cuts
+ * (such as alignment dowel holes, which are followed by rapid retracts rather than lateral cuts).
  */
 function isTransitionApproachPlunge(segments: ToolpathSegment[], index: number): boolean {
   const seg = segments[index];
   if (seg.type !== MOVE_FEED) return false;
   if (Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) >= 1e-5) return false;
-  if (seg.z1 <= 1e-4 || seg.z2 >= seg.z1) return false;
+  if (seg.z2 >= seg.z1) return false;
   const next = segments[index + 1];
   if (!next || next.type === MOVE_RAPID) return false;
-  return (
+  const connectsToNext =
     Math.hypot(next.x1 - seg.x2, next.y1 - seg.y2) < 1e-4 &&
-    Math.abs(next.z1 - seg.z2) < 1e-4
-  );
+    Math.abs(next.z1 - seg.z2) < 1e-4;
+  if (!connectsToNext) return false;
+
+  // 1. Any vertical plunge/step-down immediately preceding a lateral XY cut (or arc)
+  const nextHasLateralMove =
+    next.type === MOVE_ARC || Math.hypot(next.x2 - next.x1, next.y2 - next.y1) > 1e-4;
+  if (nextHasLateralMove) return true;
+
+  // 2. Air-only approach plunge above/to Z=0 immediately preceding a vertical peck drill
+  return seg.z1 > 1e-4 && seg.z2 >= -1e-4;
 }
 
 /**
  * Clips cutting segments (`MOVE_FEED` and `MOVE_ARC`) strictly to `box`, discarding rapid
- * transitions and synthetic approach plunges (re-injected safely per tile by
+ * transitions and synthetic approach/step-down plunges (re-injected safely per tile by
  * `withSafeTransitions`), while preserving genuine vertical peck-drilling moves.
  * Arcs lying completely inside the tile remain `MOVE_ARC`; arcs straddling a tile boundary
  * are tessellated and clipped cleanly with exact Z interpolation (`mm`).
@@ -697,6 +769,18 @@ export function clipSegmentsToTileBox(
     if (isTransitionApproachPlunge(segments, i)) continue;
 
     if (seg.type === MOVE_ARC && seg.cx !== undefined && seg.cy !== undefined) {
+      if (
+        !Number.isFinite(seg.x1) ||
+        !Number.isFinite(seg.y1) ||
+        !Number.isFinite(seg.z1) ||
+        !Number.isFinite(seg.x2) ||
+        !Number.isFinite(seg.y2) ||
+        !Number.isFinite(seg.z2) ||
+        !Number.isFinite(seg.cx) ||
+        !Number.isFinite(seg.cy)
+      ) {
+        continue;
+      }
       if (isArcCompletelyInsideBox(seg, box)) {
         out.push({
           ...seg,

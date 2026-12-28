@@ -322,6 +322,122 @@ describe('Two-Sided Job Flip & Alignment Dowel Pins (#2)', () => {
       pinCount: 2,
     });
     expect(tinyPins[0].x).toBeLessThan(tinyPins[1].x);
+
+    // 7. Non-positive / non-finite stock dimensions safely skip mirroring without NaN
+    const badStockJob: JobConfig = {
+      ...baseJob,
+      stockWidthMm: Number.NaN,
+      twoSidedFlip: { ...disabledJob.twoSidedFlip!, enabled: true, activeSide: 'bottom' },
+    };
+    expect(orientJobForTwoSidedFlip(badStockJob)).toBe(badStockJob);
+  });
+
+  it('keeps alignment pins inside narrow asymmetric stock and aligns non-full-stock bottom-side reliefs across X and Y', () => {
+    // Narrow 240 x 40 mm stock where pinInsetMm (2 mm) < pinRadius (4 mm) -> clamped safely inside stock
+    for (const flipAxis of ['x', 'y'] as const) {
+      const pins = computeAlignmentPinPositions(240, 40, {
+        enabled: true,
+        flipAxis,
+        activeSide: 'top',
+        includeAlignmentPins: true,
+        pinCount: 4,
+        pinDiameterMm: 8.0,
+        pinDepthMm: 10,
+        pinInsetMm: 2.0,
+      });
+      for (const p of pins) {
+        expect(p.x).toBeGreaterThanOrEqual(4.0 - 1e-6);
+        expect(p.x).toBeLessThanOrEqual(236.0 + 1e-6);
+        expect(p.y).toBeGreaterThanOrEqual(4.0 - 1e-6);
+        expect(p.y).toBeLessThanOrEqual(36.0 + 1e-6);
+      }
+    }
+
+    // 80 x 60 mm asymmetric relief placed on a larger 200 x 120 mm board
+    const hm: HeightmapGrid = {
+      width: 5,
+      height: 4,
+      pixelSizeMm: 20, // physical footprint: 80 x 60 mm
+      minZMm: -4,
+      maxZMm: 0,
+      // Asymmetric bright peak at col=0, row=0 (X=0, Y=0) -> Z=0; rest at Z=-4
+      data: new Float32Array([
+        1, 0, 0, 0, 0,
+        0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0,
+      ]),
+    };
+
+    const baseReliefJob: JobConfig = {
+      mode: 'relief',
+      stockWidthMm: 200,
+      stockHeightMm: 120,
+      stockThicknessMm: 19,
+      safeZMm: 5,
+      maxCutDepthMm: 4,
+      tool: quarterEndmill,
+      heightmap: hm,
+      relief: { strategy: 'raster_x', includeRoughing: false, roughingAllowanceMm: 0.5 },
+      contours: [],
+    };
+
+    const topRes = computeJob({
+      ...baseReliefJob,
+      twoSidedFlip: {
+        enabled: true,
+        flipAxis: 'x',
+        activeSide: 'top',
+        includeAlignmentPins: false,
+        pinCount: 3,
+        pinDiameterMm: 6.35,
+        pinDepthMm: 10,
+        pinInsetMm: 12,
+      },
+    });
+    const topFeed = topRes.segments.filter((s) => s.type === MOVE_FEED);
+    const topMaxX = Math.max(...topFeed.map((s) => Math.max(s.x1, s.x2)));
+    const topMaxY = Math.max(...topFeed.map((s) => Math.max(s.y1, s.y2)));
+    expect(Math.min(...topFeed.map((s) => Math.min(s.x1, s.x2)))).toBeCloseTo(0, 3);
+    expect(topMaxX).toBeCloseTo(80, 3);
+
+    // Bottom side with X-flip must occupy X in [120, 200] (= 200 - [0, 80])
+    const bottomXRes = computeJob({
+      ...baseReliefJob,
+      twoSidedFlip: {
+        enabled: true,
+        flipAxis: 'x',
+        activeSide: 'bottom',
+        includeAlignmentPins: false,
+        pinCount: 3,
+        pinDiameterMm: 6.35,
+        pinDepthMm: 10,
+        pinInsetMm: 12,
+      },
+    });
+    const bottomXFeed = bottomXRes.segments.filter((s) => s.type === MOVE_FEED);
+    expect(Math.min(...bottomXFeed.map((s) => Math.min(s.x1, s.x2)))).toBeCloseTo(120, 3);
+    expect(Math.max(...bottomXFeed.map((s) => Math.max(s.x1, s.x2)))).toBeCloseTo(200, 3);
+    assertGrblTileSafe(bottomXRes.gcode, 5, 4);
+
+    // Bottom side with Y-flip shifts relief footprint [0, 60] to [60, 120] (raster lines span [60, 60 + topMaxY])
+    const bottomYRes = computeJob({
+      ...baseReliefJob,
+      twoSidedFlip: {
+        enabled: true,
+        flipAxis: 'y',
+        activeSide: 'bottom',
+        includeAlignmentPins: false,
+        pinCount: 3,
+        pinDiameterMm: 6.35,
+        pinDepthMm: 10,
+        pinInsetMm: 12,
+      },
+    });
+    const bottomYFeed = bottomYRes.segments.filter((s) => s.type === MOVE_FEED);
+    expect(Math.min(...bottomYFeed.map((s) => Math.min(s.y1, s.y2)))).toBeCloseTo(60, 3);
+    expect(Math.max(...bottomYFeed.map((s) => Math.max(s.y1, s.y2)))).toBeCloseTo(60 + topMaxY, 3);
+    assertGrblTileSafe(bottomYRes.gcode, 5, 4);
   });
 });
 
@@ -715,5 +831,111 @@ describe('XY Job Tiling for Oversized Stock (#2)', () => {
     expect(clipped).toHaveLength(1);
     expect(clipped[0].x1).toBe(50);
     expect(clipped[0].x2).toBe(150);
+  });
+
+  it('handles non-divisible stock dimensions, partial remainder tile spans, overlapping contours, and seam Z-stepdowns', () => {
+    // 1. Non-divisible 650 x 450 mm stock on 300 x 300 mm tiles -> 3x2 grid with partial final column/row spans
+    const tiles = computeTileGrid(650, 450, {
+      enabled: true,
+      tileWidthMm: 300,
+      tileHeightMm: 300,
+      overlapMm: 10,
+      originMode: 'per_tile',
+    });
+    expect(tiles).toHaveLength(6);
+    const r1c3 = tiles.find((t) => t.label === 'R1C3')!;
+    const r2c3 = tiles.find((t) => t.label === 'R2C3')!;
+    expect(r1c3.tileSpanXMm).toBeCloseTo(50, 4);
+    expect(r1c3.tileSpanYMm).toBeCloseTo(300, 4);
+    expect(r2c3.tileSpanXMm).toBeCloseTo(50, 4);
+    expect(r2c3.tileSpanYMm).toBeCloseTo(150, 4);
+
+    // Floating-point noise (600.0000001 mm) must NOT create a spurious 3rd sliver column
+    const exactTiles = computeTileGrid(600.0000001, 300, {
+      enabled: true,
+      tileWidthMm: 300,
+      tileHeightMm: 300,
+      overlapMm: 6,
+      originMode: 'per_tile',
+    });
+    expect(exactTiles).toHaveLength(2);
+
+    // 2. Two overlapping multi-pass contours crossing both X=300 and X=600 seams on non-divisible 650 x 200 stock
+    const rectA: Contour2D = {
+      id: 'overlap-a',
+      closed: true,
+      points: [
+        { x: 240, y: 30 },
+        { x: 630, y: 30 },
+        { x: 630, y: 120 },
+        { x: 240, y: 120 },
+      ],
+    };
+    const rectB: Contour2D = {
+      id: 'overlap-b',
+      closed: true,
+      points: [
+        { x: 270, y: 70 },
+        { x: 380, y: 70 },
+        { x: 380, y: 170 },
+        { x: 270, y: 170 },
+      ],
+    };
+
+    const job: JobConfig = {
+      mode: 'profile',
+      stockWidthMm: 650,
+      stockHeightMm: 200,
+      stockThicknessMm: 19,
+      safeZMm: 5,
+      maxCutDepthMm: 6, // multi-pass (2+ passes with 1/4" endmill)
+      tool: quarterEndmill,
+      origin: 'bottom_left',
+      tiling: {
+        enabled: true,
+        tileWidthMm: 300,
+        tileHeightMm: 300,
+        overlapMm: 10,
+        originMode: 'per_tile',
+      },
+      contours: [rectA, rectB],
+    };
+
+    const res = computeJob(job, 'Overlap NonDiv');
+    expect(res.stepFiles).toBeDefined();
+    expect(res.stepFiles!).toHaveLength(3);
+    // Partial last column R1C3 header includes remainder span annotation
+    expect(res.stepFiles![2].gcode).toContain('span 50.0x200.0mm');
+
+    for (const tf of res.stepFiles!) {
+      assertGrblTileSafe(tf.gcode, 5, 6);
+    }
+
+    // 3. Inter-pass vertical Z-stepdown on a tile boundary whose following lateral cut lies outside the tile
+    // must be stripped rather than leaving an orphaned vertical hole on the seam, and NaN arcs must be skipped
+    const seamSegments: ToolpathSegment[] = [
+      { type: MOVE_FEED, x1: 250, y1: 100, z1: -2, x2: 305, y2: 100, z2: -2, feedRate: 1000 },
+      // Inter-pass vertical step-down right on X=305 boundary, followed by lateral cut moving outside to X=350
+      { type: MOVE_FEED, x1: 305, y1: 100, z1: -2, x2: 305, y2: 100, z2: -4, feedRate: 300 },
+      { type: MOVE_FEED, x1: 305, y1: 100, z1: -4, x2: 350, y2: 100, z2: -4, feedRate: 1000 },
+      // Malformed NaN arc
+      {
+        type: MOVE_ARC,
+        x1: 100,
+        y1: 100,
+        z1: -2,
+        x2: 120,
+        y2: 100,
+        z2: -2,
+        cx: Number.NaN,
+        cy: 100,
+        clockwise: true,
+        feedRate: 1000,
+      },
+    ];
+    const t1 = tiles[0]; // maxX = 305
+    const clippedSeam = clipSegmentsToTileBox(seamSegments, t1, false);
+    expect(clippedSeam).toHaveLength(1);
+    expect(clippedSeam[0]).toMatchObject({ x1: 250, x2: 305, z1: -2, z2: -2 });
   });
 });
