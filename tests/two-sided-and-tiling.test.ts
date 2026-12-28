@@ -330,6 +330,16 @@ describe('Two-Sided Job Flip & Alignment Dowel Pins (#2)', () => {
       twoSidedFlip: { ...disabledJob.twoSidedFlip!, enabled: true, activeSide: 'bottom' },
     };
     expect(orientJobForTwoSidedFlip(badStockJob)).toBe(badStockJob);
+
+    // 8. Mirroring a closed contour preserves exact signed area (climb/conventional winding direction)
+    const signedArea = (pts: { x: number; y: number }[]) =>
+      pts.reduce((acc, p, i) => {
+        const next = pts[(i + 1) % pts.length];
+        return acc + (p.x * next.y - next.x * p.y);
+      }, 0) / 2;
+    const origArea = signedArea(closedRect.points);
+    expect(signedArea(bottomX.contours[0].points)).toBeCloseTo(origArea, 6);
+    expect(signedArea(bottomY.contours[0].points)).toBeCloseTo(origArea, 6);
   });
 
   it('keeps alignment pins inside narrow asymmetric stock and aligns non-full-stock bottom-side reliefs across X and Y', () => {
@@ -937,5 +947,41 @@ describe('XY Job Tiling for Oversized Stock (#2)', () => {
     const clippedSeam = clipSegmentsToTileBox(seamSegments, t1, false);
     expect(clippedSeam).toHaveLength(1);
     expect(clippedSeam[0]).toMatchObject({ x1: 250, x2: 305, z1: -2, z2: -2 });
+
+    // 4. Large tile spans (4500 x 1800 mm stock, 2000 x 1000 mm tiles, max 40% overlap clamped to 400 mm)
+    // verify exact Z interpolation on long 4500 mm cuts and zero triple-overlap between non-adjacent tiles
+    const largeTiles = computeTileGrid(4500, 1800, {
+      enabled: true,
+      tileWidthMm: 2000,
+      tileHeightMm: 1000,
+      overlapMm: 999, // clamped to 40% of min(2000, 1000) = 400 mm -> halfOverlap = 200 mm
+      originMode: 'per_tile',
+    });
+    expect(largeTiles).toHaveLength(6); // 3 cols x 2 rows
+    const lr1c1 = largeTiles.find((t) => t.label === 'R1C1')!;
+    const lr1c2 = largeTiles.find((t) => t.label === 'R1C2')!;
+    const lr1c3 = largeTiles.find((t) => t.label === 'R1C3')!;
+    expect(lr1c1.maxX).toBe(2200);
+    expect(lr1c2.minX).toBe(1800);
+    expect(lr1c2.maxX).toBe(4200);
+    expect(lr1c3.minX).toBe(3800);
+    // Non-adjacent tiles R1C1 and R1C3 never overlap
+    expect(lr1c1.maxX).toBeLessThan(lr1c3.minX);
+
+    const longCut: ToolpathSegment = {
+      type: MOVE_FEED,
+      x1: 0,
+      y1: 500,
+      z1: 0,
+      x2: 4500,
+      y2: 500,
+      z2: -9.0,
+      feedRate: 1500,
+    };
+    const c2 = clipLinearSegmentToBox(longCut, lr1c2)!;
+    expect(c2.x1).toBeCloseTo(1800, 6);
+    expect(c2.x2).toBeCloseTo(4200, 6);
+    expect(c2.z1).toBeCloseTo(-9.0 * (1800 / 4500), 6);
+    expect(c2.z2).toBeCloseTo(-9.0 * (4200 / 4500), 6);
   });
 });
