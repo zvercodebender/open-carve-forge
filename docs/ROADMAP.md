@@ -54,6 +54,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Stay-down medial trail traversal (with inline out-and-back short corner spurs), interior `flatCleared` medial exclusion in two-bit mode, collision-checked stay-down in-pocket stepover links for Concentric / Linear X / Linear Y / Crosshatch clearing, and two-stage rapid-to-clearance (`+0.5 mm`) plunges cut vertical Z retracts and plunge time by 80–98%.
 - [x] **Custom Multi-Op Template Library UI Editor (`src/components/TemplateLibraryModal.tsx`, `src/cam/templates.ts`, `src/store/projectStore.ts`)**
   - Visual two-pane modal editor (`Library` / `Save` in `Operations & Contour Assignment`) to create, capture from active stacks, duplicate built-ins, reorder/edit mode-scoped steps (`mm`/`in`), delete custom templates, and import/export strictly validated `.ocf-template.json` files.
+- [x] **Toolpath Playback / Animated Bit Preview & 3D Camera Presets (`src/components/Viewport3D.tsx`, `src/utils/toolpathPlayback.ts`)**
+  - Play/pause timeline scrubber in `Viewport3D` animating a 3D spinning bit (`V-Bit`, `Tapered Ball Nose`, `End Mill`) directly along worker-transferred `Float32Array`/`Uint8Array` buffers with speed multipliers (`0.5×`–`10×`), live move-type (`G0`/`G1`/`G2/G3`) & `Z` depth (`mm`/`in`) readout, and quick camera preset buttons (`Top`, `Front`, `Side`, `Iso`, `Fit Stock`).
 
 ---
 
@@ -68,9 +70,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
 
 ### 2. CAM Optimization & 3D Workspace Polish
 
-- [ ] **Toolpath Playback / Animated Bit Preview** ([#6](https://github.com/zvercodebender/open-carve-forge/issues/6))
-  - Play/pause scrubber in `Viewport3D` showing a 3D spinning bit following the toolpath step-by-step.
-  - Quick camera preset buttons (`Top`, `Front`, `Side`, `Iso`, `Fit Stock`).
 - [ ] **Per-Operation & Roughing-vs-Finishing Color Coding** ([#7](https://github.com/zvercodebender/open-carve-forge/issues/7))
   - Visually distinguish roughing passes, finishing passes, and multi-op template steps in the 3D viewport.
 - [ ] **Undo / Redo History** ([#8](https://github.com/zvercodebender/open-carve-forge/issues/8))
