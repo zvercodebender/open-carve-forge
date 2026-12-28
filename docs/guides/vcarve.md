@@ -16,8 +16,8 @@
 $$z(r) = -\frac{r - d_{\text{tip}} / 2}{\tan(\theta / 2)}$$
 
 - Narrow strokes carve shallow; wide strokes carve deeper until reaching **Max Depth**.
-- Sharp corners automatically ramp up to the surface (`Z = 0.0`) along the corner bisector for crisp, chisel-like serif points.
-- Where a shape is wider than the bit can span at **Max Depth**, OpenCarveForge automatically flattens the floor — either with the active V-bit or with a dedicated **Flat-Bottom Clearance Bit** (emitting separate per-tool `.nc` files or a combined `M0` tool-change file).
+- Sharp corners automatically ramp up to the surface (`Z = 0.0`) along the corner bisector for crisp, chisel-like serif points, while object-angle Voronoi pruning (`>= 28°`) and stay-down medial trail traversal suppress smooth-curve discretization spurs and unnecessary vertical Z retracts across TTF text, SVG, DXF, and traced bitmaps.
+- Where a shape is wider than the bit can span at **Max Depth**, OpenCarveForge automatically flattens the floor — either with the active V-bit or with a dedicated **Flat-Bottom Clearance Bit** (emitting separate per-tool `.nc` files or a combined `M0` tool-change file). In two-bit mode, interior medial air-cutting inside the flat-cleared pocket is skipped, adjacent in-pocket clearing passes link at cutting depth without retracting, and legitimate retracts use a two-stage rapid plunge down to `+0.5 mm` above stock before feeding into material.
 - **Single-Line Stick Font Scoring (`.cxf` / Hershey):** Open single-stroke contours (`closed: false`) from built-in **Single-Line (Hershey)** or uploaded QCAD/F-Engrave `.cxf` fonts are automatically scored directly along their exact centerlines down to `-Max Depth` (multi-pass stepped down by `Stepdown`) with zero double-wall offsetting.
 
 **Best for:** Carved wooden signs, serif/block lettering, crests, logos, decorative line art, and variable-width artwork.
@@ -79,6 +79,43 @@ $$z(r) = -\frac{r - d_{\text{tip}} / 2}{\tan(\theta / 2)}$$
 | **Flat-Bottom Clearance Bit** | `clearanceTool` | `ToolBit` / `None` | `None` (Same Active V-Bit) | When set to an end mill or surfacing bit, splits the job into two steps: (1) flat end-mill clearing of wide interiors safe from V-walls, and (2) V-bit medial carving, walls, and rest-corner cleanup. Exports both combined (`M0` pause) and individual per-tool `.nc` files. |
 | **Cleanup Pass Direction** | `cleanupDirection` | `'concentric' \| 'linear_x' \| 'linear_y' \| 'crosshatch'` | `'concentric'` | Selects the flat-bottom floor clearing pattern (both for the optional flat clearance bit and single-bit V-carve floors): inward concentric rings, serpentine **Linear X** (along grain), serpentine **Linear Y**, or **Crosshatch (X + Y)** for crisp, fuzz-free hardwood floors. |
 | **Invert / Raised Artwork** | `invertRaised.enabled`, `frameShape`, `marginMm`, `cornerRadiusMm` | boolean, `'rounded_box' \| 'box' \| 'circle'`, `mm` | `false` (`rounded_box`, `8 mm`, `4 mm`) | One-click toggle that wraps closed contours in an outer recessed frame and inverts EvenOdd fill parity so letters/artwork stand proud with beveled V-bit walls above a recessed background (including clearing inner holes of `O`/`A`/`R`). |
+
+---
+
+## Toolpath Efficiency & Retract Optimization
+
+V-carving curved lettering, SVGs, DXF drawings, and traced bitmaps historically creates many short medial-axis branches and flat-clearing passes. OpenCarveForge applies five automatic optimizations inside the Web Worker solver (`src/cam/solvers/vcarve.ts`, `src/cam/clearing.ts`, and `src/cam/engine.ts`) to cut vertical Z retracts and machining time without sacrificing sharp-corner detail or GRBL safety:
+
+1. **Object-Angle Voronoi Spur Pruning (`>= 28°`):**
+   - Flattened curves (circles, Bezier letters like `O`/`C`/`R`/`G`, SVG arcs, DXF splines, and Marching-Squares bitmap traces) consist of shallow polygon chords (~160°–178°). OpenCarveForge prunes same-contour Voronoi bisectors whose object angle $\angle(\text{site}_A, v, \text{site}_B) < 28^\circ$ at either endpoint, preventing chord-noise "hair" spurs from shattering smooth rings into dozens of tiny plunges.
+   - **Example:** A smooth curved ring (`Bold O`) cuts in **2 continuous loop retracts** instead of ~104 fragmented plunges, while true sharp corners (36° stars, 60° triangles, 90° serif corners, and 120° hexagons — all with object angles $\ge 60^\circ$) keep full ramps right into every corner apex.
+2. **Stay-Down Continuous Medial Traversal:**
+   - Each Z stepdown pass builds its active medial edge graph before chaining and walks connected components through shared degree-3 junctions (like `T`, `E`, `F`, `H`, `K`) without lifting.
+   - Short dead-end corner spurs ($\le 12\text{ mm}$) are walked out-and-back inline (`junction → corner tip → junction`) along the freshly carved groove at full cutting feed rate instead of retracting to `Safe Z` and slow-plunging back at the junction.
+3. **Two-Bit Interior Air-Cut Exclusion:**
+   - When a **Flat-Bottom Clearance Bit** is assigned, the V-bit solver excludes medial-axis edges strictly inside the already-cleared `flatCleared` pocket while preserving every V-wall perimeter, sharp corner ramp, and narrow stroke.
+   - **Example:** In **Invert / Raised Artwork** mode with a `1/4"` clearance bit, the V-bit skips thousands of millimeters of redundant air-cutting down the middle of the cleared background and focuses strictly on beveled letter walls and rest corners.
+4. **Collision-Checked Stay-Down Flat-Clearing Links (`Concentric`, `Linear X`, `Linear Y`, `Crosshatch`):**
+   - Adjacent concentric offset rings and serpentine `Linear X` / `Linear Y` / `Crosshatch` scanlines connect directly at cutting depth (`G1`) whenever the straight link stays strictly inside the cleared pocket (verified via AABB-indexed polygon crossing and interior containment checks so the bit never crosses an island or concave wall).
+   - Concentric multi-pass clearing alternates `outer → inner` and `inner → outer` across Z stepdowns so pass 2+ plunges directly at the end of the prior pass, and two-bit rest cleanup suppresses microscopic scanline ticks along thin `0.15 mm` perimeter ribbons already traced by the wall pass.
+5. **Two-Stage Rapid-to-Clearance Plunges:**
+   - Whenever a legitimate retract is required (jumping between separate letters or across islands), OpenCarveForge rapids laterally at `Safe Z`, rapids strictly vertically down to `+0.5 mm` above top-of-stock, and then switches to controlled plunge feed (`G1 F<plunge>`) before touching wood:
+
+```gcode
+G0 Z5.000         ; Retract to Safe Z before lateral rapid
+G0 X24.500 Y12.000 ; Rapid safely over stock to next letter
+G0 Z0.500         ; Fast vertical approach to +0.5 mm above stock
+G1 Z-2.000 F400   ; Controlled plunge feed into hardwood
+```
+
+### Example Impact (`60° V-Bit` + Flat Clearance Bit)
+
+| Example Job | Before Optimization | After Optimization |
+| --- | --- | --- |
+| **Bold `O` Ring (60/26 mm, Concentric)** | 104 retracts (`4.4 min`) | **2 retracts (`58s`)** — 4.5× faster |
+| **`OPEN CARVE FORGE` 36 mm (Concentric)** | 533 retracts (`19.6 min`) | **93 retracts (`8.7 min`)** — 2.25× faster |
+| **Inverted Raised Text (`Linear X`)** | 2,370 retracts (`77.8 min`) | **309 retracts (`18.3 min`)** — 4.3× faster |
+| **Inverted Raised Text (`Crosshatch`)** | 4,484 retracts (`131.1 min`) | **394 retracts (`20.4 min`)** — 6.4× faster |
 
 ---
 

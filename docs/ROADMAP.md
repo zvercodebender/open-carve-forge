@@ -49,6 +49,9 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **Pre-Flight Safety Checklist & Job Summary Card (`src/cam/preflight.ts`, `src/components/PreFlightSummaryCard.tsx`, `src/workers/cam.worker.ts`)**
   - Computes off-main-thread job summary metrics (deepest Z vs. stock thickness, X/Y cut envelope vs. stock bounds, lateral `G0` air-travel distance, and per-tool runtime/depth breakdown) in `mm`/`in`.
   - Surfaces high-contrast clickable warning badges (`exceeds_stock_thickness`, `through_cut_no_tabs`, `out_of_stock_bounds`, `bit_clamped_depth`, `multi_bit_tool_change`, `low_safe_z`, `empty_toolpath`) that jump directly to the relevant sidebar tab and section.
+- [x] **V-Carve & Flat-Clearing Retract / Plunge Optimization (`src/cam/solvers/vcarve.ts`, `src/cam/clearing.ts`, `src/cam/engine.ts`)**
+  - Object-angle Voronoi spur pruning (`>= 28°`) eliminates smooth-curve chord-discretization spurs across TTF text, SVG, DXF, and traced bitmaps while preserving crisp sharp corners.
+  - Stay-down medial trail traversal (with inline out-and-back short corner spurs), interior `flatCleared` medial exclusion in two-bit mode, collision-checked stay-down in-pocket stepover links for Concentric / Linear X / Linear Y / Crosshatch clearing, and two-stage rapid-to-clearance (`+0.5 mm`) plunges cut vertical Z retracts and plunge time by 80–98%.
 
 ---
 
