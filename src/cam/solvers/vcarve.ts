@@ -27,6 +27,21 @@ const DEFAULT_SAMPLE_STEP_MM = 0.25;
 const MAX_SAMPLE_POINTS = 16000;
 const MITER_LIMIT = 2.5;
 const ARC_TOLERANCE_MM = 0.05;
+/**
+ * Minimum Voronoi object angle (angle subtended by the two generating boundary sites from
+ * the medial circumcenter, in degrees) required for same-contour medial edges.
+ * Smooth discretized curves (circles, Beziers, SVG/DXF arcs, traced bitmaps) subtend tiny
+ * object angles (< 28°), whereas true corners sharper than ~152° (90° squares, 60° stars,
+ * 120°/135° polygons, and opposite-wall strokes at ~180°) stay well above this threshold.
+ */
+const MIN_MEDIAL_OBJECT_ANGLE_DEG = 28;
+const MAX_SPUR_COS_THRESHOLD = Math.cos((MIN_MEDIAL_OBJECT_ANGLE_DEG * Math.PI) / 180);
+/**
+ * Maximum length (in mm) of a dead-end medial-axis leaf spur (e.g., corner ramp) that can
+ * be walked out-and-back continuously along the already-cut V-groove at feed rate rather
+ * than lifting to safeZ and slow-plunging back at the junction.
+ */
+const MAX_STAYDOWN_SPUR_BACKTRACK_MM = 12.0;
 
 interface BoundaryEdge {
   ax: number;
@@ -340,12 +355,59 @@ function computeExactBoundaryDistance(
 }
 
 /**
- * Chains undirected medial-axis edges into continuous polylines to minimize Z retracts.
+ * Returns true when an interior Voronoi edge between two sites on the same contour has a
+ * shallow object angle (`angle(siteA, v, siteB) < MIN_MEDIAL_OBJECT_ANGLE_DEG` at either
+ * endpoint), indicating a spurious smooth-curve chord-discretization spur rather than a
+ * true medial spine or sharp-corner bisector. Using OR prevents detached 1-segment tip
+ * orphans when the inner root edge of a smooth-curve spur is pruned.
  */
-function buildMedialChains(
+function isSpuriousSmoothCurveBisector(
+  v1: MedialVertex,
+  v2: MedialVertex,
+  siteA: SampleSite,
+  siteB: SampleSite
+): boolean {
+  if (siteA.contourIdx !== siteB.contourIdx) return false;
+
+  const cosAt = (v: MedialVertex): number => {
+    const ax = siteA.x - v.x;
+    const ay = siteA.y - v.y;
+    const bx = siteB.x - v.x;
+    const by = siteB.y - v.y;
+    const la = Math.hypot(ax, ay);
+    const lb = Math.hypot(bx, by);
+    if (la < 1e-9 || lb < 1e-9) return 1;
+    return (ax * bx + ay * by) / (la * lb);
+  };
+
+  return cosAt(v1) > MAX_SPUR_COS_THRESHOLD || cosAt(v2) > MAX_SPUR_COS_THRESHOLD;
+}
+
+interface MedialChainEdge {
+  id: number;
+  u: number;
+  v: number;
+  verts: MedialVertex[];
+  lengthMm: number;
+  isClosedLoop: boolean;
+}
+
+function polylineLength2D(verts: ReadonlyArray<MedialVertex>): number {
+  let len = 0;
+  for (let i = 0; i < verts.length - 1; i++) {
+    len += Math.hypot(verts[i + 1].x - verts[i].x, verts[i + 1].y - verts[i].y);
+  }
+  return len;
+}
+
+/**
+ * Compresses an undirected medial-axis graph into maximal degree-2 chains connecting
+ * junctions (degree != 2) plus any standalone closed medial loops.
+ */
+function buildCompressedMedialChains(
   edges: Array<[number, number]>,
   vertexMap: Map<number, MedialVertex>
-): MedialVertex[][] {
+): { chains: MedialChainEdge[]; degree: Map<number, number> } {
   const adjacency = new Map<number, number[]>();
   const edgeKeys = new Set<string>();
   const edgeKey = (u: number, v: number) => (u < v ? `${u}:${v}` : `${v}:${u}`);
@@ -362,17 +424,24 @@ function buildMedialChains(
     adjacency.get(v)!.push(u);
   }
 
-  const visitedEdges = new Set<string>();
-  const chains: MedialVertex[][] = [];
+  const degree = new Map<number, number>();
+  for (const [node, nbrs] of adjacency.entries()) {
+    degree.set(node, nbrs.length);
+  }
 
-  const traceFrom = (start: number, firstNext: number) => {
+  const visitedEdges = new Set<string>();
+  const chains: MedialChainEdge[] = [];
+  let nextChainId = 0;
+
+  const traceFrom = (start: number, firstNext: number, isLoop: boolean) => {
     const chainIds: number[] = [start, firstNext];
     visitedEdges.add(edgeKey(start, firstNext));
 
     let cur = firstNext;
     while (true) {
+      if (isLoop && cur === start) break;
       const nbrs = adjacency.get(cur) ?? [];
-      if (nbrs.length !== 2) break;
+      if (!isLoop && nbrs.length !== 2) break;
       const next = nbrs.find((n) => !visitedEdges.has(edgeKey(cur, n)));
       if (next === undefined) break;
       visitedEdges.add(edgeKey(cur, next));
@@ -384,7 +453,14 @@ function buildMedialChains(
       .map((id) => vertexMap.get(id))
       .filter((v): v is MedialVertex => v !== undefined);
     if (verts.length >= 2) {
-      chains.push(verts);
+      chains.push({
+        id: nextChainId++,
+        u: chainIds[0],
+        v: chainIds[chainIds.length - 1],
+        verts,
+        lengthMm: polylineLength2D(verts),
+        isClosedLoop: isLoop || chainIds[0] === chainIds[chainIds.length - 1],
+      });
     }
   };
 
@@ -393,7 +469,7 @@ function buildMedialChains(
     if (nbrs.length !== 2) {
       for (const next of nbrs) {
         if (!visitedEdges.has(edgeKey(node, next))) {
-          traceFrom(node, next);
+          traceFrom(node, next, false);
         }
       }
     }
@@ -403,21 +479,243 @@ function buildMedialChains(
   for (const [node, nbrs] of adjacency.entries()) {
     for (const next of nbrs) {
       if (!visitedEdges.has(edgeKey(node, next))) {
-        traceFrom(node, next);
+        traceFrom(node, next, true);
       }
     }
   }
 
-  return chains;
+  return { chains, degree };
+}
+
+/**
+ * Builds continuous stay-down medial-axis trails for a single Z-pass graph.
+ * Short leaf spurs (`<= MAX_STAYDOWN_SPUR_BACKTRACK_MM`, such as corner ramps) attached to
+ * a junction are folded inline as out-and-back sub-trails (`junction -> tip -> junction`)
+ * along the already-carved V-groove, and remaining edges are chained continuously through
+ * shared junctions via Eulerian-style greedy trail extension to minimize vertical retracts.
+ */
+function buildStayDownMedialTrails(
+  edges: Array<[number, number]>,
+  vertexMap: Map<number, MedialVertex>
+): MedialVertex[][] {
+  const { chains, degree } = buildCompressedMedialChains(edges, vertexMap);
+  if (chains.length === 0) return [];
+
+  // Identify short dead-end leaf spurs that can be folded out-and-back at their junction
+  const foldedSpursByJunction = new Map<number, MedialVertex[][]>();
+  const foldedChainIds = new Set<number>();
+
+  for (const ch of chains) {
+    if (ch.isClosedLoop || ch.lengthMm > MAX_STAYDOWN_SPUR_BACKTRACK_MM) continue;
+    const degU = degree.get(ch.u) ?? 0;
+    const degV = degree.get(ch.v) ?? 0;
+    if (degU === 1 && degV >= 3) {
+      // Orient junction (v) -> tip (u)
+      const outPath = ch.verts.slice().reverse();
+      if (!foldedSpursByJunction.has(ch.v)) foldedSpursByJunction.set(ch.v, []);
+      foldedSpursByJunction.get(ch.v)!.push(outPath);
+      foldedChainIds.add(ch.id);
+    } else if (degV === 1 && degU >= 3) {
+      // Orient junction (u) -> tip (v)
+      if (!foldedSpursByJunction.has(ch.u)) foldedSpursByJunction.set(ch.u, []);
+      foldedSpursByJunction.get(ch.u)!.push(ch.verts);
+      foldedChainIds.add(ch.id);
+    }
+  }
+
+  // Build adjacency over remaining (non-folded) chains
+  const remaining = chains.filter((ch) => !foldedChainIds.has(ch.id));
+  const incident = new Map<number, MedialChainEdge[]>();
+  const addIncident = (node: number, ch: MedialChainEdge) => {
+    if (!incident.has(node)) incident.set(node, []);
+    incident.get(node)!.push(ch);
+  };
+  for (const ch of remaining) {
+    addIncident(ch.u, ch);
+    if (ch.v !== ch.u) addIncident(ch.v, ch);
+  }
+
+  const usedChain = new Set<number>();
+  const visitedSpurJunction = new Set<number>();
+  const trails: MedialVertex[][] = [];
+
+  const appendJunctionSpurs = (node: number, trail: MedialVertex[]) => {
+    if (visitedSpurJunction.has(node)) return;
+    visitedSpurJunction.add(node);
+    const spurs = foldedSpursByJunction.get(node);
+    if (!spurs) return;
+    for (const spur of spurs) {
+      // Walk junction -> tip (skip duplicate junction vertex at index 0)
+      for (let i = 1; i < spur.length; i++) {
+        trail.push(spur[i]);
+      }
+      // Walk tip -> junction back along the freshly carved groove
+      for (let i = spur.length - 2; i >= 0; i--) {
+        trail.push(spur[i]);
+      }
+    }
+  };
+
+  const traceTrail = (startNode: number) => {
+    const startChoices = (incident.get(startNode) ?? []).filter((c) => !usedChain.has(c.id));
+    if (startChoices.length === 0) return;
+
+    const first = startChoices[0];
+    usedChain.add(first.id);
+    const forward = first.u === startNode;
+    const firstVerts = forward ? first.verts : first.verts.slice().reverse();
+    const trail: MedialVertex[] = [firstVerts[0]];
+    appendJunctionSpurs(startNode, trail);
+    for (let i = 1; i < firstVerts.length; i++) {
+      trail.push(firstVerts[i]);
+    }
+    let curNode = forward ? first.v : first.u;
+    appendJunctionSpurs(curNode, trail);
+
+    while (true) {
+      const nextChoices = (incident.get(curNode) ?? []).filter((c) => !usedChain.has(c.id));
+      if (nextChoices.length === 0) break;
+
+      // Prefer continuing along the smoothest direction (smallest turning angle)
+      const prevPt = trail.length >= 2 ? trail[trail.length - 2] : null;
+      const curPt = trail[trail.length - 1];
+      let chosen = nextChoices[0];
+      if (prevPt && nextChoices.length > 1) {
+        const dx0 = curPt.x - prevPt.x;
+        const dy0 = curPt.y - prevPt.y;
+        const l0 = Math.hypot(dx0, dy0);
+        if (l0 > 1e-9) {
+          let bestDot = -Infinity;
+          for (const cand of nextChoices) {
+            const candVerts = cand.u === curNode ? cand.verts : cand.verts.slice().reverse();
+            const nextPt = candVerts[1];
+            const dx1 = nextPt.x - curPt.x;
+            const dy1 = nextPt.y - curPt.y;
+            const l1 = Math.hypot(dx1, dy1);
+            const dot = l1 > 1e-9 ? (dx0 * dx1 + dy0 * dy1) / (l0 * l1) : -1;
+            if (dot > bestDot) {
+              bestDot = dot;
+              chosen = cand;
+            }
+          }
+        }
+      }
+
+      usedChain.add(chosen.id);
+      const isFwd = chosen.u === curNode;
+      const verts = isFwd ? chosen.verts : chosen.verts.slice().reverse();
+      for (let i = 1; i < verts.length; i++) {
+        trail.push(verts[i]);
+      }
+      curNode = isFwd ? chosen.v : chosen.u;
+      appendJunctionSpurs(curNode, trail);
+    }
+
+    if (trail.length >= 2) {
+      trails.push(trail);
+    }
+  };
+
+  // Start from odd-degree vertices in the remaining graph (optimal Eulerian trail count)
+  const remainingDegree = (node: number): number => {
+    let count = 0;
+    for (const ch of incident.get(node) ?? []) {
+      if (!usedChain.has(ch.id)) count += ch.u === ch.v ? 2 : 1;
+    }
+    return count;
+  };
+
+  for (const node of incident.keys()) {
+    while (remainingDegree(node) % 2 === 1) {
+      traceTrail(node);
+    }
+  }
+
+  // Trace remaining even-degree components and closed loops
+  for (const node of incident.keys()) {
+    while (remainingDegree(node) > 0) {
+      traceTrail(node);
+    }
+  }
+
+  // Fallback: emit any folded spurs whose junction had no remaining edges (star-shaped component)
+  for (const [jNode, spurs] of foldedSpursByJunction.entries()) {
+    if (visitedSpurJunction.has(jNode) || spurs.length === 0) continue;
+    visitedSpurJunction.add(jNode);
+    const trail: MedialVertex[] = [spurs[0][0]];
+    for (const spur of spurs) {
+      for (let i = 1; i < spur.length; i++) trail.push(spur[i]);
+      for (let i = spur.length - 2; i >= 0; i--) trail.push(spur[i]);
+    }
+    if (trail.length >= 2) trails.push(trail);
+  }
+
+  return trails;
+}
+
+/**
+ * Splits a medial chain into monotonic shallow-to-deep sub-chains so corner ramps
+ * (`maxRadiusFilterMm` mode) enter shallow and ramp continuously deeper without breaking
+ * continuity on every individual Voronoi segment.
+ */
+function orientMonotonicShallowToDeep(
+  chain: MedialVertex[],
+  passFloorZ: number
+): MedialVertex[][] {
+  if (chain.length < 2) return [];
+  const zOf = (v: MedialVertex) => Math.max(passFloorZ, v.zTarget);
+
+  // Find global deepest vertex index to split V-shaped (shallow -> deep -> shallow) ramps
+  let deepestIdx = 0;
+  let deepestZ = zOf(chain[0]);
+  for (let i = 1; i < chain.length; i++) {
+    const z = zOf(chain[i]);
+    if (z < deepestZ) {
+      deepestZ = z;
+      deepestIdx = i;
+    }
+  }
+
+  const parts: MedialVertex[][] = [];
+  if (deepestIdx > 0 && deepestIdx < chain.length - 1) {
+    const left = chain.slice(0, deepestIdx + 1);
+    const right = chain.slice(deepestIdx).reverse();
+    if (left.length >= 2) parts.push(left);
+    if (right.length >= 2) parts.push(right);
+  } else if (zOf(chain[0]) < zOf(chain[chain.length - 1])) {
+    parts.push(chain.slice().reverse());
+  } else {
+    parts.push(chain);
+  }
+  return parts;
 }
 
 /**
  * Extracts pruned interior medial-axis V-carve segments (multi-pass stepped down)
  * for normalized Clipper2 `paths64` polygons.
  *
+ * Uses object-angle Voronoi pruning (`>= 28°`) to suppress smooth-curve discretization
+ * spurs while preserving true sharp corners, and stay-down trail chaining (with inline
+ * out-and-back corner spur traversal) to minimize vertical Z retracts and plunges.
+ *
  * When `maxRadiusFilterMm` is provided, only medial-axis edges touching regions
  * narrower than `maxRadiusFilterMm` (sharp corners and thin strokes) are emitted,
- * with every ramp segment oriented shallow-to-deep (`z1 >= z2`).
+ * with monotonic ramp chains oriented shallow-to-deep (`z1 >= z2`).
+ *
+ * When `excludeInsidePolygons` is provided, medial-axis edges lying strictly inside those
+ * already-cleared flat regions are omitted so the V-bit never air-cuts cleared pockets.
+ *
+ * @param paths64 Normalized Clipper2 contours (scaled by `1000` units/mm).
+ * @param angleDeg Included V-bit angle in degrees (`deg`).
+ * @param tipDiameterMm Flat V-bit tip diameter in millimeters (`mm`).
+ * @param maxDepthMm Maximum cutting depth magnitude in millimeters (`mm`, positive).
+ * @param stepdownMm Maximum Z stepdown per pass in millimeters (`mm`).
+ * @param feedRateMmMin Horizontal/3D cutting feed rate in `mm/min`.
+ * @param sampleStepMm Boundary discretization step in millimeters (`mm`, default `0.25`).
+ * @param maxRadiusFilterMm Optional maximum clearance radius (`mm`) for corner/thin-stroke filtering.
+ * @param excludeInsidePolygons Optional already-cleared polygons (`mm`) to exclude interior medial edges.
+ * @param startCursor Optional initial `(x, y)` tool position in millimeters (`mm`) for path ordering.
+ * @returns Ordered 3D `MOVE_FEED` toolpath segments in millimeters (`mm`, `Z <= 0.0`).
  */
 export function extractMedialAxisFromPaths(
   paths64: Paths64,
@@ -427,7 +725,9 @@ export function extractMedialAxisFromPaths(
   stepdownMm: number,
   feedRateMmMin: number,
   sampleStepMm = DEFAULT_SAMPLE_STEP_MM,
-  maxRadiusFilterMm?: number
+  maxRadiusFilterMm?: number,
+  excludeInsidePolygons?: Point2D[][],
+  startCursor?: MutableCursor2D
 ): ToolpathSegment[] {
   const polygons: Point2D[][] = paths64
     .filter((p) => p.length >= 3)
@@ -482,6 +782,17 @@ export function extractMedialAxisFromPaths(
     validVertices.set(t, { x: cx, y: cy, radiusMm, zTarget });
   }
 
+  const hasExcludePolys = Boolean(excludeInsidePolygons && excludeInsidePolygons.length > 0);
+  const excludedVertexCache = new Map<number, boolean>();
+  const isVertexExcluded = (id: number, v: MedialVertex): boolean => {
+    if (!hasExcludePolys || !excludeInsidePolygons) return false;
+    const cached = excludedVertexCache.get(id);
+    if (cached !== undefined) return cached;
+    const inside = isPointInsidePolygons(v.x, v.y, excludeInsidePolygons);
+    excludedVertexCache.set(id, inside);
+    return inside;
+  };
+
   const medialEdges: Array<[number, number]> = [];
   for (let e = 0; e < halfedges.length; e++) {
     const opp = halfedges[e];
@@ -504,86 +815,100 @@ export function extractMedialAxisFromPaths(
     const siteA = sites[triangles[e]];
     const siteB = sites[triangles[opp]];
     if (shareSameBoundaryEdge(siteA, siteB)) continue;
+    if (isSpuriousSmoothCurveBisector(v1, v2, siteA, siteB)) continue;
 
     const midX = 0.5 * (v1.x + v2.x);
     const midY = 0.5 * (v1.y + v2.y);
     if (!isPointInsidePolygons(midX, midY, polygons)) continue;
+
+    if (
+      hasExcludePolys &&
+      excludeInsidePolygons &&
+      isVertexExcluded(t1, v1) &&
+      isVertexExcluded(t2, v2) &&
+      isPointInsidePolygons(midX, midY, excludeInsidePolygons)
+    ) {
+      continue;
+    }
 
     if (Math.hypot(v2.x - v1.x, v2.y - v1.y) < 1e-5) continue;
 
     medialEdges.push([t1, t2]);
   }
 
-  const chains = buildMedialChains(medialEdges, validVertices);
-  const segments: ToolpathSegment[] = [];
+  if (medialEdges.length === 0) return [];
 
   let deepestZ = 0;
-  for (const chain of chains) {
-    for (const v of chain) {
-      if (v.zTarget < deepestZ) deepestZ = v.zTarget;
-    }
+  for (const [t1, t2] of medialEdges) {
+    const v1 = validVertices.get(t1);
+    const v2 = validVertices.get(t2);
+    if (v1 && v1.zTarget < deepestZ) deepestZ = v1.zTarget;
+    if (v2 && v2.zTarget < deepestZ) deepestZ = v2.zTarget;
   }
 
-  if (chains.length === 0 || deepestZ >= -1e-4) {
-    return segments;
+  if (deepestZ >= -1e-4) {
+    return [];
   }
 
+  const segments: ToolpathSegment[] = [];
   const stepdown = Math.max(0.2, stepdownMm);
   const passes = Math.max(1, Math.ceil(Math.abs(deepestZ) / stepdown));
-  const cursor: MutableCursor2D = { x: chains[0][0].x, y: chains[0][0].y };
+  const firstVert = validVertices.get(medialEdges[0][0])!;
+  const cursor: MutableCursor2D = startCursor
+    ? { x: startCursor.x, y: startCursor.y }
+    : { x: firstVert.x, y: firstVert.y };
   const allowChainReverse = maxRadiusFilterMm === undefined;
 
   for (let pass = 1; pass <= passes; pass++) {
     const prevFloorZ = pass === 1 ? 0 : Math.max(-maxDepthMm, -(pass - 1) * stepdown);
     const passFloorZ = Math.max(-maxDepthMm, -pass * stepdown);
 
-    const activeChains = chains.filter((chain) => {
-      for (let i = 0; i < chain.length - 1; i++) {
-        const a = chain[i];
-        const b = chain[i + 1];
-        if (pass > 1 && Math.min(a.zTarget, b.zTarget) >= prevFloorZ - 1e-4) {
-          continue;
-        }
-        const z1 = Math.max(passFloorZ, a.zTarget);
-        const z2 = Math.max(passFloorZ, b.zTarget);
-        if (z1 < -1e-5 || z2 < -1e-5) return true;
+    // Filter active edges for this Z pass BEFORE chaining so multi-pass splits stay contiguous
+    const passEdges: Array<[number, number]> = [];
+    for (const [t1, t2] of medialEdges) {
+      const a = validVertices.get(t1);
+      const b = validVertices.get(t2);
+      if (!a || !b) continue;
+      if (pass > 1 && Math.min(a.zTarget, b.zTarget) >= prevFloorZ - 1e-4) {
+        continue;
       }
-      return false;
-    });
+      const z1 = Math.max(passFloorZ, a.zTarget);
+      const z2 = Math.max(passFloorZ, b.zTarget);
+      if (z1 >= -1e-5 && z2 >= -1e-5) continue;
+      passEdges.push([t1, t2]);
+    }
 
-    const orderedChains = orderOpenChainsNearestNeighbor(
-      activeChains,
-      (chain) => ({
-        start: { x: chain[0].x, y: chain[0].y },
-        end: { x: chain[chain.length - 1].x, y: chain[chain.length - 1].y },
+    if (passEdges.length === 0) continue;
+
+    let passTrails: MedialVertex[][];
+    if (allowChainReverse) {
+      passTrails = buildStayDownMedialTrails(passEdges, validVertices);
+    } else {
+      const { chains } = buildCompressedMedialChains(passEdges, validVertices);
+      passTrails = [];
+      for (const ch of chains) {
+        passTrails.push(...orientMonotonicShallowToDeep(ch.verts, passFloorZ));
+      }
+    }
+
+    const orderedTrails = orderOpenChainsNearestNeighbor(
+      passTrails,
+      (trail) => ({
+        start: { x: trail[0].x, y: trail[0].y },
+        end: { x: trail[trail.length - 1].x, y: trail[trail.length - 1].y },
       }),
       cursor,
       allowChainReverse
     );
 
-    for (const { item: rawChain, reversed } of orderedChains) {
-      const chain = reversed ? rawChain.slice().reverse() : rawChain;
-      for (let i = 0; i < chain.length - 1; i++) {
-        let a = chain[i];
-        let b = chain[i + 1];
-
-        if (pass > 1 && Math.min(a.zTarget, b.zTarget) >= prevFloorZ - 1e-4) {
-          continue;
-        }
-
-        let z1 = Math.max(passFloorZ, a.zTarget);
-        let z2 = Math.max(passFloorZ, b.zTarget);
+    for (const { item: rawTrail, reversed } of orderedTrails) {
+      const trail = reversed ? rawTrail.slice().reverse() : rawTrail;
+      for (let i = 0; i < trail.length - 1; i++) {
+        const a = trail[i];
+        const b = trail[i + 1];
+        const z1 = Math.max(passFloorZ, a.zTarget);
+        const z2 = Math.max(passFloorZ, b.zTarget);
         if (z1 >= -1e-5 && z2 >= -1e-5) continue;
-
-        // When filtering corner/thin-stroke ramps, orient shallow -> deep (z1 >= z2)
-        if (maxRadiusFilterMm !== undefined && z1 < z2) {
-          const tmpV = a;
-          a = b;
-          b = tmpV;
-          const tmpZ = z1;
-          z1 = z2;
-          z2 = tmpZ;
-        }
 
         segments.push({
           type: MOVE_FEED,
@@ -631,35 +956,12 @@ export function solveVCarveTwoBit(
   const tanHalf = Math.tan(halfAngleRad);
   const rMaxMm = maxDepthMm * tanHalf + tipDiameterMm / 2;
 
-  const vbitSegments: ToolpathSegment[] =
-    paths64.length > 0
-      ? extractMedialAxisFromPaths(
-          paths64,
-          angleDeg,
-          tipDiameterMm,
-          maxDepthMm,
-          stepdownMm,
-          job.tool.feedRateMmMin,
-          sampleStepMm
-        )
-      : [];
-
-  // Direct centerline scoring for open single-stroke contours (e.g. .cxf / Hershey stick fonts)
-  if (openContours.length > 0) {
-    const { offsetX, offsetY } = getWorkOriginOffsetMm(
-      job.stockWidthMm,
-      job.stockHeightMm,
-      job.origin ?? 'bottom_left'
-    );
-    emitOpenCenterlineScoring(
-      openContours,
-      maxDepthMm,
-      stepdownMm,
-      job.tool.feedRateMmMin,
-      vbitSegments,
-      { x: offsetX, y: offsetY }
-    );
-  }
+  const { offsetX, offsetY } = getWorkOriginOffsetMm(
+    job.stockWidthMm,
+    job.stockHeightMm,
+    job.origin ?? 'bottom_left'
+  );
+  const originCursor: MutableCursor2D = { x: offsetX, y: offsetY };
 
   const clearanceSegments: ToolpathSegment[] = [];
   const arcTol = ARC_TOLERANCE_MM * CLIPPER_SCALE;
@@ -675,11 +977,15 @@ export function solveVCarveTwoBit(
         )
       : [];
 
-  if (flatRegion.length > 0) {
-    const cleanupDir: CleanupPassDirection = job.cleanupDirection ?? 'concentric';
-    const clearBit = clearanceTool ?? job.clearanceTool;
-    const useSeparateFlatBit = Boolean(clearBit && clearBit.id !== job.tool.id);
+  const cleanupDir: CleanupPassDirection = job.cleanupDirection ?? 'concentric';
+  const clearBit = clearanceTool ?? job.clearanceTool;
+  const useSeparateFlatBit = Boolean(clearBit && clearBit.id !== job.tool.id);
 
+  let flatCleared: Paths64 = [];
+  let vbitRestFloor: Paths64 = [];
+  let flatClearedFallbackSingleBit = false;
+
+  if (flatRegion.length > 0) {
     if (useSeparateFlatBit && clearBit) {
       const flatR = clearBit.diameterMm / 2;
       const flatCenters = inflatePaths(
@@ -703,7 +1009,7 @@ export function solveVCarveTwoBit(
         );
 
         // V-bit rest cleanup for any flat-floor corners unreachable by the larger flat end mill
-        const flatCleared = inflatePaths(
+        flatCleared = inflatePaths(
           flatCenters,
           Math.max(0, flatR - 0.15) * CLIPPER_SCALE,
           JoinType.Round,
@@ -711,30 +1017,86 @@ export function solveVCarveTwoBit(
           MITER_LIMIT,
           arcTol
         );
-        const vbitRestFloor = difference(flatRegion, flatCleared, FillRule.EvenOdd);
-        if (vbitRestFloor.length > 0) {
-          emitFlatClearingMultiPass(
-            vbitRestFloor,
-            maxDepthMm,
-            job.tool,
-            cleanupDir,
-            JoinType.Miter,
-            vbitSegments,
-            { scale: CLIPPER_SCALE }
-          );
-        }
+        vbitRestFloor = difference(flatRegion, flatCleared, FillRule.EvenOdd);
+      } else {
+        flatClearedFallbackSingleBit = true;
       }
     } else {
-      emitFlatClearingMultiPass(
-        flatRegion,
-        maxDepthMm,
-        job.tool,
-        cleanupDir,
-        JoinType.Miter,
-        vbitSegments,
-        { scale: CLIPPER_SCALE }
-      );
+      flatClearedFallbackSingleBit = true;
     }
+  }
+
+  // Exclude medial-axis air-cutting strictly inside regions already cleared to -maxDepthMm:
+  // - In two-bit mode: inside `flatCleared` (cleared by the flat end mill; V-bit rest floor traces flatRegion walls)
+  // - In single-bit mode: inside slightly inset `flatRegion` (cleared completely by V-bit flat clearing below)
+  let medialExcludePolys: Point2D[][] | undefined;
+  const excludePaths =
+    flatCleared.length > 0
+      ? flatCleared
+      : flatClearedFallbackSingleBit && flatRegion.length > 0
+        ? inflatePaths(
+            flatRegion,
+            -0.25 * CLIPPER_SCALE,
+            JoinType.Miter,
+            EndType.Polygon,
+            MITER_LIMIT,
+            arcTol
+          )
+        : [];
+  if (excludePaths.length > 0) {
+    medialExcludePolys = excludePaths
+      .filter((p) => p.length >= 3)
+      .map((path) => path.map((pt) => ({ x: pt.x / CLIPPER_SCALE, y: pt.y / CLIPPER_SCALE })));
+  }
+
+  const vbitSegments: ToolpathSegment[] =
+    paths64.length > 0
+      ? extractMedialAxisFromPaths(
+          paths64,
+          angleDeg,
+          tipDiameterMm,
+          maxDepthMm,
+          stepdownMm,
+          job.tool.feedRateMmMin,
+          sampleStepMm,
+          undefined,
+          medialExcludePolys,
+          originCursor
+        )
+      : [];
+
+  // Direct centerline scoring for open single-stroke contours (e.g. .cxf / Hershey stick fonts)
+  if (openContours.length > 0) {
+    emitOpenCenterlineScoring(
+      openContours,
+      maxDepthMm,
+      stepdownMm,
+      job.tool.feedRateMmMin,
+      vbitSegments,
+      originCursor
+    );
+  }
+
+  if (vbitRestFloor.length > 0) {
+    emitFlatClearingMultiPass(
+      vbitRestFloor,
+      maxDepthMm,
+      job.tool,
+      cleanupDir,
+      JoinType.Miter,
+      vbitSegments,
+      { scale: CLIPPER_SCALE, skipThinScanlines: true }
+    );
+  } else if (flatClearedFallbackSingleBit && flatRegion.length > 0) {
+    emitFlatClearingMultiPass(
+      flatRegion,
+      maxDepthMm,
+      job.tool,
+      cleanupDir,
+      JoinType.Miter,
+      vbitSegments,
+      { scale: CLIPPER_SCALE }
+    );
   }
 
   return { clearanceSegments, vbitSegments };

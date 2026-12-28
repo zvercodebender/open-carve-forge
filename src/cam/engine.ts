@@ -44,10 +44,14 @@ function dispatchSolver(job: JobConfig): ToolpathSegment[] {
   return fitArcsToSegments(raw, job.arcFitting);
 }
 
+/** Safe height above top-of-stock (`Z = 0.0`, in `mm`) where two-stage rapid plunges switch to controlled feed plunge. */
+const PLUNGE_CLEARANCE_MM = 0.5;
+
 /**
  * Inserts explicit safe-Z rapid retracts, lateral rapids at `safeZMm`, and
- * controlled feed plunges between disconnected cutting moves so both 3D preview
- * (`MOVE_RAPID` dashed orange lines) and GRBL emission share exact transitions.
+ * two-stage plunges (vertical `G0` rapid to `Z >= +0.5 mm` clearance height, then
+ * controlled `G1` feed plunge into material) between disconnected cutting moves so both
+ * 3D preview (`MOVE_RAPID` dashed orange lines) and GRBL emission share exact transitions.
  */
 function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): ToolpathSegment[] {
   if (rawSegments.length === 0) return [];
@@ -102,6 +106,21 @@ function withSafeTransitions(job: JobConfig, rawSegments: ToolpathSegment[]): To
 
       if (Math.abs(seg.z1 - curZ) > 1e-4) {
         if (seg.z1 < curZ) {
+          // Two-stage plunge: rapid strictly vertically to +0.5 mm above stock before slow plunge feed
+          const plungeClearZ = Math.min(safeZ, Math.max(0, seg.z1) + PLUNGE_CLEARANCE_MM);
+          if (curZ > plungeClearZ + 1e-4 && seg.z1 < plungeClearZ - 1e-4) {
+            out.push({
+              type: MOVE_RAPID,
+              x1: curX,
+              y1: curY,
+              z1: curZ,
+              x2: seg.x1,
+              y2: seg.y1,
+              z2: plungeClearZ,
+              feedRate: post.rapidRateZMmMin,
+            });
+            curZ = plungeClearZ;
+          }
           out.push({
             type: MOVE_FEED,
             x1: curX,
