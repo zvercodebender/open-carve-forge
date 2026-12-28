@@ -236,6 +236,50 @@ export interface ArcFittingParams {
   maxRadiusMm?: number;
 }
 
+/**
+ * Configuration for symmetric two-sided stock flip alignment pin / dowel holes and
+ * automatic bottom-side contour mirroring. All linear dimensions are in millimeters (`mm`).
+ */
+export interface TwoSidedFlipParams {
+  /** Enable two-sided job flip mode. */
+  enabled: boolean;
+  /** Flip axis across stock center: `'x'` = left-right book flip (`X = W/2`), `'y'` = top-bottom flip (`Y = H/2`). */
+  flipAxis: 'x' | 'y';
+  /** Active machining side; `'bottom'` automatically mirrors contours across `flipAxis`. */
+  activeSide: 'top' | 'bottom';
+  /** Emit a dedicated alignment dowel-pin drilling/boring `.nc` step file. */
+  includeAlignmentPins: boolean;
+  /** Number of mirror-symmetric registration pins (`2`, `3` asymmetric-along-axis, or `4` corners). */
+  pinCount: 2 | 3 | 4;
+  /** Alignment dowel diameter in millimeters (`mm`, e.g., `6.35` for 1/4" dowel). */
+  pinDiameterMm: number;
+  /** Alignment pin hole depth below `Z = 0.0` in millimeters (`mm`, positive magnitude). */
+  pinDepthMm: number;
+  /** Distance from stock outer edges to alignment pin centers in millimeters (`mm`). */
+  pinInsetMm: number;
+}
+
+/**
+ * Configuration for splitting oversized jobs into indexed XY tiles for carving boards
+ * larger than the CNC router bed (e.g., FoxAlien Masuter 3S). All dimensions in `mm`.
+ */
+export interface JobTilingParams {
+  /** Enable XY job tiling export. */
+  enabled: boolean;
+  /** Usable tile span along X in millimeters (`mm`, e.g., `300`). */
+  tileWidthMm: number;
+  /** Usable tile span along Y in millimeters (`mm`, e.g., `300`). */
+  tileHeightMm: number;
+  /** Seam overlap across adjacent tile boundaries in millimeters (`mm`, default `5.0`). */
+  overlapMm: number;
+  /**
+   * Coordinate zero convention for exported tile `.nc` files:
+   * - `'per_tile'`: Shifts each tile so `(0, 0)` is the tile's bottom-left fence index (slide board by `tileWidthMm`/`tileHeightMm`).
+   * - `'stock'`: Preserves global stock coordinates using `job.origin`.
+   */
+  originMode: 'per_tile' | 'stock';
+}
+
 export interface JobConfig {
   stockWidthMm: number;
   stockHeightMm: number;
@@ -268,6 +312,10 @@ export interface JobConfig {
   helicalEntry?: boolean;
   /** Optional GRBL 1.1+ post-processor customization (preamble/postamble, dwell, coolant, per-axis rapids) */
   postProcessor?: PostProcessorConfig;
+  /** Optional two-sided job flip configuration (alignment dowel pins + bottom-side mirroring) */
+  twoSidedFlip?: TwoSidedFlipParams;
+  /** Optional XY job tiling configuration for boards larger than the CNC bed */
+  tiling?: JobTilingParams;
   contours: Contour2D[];
 }
 

@@ -85,7 +85,7 @@ flowchart LR
 
   subgraph Worker["Web Worker (workers/cam.worker.ts)"]
     Importers["cam/importers/* (SVG, DXF, TTF/CXF, Bitmap, 16-Bit PNG/TIFF + inflate.ts)"]
-    Engine["cam/engine.ts + templates.ts + cad.ts"]
+    Engine["cam/engine.ts + templates.ts + cad.ts + tiling.ts"]
     Solvers["cam/solvers/* (V-Carve, Inlay, Pocket/Profile, Relief) + clearing.ts + optimize.ts"]
     Arcs["cam/arcs.ts (G2/G3 Arc Fitting & Tessellation)"]
     Sim["cam/simulation.ts (3D Carved Stock Heightfield)"]

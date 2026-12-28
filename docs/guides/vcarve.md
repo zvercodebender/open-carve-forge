@@ -126,6 +126,44 @@ G1 Z-2.000 F400   ; Controlled plunge feed into hardwood
 
 ---
 
+## Optimizing V-Carving for Complex Shapes, Intricate Logos & Detailed Text
+
+Intricate crests, ornate serifs, script fonts, and multi-island logos pack dozens of tight radii and fine strokes into a small area. Use these guidelines to get crisp, fast, chipout-free cuts without overloading your router or turning the preview into a cloud of unnecessary plunges:
+
+### 1. Match V-Bit Angle & Flat Tip Width to Feature Size
+
+| Typical Minimum Feature Width | Recommended V-Bit | Why It Works |
+| --- | --- | --- |
+| **`0.6 – 2.5 mm`** *(small captions, fine serifs, intricate filigree)* | **`30° V-Bit (0.1 mm tip)`** | Carves deep enough to stay crisp and readable (`1.0 mm` stroke reaches `~1.7 mm` deep) without requiring oversized spacing between adjacent letters. |
+| **`2.5 – 10 mm`** *(standard sign lettering, crests, emblems)* | **`60° V-Bit (0.1 mm tip)`** | Best all-around balance of bevel strength, readability, and speed (`3.5 mm` stroke reaches `~3.0 mm` deep). |
+| **`> 10 mm`** *(bold headlines, shallow plaques, wide graphics)* | **`60° V-Bit` + Flat Clearance Bit** (or `90° V-Bit`) | Keeps **Max Depth** shallow (`3–4 mm`) while the flat end mill clears wide interiors rapidly and the V-bit finishes only the beveled walls and sharp corners. |
+
+> **Rule of Thumb:** Any feature narrower than your bit's **Tip Dia** (`d_tip`, default `0.1 mm`) cannot be cut below `Z = 0.0`. For ultra-fine filigree or tiny script text, keep a sharp `0.1 mm` tip bit and scale the artwork up slightly if thin serifs disappear in the 3D preview.
+
+### 2. Clean Up Dense Vectors Before Solving
+
+- **Bitmap Traces (`PNG`/`JPG`):** High-detail logos often contain single-pixel specks and jagged staircases that spawn tiny isolated islands. In **Bitmap Trace**, raise **Despeckle Min Area** (`9–20 px`), keep **Smoothing Iterations** at `2–3`, and use **Simplify Tolerance** `0.15–0.25 mm` so OpenCarveForge's object-angle Voronoi pruning (`>= 28°`) produces smooth, continuous chains.
+- **SVG & DXF Artwork:** Remove duplicate overlapping paths in your vector editor when possible and keep **G2/G3 Arcs** enabled in **Stock & Machine** to condense curved logo segments into smooth circular arcs.
+- **Large Perimeter Designs:** OpenCarveForge automatically caps boundary Voronoi sampling at `16,000` sites so dense multi-hundred-contour logos remain responsive inside the Web Worker without freezing the UI.
+
+### 3. Split Mixed-Scale Logos into Two Operations (Layers + Multi-Op Stack)
+
+When a single plaque mixes a **large bold emblem** with **tiny 8 mm subtext**, carving everything with one bit forces a compromise:
+1. Move the large emblem onto one layer (e.g., `Main Logo`) and the fine text onto a second layer (e.g., `Fine Text`) in the **Layers** panel.
+2. In **Operations & Contour Assignment**, create two V-Carve steps (or save the workflow in the **Template Library**):
+   - **Op 1 (`Main Logo`):** `60° V-Bit` (+ optional `1/4"` or `1/16"` Flat Clearance Bit), `Max Depth = 4.0 mm`.
+   - **Op 2 (`Fine Text`):** `30° V-Bit`, `Max Depth = 2.0 mm`, shallow `Stepdown = 1.0 mm`.
+3. Export as **`Separate .nc`** files so you can swap bits and re-zero `Z = 0.0` cleanly between coarse and fine passes in CNCjs.
+
+### 4. Prevent Ridge Chipout in Detailed Hardwood Carvings
+
+- **Cap Max Depth on Tight Layouts:** If adjacent strokes sit only `1–2 mm` apart, capping **Max Depth** (`1.5–2.5 mm`) prevents wide V-walls from undercutting fragile wood islands between letters (`e`, `a`, `g`, `R`).
+- **Use Shallow Stepdowns & Grain-Aligned Cleanup:** Drop **Stepdown** to `0.8–1.2 mm` in brittle or open-grain hardwoods (oak, ash, walnut) and choose **Linear X** (aligned with the wood grain) when clearing flat pockets around intricate raised text.
+- **Pre-Seal Before Carving:** Applying a thin coat of shellac or sanding sealer before machining locks surface wood fibers together and keeps tiny acute logo points from chipping off during corner ramps.
+- **Verify Before Cutting:** Review the **Pre-Flight Safety Checklist** (deepest `Z`, per-tool time, depth-clamping alerts) and inspect the **3D Preview** with **Rapids (G0)** enabled to confirm clean stay-down transitions across small features before exporting `.nc`.
+
+---
+
 ## Shop & Hardwood Tips
 
 - **Surface your board flat first:** Because V-carve stroke width changes directly with Z depth ($\Delta w = 2 \Delta z \tan(\theta / 2)$), even a `0.5 mm` bow in your board visibly widens or narrows fine lettering.

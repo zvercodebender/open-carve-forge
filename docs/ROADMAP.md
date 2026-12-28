@@ -56,15 +56,15 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Visual two-pane modal editor (`Library` / `Save` in `Operations & Contour Assignment`) to create, capture from active stacks, duplicate built-ins, reorder/edit mode-scoped steps (`mm`/`in`), delete custom templates, and import/export strictly validated `.ocf-template.json` files.
 - [x] **Toolpath Playback / Animated Bit Preview & 3D Camera Presets (`src/components/Viewport3D.tsx`, `src/utils/toolpathPlayback.ts`)**
   - Play/pause timeline scrubber in `Viewport3D` animating a 3D spinning bit (`V-Bit`, `Tapered Ball Nose`, `End Mill`) directly along worker-transferred `Float32Array`/`Uint8Array` buffers with speed multipliers (`0.5×`–`10×`), live move-type (`G0`/`G1`/`G2/G3`) & `Z` depth (`mm`/`in`) readout, and quick camera preset buttons (`Top`, `Front`, `Side`, `Iso`, `Fit Stock`).
+- [x] **Two-Sided Job Flip & XY Job Tiling (`src/cam/tiling.ts`, `src/cam/engine.ts`, `src/cam/project.ts`, `src/App.tsx`)**
+  - Generates mirror-symmetric 2-, 3- (asymmetric-along-axis), or 4-pin alignment dowel hole `.nc` steps (peck-drilled for exact bit diameter or helically bored with `G2` arcs for larger dowels) and automatically mirrors bottom-side contours across the configured `X` or `Y` flip axis.
+  - Splits oversized toolpaths across an indexed XY tile grid (`R1C1`, `R1C2`, ...) using exact Liang-Barsky clipping with 3D Z interpolation, configurable seam overlap, and per-tile fence-slide or global stock origins, persisted across IndexedDB & `.ocf`.
 
 ---
 
 ## Remaining Features
 
 ### 1. Planned Roadmap Items
-- [ ] **Two-Sided Job Flip & XY Job Tiling** ([#2](https://github.com/zvercodebender/open-carve-forge/issues/2))
-  - Generate symmetric alignment pin / dowel holes for accurate two-sided stock flips.
-  - Split oversized toolpaths into indexed XY tiles for carving boards larger than the CNC bed (e.g., FoxAlien Masuter 3S).
 - [ ] **Worker Progress & Cancellation** ([#4](https://github.com/zvercodebender/open-carve-forge/issues/4))
   - Stream progress percentage updates during heavy 3D relief or dense-SVG calculations and support cancelling/restarting in-flight worker jobs.
 
