@@ -77,7 +77,7 @@ flowchart LR
     App["App.tsx / Mode-Scoped Sidebar + utils/units.ts"]
     Store["store/projectStore.ts"]
     Persist["store/indexedDb.ts + cam/project.ts (.ocf) + utils/fileDialog.ts"]
-    Panels["Layers, Inlay Cross-Section, Bitmap Trace, 16-Bit & STL Panels"]
+    Panels["Layers, Template Library Editor, Inlay Cross-Section, Bitmap Trace, 16-Bit & STL Panels"]
     Canvas2D["Canvas2D.tsx (2D CAD & Holding Tabs)"]
     View3D["Viewport3D.tsx (R3F Carved Wood & Toolpath)"]
     Export["GRBL .nc Export & G-Code Inspector"]

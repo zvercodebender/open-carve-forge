@@ -49,7 +49,7 @@ Combine multiple carving, pocketing, and profile cutout steps on the same stock 
 
 - **Layer Organization & Visibility:** Group contours onto color-coded layers (`+ Layer`, `+ Frame`, `Move Sel`), hide layers to exclude them from both preview and toolpaths, or lock layers to protect geometry while arranging other parts.
 - **Single-Operation Subset Filtering:** Click **`Assign Selected (N)`** in Single Operation Mode to cut only selected contours while keeping other vectors visible and untouched on the stock.
-- **Multi-Operation Stacks & Templates:** Build custom multi-tool stacks (`+ Add Op`) or load a built-in template, bind each step to either specific contours (**`Assign Sel (N)`**) or a dynamic layer (**`Assign Layer`**), reorder cutting sequence, toggle individual steps on/off, and export either **Combined (`M0` tool-change pause)** or **Separate per-tool `.nc`** files for CNCjs.
+- **Multi-Operation Stacks & Template Library Editor:** Build custom multi-tool stacks (`+ Add Op`), open the visual **Multi-Op Template Library Editor** (`Library` / `Save`) to create, reorder, duplicate, delete, import, and export reusable `.ocf-template.json` templates, bind each step to either specific contours (**`Assign Sel (N)`**) or a dynamic layer (**`Assign Layer`**), reorder cutting sequence, toggle individual steps on/off, and export either **Combined (`M0` tool-change pause)** or **Separate per-tool `.nc`** files for CNCjs.
 
 ### Multi-Operation Stack (V-Carve Contour Subset + Cutout Layer with Tabs)
 ![OpenCarveForge Multi-Operation Stack with Per-Operation Contour and Layer Assignment](docs/screenshots/operations-multi-op-stack.png)

@@ -85,6 +85,11 @@ To machine different parts of a single board with different operations, depths, 
   - **`Template: Rough + Rest Pocket + Cutout`** — `1/4"` roughing pocket, `1/16"` corner rest-machining pass, and `1/4"` profile cutout with tabs.
   - **`Template: 3D Relief (1/4" Rough + 0.5mm TBN Finish)`** — Z-level roughing + `0.5 mm` tapered ball-nose finishing pass.
   - Selecting **`Single Operation Mode`** clears the multi-op stack and returns to single-operation controls.
+- **Create, Edit, Import & Export Custom Templates (`Library` / `Save`):**
+  - Click **`Library`** in the **Operations & Contour Assignment** header (or **`Save`** next to the template dropdown when a stack is active) to open the **Multi-Op Template Library Editor** (`src/components/TemplateLibraryModal.tsx`).
+  - **Create / Capture:** Start from scratch (**`New`**), capture your current multi-op stack (**`From Stack`** — automatically strips project-specific contour/tab IDs so the template reuses cleanly on future boards), or click **`Duplicate`** on any built-in preset to customize it without overwriting defaults.
+  - **Visual Step Editor:** Add, duplicate, reorder (`Up`/`Down`), enable/disable, or delete steps; pick **Operation Mode**, **Tool**, and **Max Depth** (in `mm` or `in`); and configure mode-specific options (**Flat/Rest Clearance Bit** & **Cleanup Direction** for V-carve/Inlay/Pocket, **Holding Tabs** for Profile, and **Raster Strategy / Roughing** for 3D Relief).
+  - **Share & Backup (`.ocf-template.json`):** Click **Export** to save any template with the native OS Save File dialog, or **Import** to load a shared template JSON (strictly validated for allowed operation modes and finite CNC bounds). Custom templates persist automatically across reloads via `localStorage` and `.ocf` project files.
 
 ### Assigning Contours vs. Assigning Layers per Operation
 
