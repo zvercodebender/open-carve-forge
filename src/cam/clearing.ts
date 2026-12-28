@@ -2,6 +2,7 @@ import {
   EndType,
   inflatePaths,
   JoinType,
+  Path64,
   Paths64,
 } from 'clipper2-ts';
 import {
@@ -381,16 +382,20 @@ function maybeEmitStayDownLink(
 ): void {
   if (!linkRegion || out.length === 0) return;
   const prev = out[out.length - 1];
-  if (Math.abs(prev.z2 - z) > 1e-4) return;
+  // Stay down at same Z, or glide horizontally at the already-cleared `prev.z2` level when
+  // stepping deeper into the same pocket (`z < prev.z2`) so `withSafeTransitions` plunges
+  // directly in place without retracting to safeZ.
+  if (prev.z2 < z - 1e-4) return;
+  const linkZ = Math.abs(prev.z2 - z) <= 1e-4 ? z : prev.z2;
   if (canLinkInsideRegion(prev.x2, prev.y2, nextX, nextY, linkRegion)) {
     out.push({
       type: MOVE_FEED,
       x1: prev.x2,
       y1: prev.y2,
-      z1: z,
+      z1: linkZ,
       x2: nextX,
       y2: nextY,
-      z2: z,
+      z2: linkZ,
       feedRate,
     });
   }
@@ -598,11 +603,18 @@ export function emitFlatClearingMultiPass(
   direction: CleanupPassDirection,
   joinType: JoinType,
   out: ToolpathSegment[],
-  options?: { skipOuterBoundary?: boolean; skipThinScanlines?: boolean; scale?: number }
+  options?: {
+    skipOuterBoundary?: boolean;
+    skipThinScanlines?: boolean;
+    scale?: number;
+    /** Optional predicate returning `true` for ring-0 perimeter paths to omit (e.g. already-cleared flat-bit holes). */
+    skipRing0Path?: (path: Path64) => boolean;
+  }
 ): void {
   if (region.length === 0 || targetDepthMm <= 0) return;
   const scale = options?.scale ?? 1000;
   const skipOuter = Boolean(options?.skipOuterBoundary);
+  const skipRing0Path = options?.skipRing0Path;
   const stepdown = Math.max(0.2, tool.stepdownMm);
   const stepover = Math.max(0.25, tool.diameterMm * Math.max(0.05, tool.stepoverRatio));
   const maxLinkDistMm = Math.max(stepover * 2.5, 4.0);
@@ -612,16 +624,17 @@ export function emitFlatClearingMultiPass(
       ? { x: out[out.length - 1].x2, y: out[out.length - 1].y2 }
       : { x: region[0][0].x / scale, y: region[0][0].y / scale };
 
+  const arcTol = ARC_TOLERANCE_MM * scale;
+  const subRegions = partitionPaths64IntoRegions(region, scale);
+  const orderedSubRegions = orderClosedLoopsNearestNeighbor(
+    subRegions,
+    (sub) => sub[0].map((pt) => ({ x: pt.x / scale, y: pt.y / scale })),
+    cursor,
+    true
+  );
+
   if (direction === 'concentric') {
-    const arcTol = ARC_TOLERANCE_MM * scale;
     const startK = skipOuter ? 1 : 0;
-    const subRegions = partitionPaths64IntoRegions(region, scale);
-    const orderedSubRegions = orderClosedLoopsNearestNeighbor(
-      subRegions,
-      (sub) => sub[0].map((pt) => ({ x: pt.x / scale, y: pt.y / scale })),
-      cursor,
-      true
-    );
 
     for (const { item: subRegion } of orderedSubRegions) {
       const subGeom = buildRegionGeometryMm(subRegion, scale, maxLinkDistMm);
@@ -629,7 +642,9 @@ export function emitFlatClearingMultiPass(
       for (let k = startK; k < MAX_OFFSET_RINGS; k++) {
         const ring =
           k === 0
-            ? subRegion
+            ? skipRing0Path
+              ? subRegion.filter((p) => !skipRing0Path(p))
+              : subRegion
             : inflatePaths(
                 subRegion,
                 -k * stepover * scale,
@@ -638,9 +653,15 @@ export function emitFlatClearingMultiPass(
                 MITER_LIMIT,
                 arcTol
               );
+        if (k === 0) {
+          if (ring.length > 0) rings.push(ring);
+          continue;
+        }
         if (ring.length === 0) break;
         rings.push(ring);
       }
+
+      if (rings.length === 0) continue;
 
       for (let pass = 1; pass <= passes; pass++) {
         const z = -Math.min(targetDepthMm, pass * stepdown);
@@ -655,38 +676,53 @@ export function emitFlatClearingMultiPass(
     return;
   }
 
-  const regionGeom = buildRegionGeometryMm(region, scale, maxLinkDistMm);
-  const scanTarget =
-    options?.skipThinScanlines && !skipOuter
-      ? inflatePaths(
-          region,
-          -THIN_RIBBON_INSET_MM * scale,
-          joinType,
-          EndType.Polygon,
-          MITER_LIMIT,
-          ARC_TOLERANCE_MM * scale
-        )
-      : region;
+  // Depth-first per-region clearing for linear_x, linear_y, and crosshatch so each pocket
+  // finishes all Z passes in place before retracting to the next region.
+  for (const { item: subRegion } of orderedSubRegions) {
+    const subGeom = buildRegionGeometryMm(subRegion, scale, maxLinkDistMm);
+    const scanTarget =
+      options?.skipThinScanlines && !skipOuter
+        ? inflatePaths(
+            subRegion,
+            -THIN_RIBBON_INSET_MM * scale,
+            joinType,
+            EndType.Polygon,
+            MITER_LIMIT,
+            arcTol
+          )
+        : subRegion;
 
-  const hSpans =
-    scanTarget.length > 0 && (direction === 'linear_x' || direction === 'crosshatch')
-      ? generateHorizontalScanlines(scanTarget, stepover, scale)
-      : [];
-  const vSpans =
-    scanTarget.length > 0 && (direction === 'linear_y' || direction === 'crosshatch')
-      ? generateVerticalScanlines(scanTarget, stepover, scale)
-      : [];
+    const hSpans =
+      scanTarget.length > 0 && (direction === 'linear_x' || direction === 'crosshatch')
+        ? generateHorizontalScanlines(scanTarget, stepover, scale)
+        : [];
+    const vSpans =
+      scanTarget.length > 0 && (direction === 'linear_y' || direction === 'crosshatch')
+        ? generateVerticalScanlines(scanTarget, stepover, scale)
+        : [];
+    const perimeterPaths = skipOuter
+      ? []
+      : skipRing0Path
+        ? subRegion.filter((p) => !skipRing0Path(p))
+        : subRegion;
 
-  for (let pass = 1; pass <= passes; pass++) {
-    const z = -Math.min(targetDepthMm, pass * stepdown);
-    if (hSpans.length > 0) {
-      emitOrderedScanSpansAtZ(hSpans, z, tool.feedRateMmMin, out, cursor, regionGeom);
-    }
-    if (vSpans.length > 0) {
-      emitOrderedScanSpansAtZ(vSpans, z, tool.feedRateMmMin, out, cursor, regionGeom);
-    }
-    if (!skipOuter) {
-      emitClosedPaths(region, z, tool.feedRateMmMin, scale, out, cursor, regionGeom);
+    for (let pass = 1; pass <= passes; pass++) {
+      const z = -Math.min(targetDepthMm, pass * stepdown);
+      // Alternate scanlines->perimeter (odd passes) and perimeter->scanlines (even passes)
+      // so pass 2+ starts right on the perimeter where the prior pass ended with 0 mm travel.
+      const perimeterFirst = pass % 2 === 0;
+      if (perimeterFirst && perimeterPaths.length > 0) {
+        emitClosedPaths(perimeterPaths, z, tool.feedRateMmMin, scale, out, cursor, subGeom);
+      }
+      if (hSpans.length > 0) {
+        emitOrderedScanSpansAtZ(hSpans, z, tool.feedRateMmMin, out, cursor, subGeom);
+      }
+      if (vSpans.length > 0) {
+        emitOrderedScanSpansAtZ(vSpans, z, tool.feedRateMmMin, out, cursor, subGeom);
+      }
+      if (!perimeterFirst && perimeterPaths.length > 0) {
+        emitClosedPaths(perimeterPaths, z, tool.feedRateMmMin, scale, out, cursor, subGeom);
+      }
     }
   }
 }
