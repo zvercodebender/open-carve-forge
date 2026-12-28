@@ -467,4 +467,197 @@ describe('V-Carve & Flat Clearing Vertical Retract Optimization (#32)', () => {
     );
     expect(rapidPlunges.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('handles edge cases cleanly: very narrow hairlines, sub-tip needles, low safeZ, and duplicate vertices', () => {
+    // 1. Very narrow 0.35 mm hairline stroke (wider than 0.1 mm bit tip -> shallow groove, no crash)
+    const hairline: Contour2D = {
+      id: 'hairline',
+      closed: true,
+      points: [
+        { x: 10, y: 10 },
+        { x: 10.35, y: 10 },
+        { x: 10.35, y: 80 },
+        { x: 10, y: 80 },
+      ],
+    };
+    const hairlineRes = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 100,
+      stockHeightMm: 100,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 3.0,
+      tool: vbit60,
+      origin: 'center',
+      contours: [hairline],
+    });
+    expect(hairlineRes.segments.length).toBeGreaterThan(0);
+    for (const s of hairlineRes.segments) {
+      expect(Number.isFinite(s.x1) && Number.isFinite(s.y1) && Number.isFinite(s.z1)).toBe(true);
+      expect(Number.isFinite(s.x2) && Number.isFinite(s.y2) && Number.isFinite(s.z2)).toBe(true);
+    }
+    assertStrictGrblSafety(hairlineRes.gcode, 5.0, 3.0);
+
+    // 2. Sub-tip 0.06 mm needle (radius 0.03 mm < 0.05 mm tip radius -> 0 depth, graceful empty output)
+    const subTipNeedle: Contour2D = {
+      id: 'sub-tip-needle',
+      closed: true,
+      points: [
+        { x: 20, y: 20 },
+        { x: 20.06, y: 20 },
+        { x: 20.06, y: 60 },
+        { x: 20, y: 60 },
+      ],
+    };
+    const needleRes = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 100,
+      stockHeightMm: 100,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 3.0,
+      tool: vbit60,
+      origin: 'center',
+      contours: [subTipNeedle],
+    });
+    expect(needleRes.segments).toHaveLength(0);
+
+    // 3. Low safeZMm (0.3 mm < 0.5 mm rapid-plunge clearance) + duplicate vertices
+    const dupRect: Contour2D = {
+      id: 'dup-rect',
+      closed: true,
+      points: [
+        { x: 15, y: 15 },
+        { x: 15, y: 15 },
+        { x: 45, y: 15 },
+        { x: 45, y: 35 },
+        { x: 45, y: 35 },
+        { x: 15, y: 35 },
+      ],
+    };
+    const lowSafeZRes = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 80,
+      stockHeightMm: 60,
+      stockThicknessMm: 19,
+      safeZMm: 0.3,
+      maxCutDepthMm: 2.0,
+      tool: vbit60,
+      origin: 'center',
+      contours: [dupRect],
+    });
+    expect(lowSafeZRes.segments.length).toBeGreaterThan(0);
+    // Must not emit G0 Z0.500 above the configured 0.3 mm safeZ
+    expect(lowSafeZRes.gcode).not.toContain('G0 Z0.500');
+    assertStrictGrblSafety(lowSafeZRes.gcode, 0.3, 2.0);
+  });
+
+  it('handles very long narrow paths (600 mm strip) and dense 240-vertex curves cleanly without crashes', () => {
+    const longStrip: Contour2D = {
+      id: 'long-banner-strip',
+      closed: true,
+      points: [
+        { x: 10, y: 20 },
+        { x: 610, y: 20 },
+        { x: 610, y: 23.2 },
+        { x: 10, y: 23.2 },
+      ],
+    };
+
+    const longRes = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 640,
+      stockHeightMm: 60,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 3.0,
+      tool: vbit60,
+      origin: 'center',
+      contours: [longStrip],
+    });
+    expect(longRes.segments.length).toBeGreaterThan(10);
+    // Single continuous 600 mm narrow strip should require minimal retracts
+    expect(countVerticalRetracts(longRes.segments)).toBeLessThanOrEqual(4);
+    assertStrictGrblSafety(longRes.gcode, 5.0, 3.0);
+
+    // Dense 240-vertex wavy ring (120 outer + 120 inner)
+    const denseOuter = Array.from({ length: 120 }, (_, i) => {
+      const a = (2 * Math.PI * i) / 120;
+      const r = 38 + 2.5 * Math.sin(6 * a);
+      return { x: 60 + r * Math.cos(a), y: 60 + r * Math.sin(a) };
+    });
+    const denseInner = Array.from({ length: 120 }, (_, i) => {
+      const a = (2 * Math.PI * i) / 120;
+      const r = 18 + 1.5 * Math.sin(6 * a);
+      return { x: 60 + r * Math.cos(a), y: 60 + r * Math.sin(a) };
+    });
+
+    const t0 = performance.now();
+    const denseRes = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 120,
+      stockHeightMm: 120,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 4.0,
+      tool: vbit60,
+      clearanceTool: quarterEndmill,
+      cleanupDirection: 'linear_x',
+      origin: 'center',
+      contours: [
+        { id: 'wavy-outer', closed: true, points: denseOuter },
+        { id: 'wavy-inner', closed: true, points: denseInner },
+      ],
+    });
+    const denseMs = performance.now() - t0;
+
+    expect(denseRes.stepFiles).toHaveLength(2);
+    expect(countVerticalRetracts(denseRes.stepFiles![1].segments)).toBeLessThanOrEqual(24);
+    expect(denseMs).toBeLessThan(3000);
+    assertStrictGrblSafety(denseRes.gcode, 5.0, 4.0);
+  });
+
+  it('maintains fast toolpath generation time on complex multi-letter inverted crosshatch jobs', () => {
+    const textContours = textToContours(
+      {
+        text: 'OPEN CARVE FORGE',
+        fontHeightMm: 36,
+        charSpacingMm: 1,
+        lineSpacingRatio: 1.25,
+        align: 'center',
+        arcRadiusMm: 0,
+        rotationDeg: 0,
+        borderShape: 'none',
+        borderMarginMm: 5,
+      },
+      240,
+      140
+    ).contours;
+
+    const t0 = performance.now();
+    const res = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 240,
+      stockHeightMm: 140,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 3.0,
+      tool: vbit60,
+      clearanceTool: quarterEndmill,
+      cleanupDirection: 'crosshatch',
+      origin: 'center',
+      contours: textContours,
+      invertRaised: {
+        enabled: true,
+        frameShape: 'rounded_box',
+        marginMm: 10,
+        cornerRadiusMm: 6,
+      },
+    });
+    const elapsedMs = performance.now() - t0;
+
+    expect(res.segments.length).toBeGreaterThan(100);
+    // Indexed polygon AABB acceleration keeps full 2-bit inverted crosshatch generation responsive
+    expect(elapsedMs).toBeLessThan(4000);
+  });
 });

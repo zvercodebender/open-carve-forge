@@ -112,19 +112,51 @@ function pointToSegmentDistance(
   return Math.hypot(px - projX, py - projY);
 }
 
+interface IndexedPolygon {
+  pts: Point2D[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function indexPolygons(polygons: Point2D[][]): IndexedPolygon[] {
+  const indexed: IndexedPolygon[] = [];
+  for (const pts of polygons) {
+    if (pts.length < 3) continue;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    indexed.push({ pts, minX, maxX, minY, maxY });
+  }
+  return indexed;
+}
+
 /**
- * Even-odd ray casting test across all closed polygon rings.
- * Correctly handles outer boundaries and nested holes/islands.
+ * Even-odd ray casting test across pre-indexed closed polygon rings with AABB pre-filtering.
+ * Correctly handles outer boundaries and nested holes/islands while skipping distant rings in O(1).
  */
-function isPointInsidePolygons(px: number, py: number, polygons: Point2D[][]): boolean {
+function isPointInsideIndexedPolygons(
+  px: number,
+  py: number,
+  polygons: IndexedPolygon[]
+): boolean {
   let inside = false;
-  for (const poly of polygons) {
-    const n = poly.length;
+  for (const { pts, minX, maxX, minY, maxY } of polygons) {
+    if (px < minX || px > maxX || py < minY || py > maxY) continue;
+    const n = pts.length;
     for (let i = 0, j = n - 1; i < n; j = i++) {
-      const xi = poly[i].x;
-      const yi = poly[i].y;
-      const xj = poly[j].x;
-      const yj = poly[j].y;
+      const xi = pts[i].x;
+      const yi = pts[i].y;
+      const xj = pts[j].x;
+      const yj = pts[j].y;
 
       const intersects =
         yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
@@ -740,6 +772,7 @@ export function extractMedialAxisFromPaths(
 
   if (polygons.length === 0) return [];
 
+  const indexedPolygons = indexPolygons(polygons);
   const { sites, edgesByContour } = samplePolygonBoundaries(polygons, sampleStepMm);
   if (sites.length < 3) return [];
 
@@ -765,12 +798,18 @@ export function extractMedialAxisFromPaths(
   const { circumcenters } = voronoi;
   const numTriangles = triangles.length / 3;
 
+  // Merge coincident circumcenters (co-circular Delaunay triangles at square ends/junctions)
+  // into canonical vertex IDs (0.1 µm grid) so dropping zero-length Voronoi edges never splits junctions.
+  const canonicalIdByKey = new Map<string, number>();
+  const triangleToCanonical = new Map<number, number>();
   const validVertices = new Map<number, MedialVertex>();
+  let nextCanonicalId = 0;
+
   for (let t = 0; t < numTriangles; t++) {
     const cx = circumcenters[2 * t];
     const cy = circumcenters[2 * t + 1];
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
-    if (!isPointInsidePolygons(cx, cy, polygons)) continue;
+    if (!isPointInsideIndexedPolygons(cx, cy, indexedPolygons)) continue;
 
     const s0 = sites[triangles[3 * t]];
     const s1 = sites[triangles[3 * t + 1]];
@@ -779,16 +818,33 @@ export function extractMedialAxisFromPaths(
     const radiusMm = computeExactBoundaryDistance(cx, cy, [s0, s1, s2], edgesByContour);
     const zTarget = computeVCarveDepthMm(radiusMm, angleDeg, tipDiameterMm, maxDepthMm);
 
-    validVertices.set(t, { x: cx, y: cy, radiusMm, zTarget });
+    const key = `${Math.round(cx * 1e4)}:${Math.round(cy * 1e4)}`;
+    let cid = canonicalIdByKey.get(key);
+    if (cid === undefined) {
+      cid = nextCanonicalId++;
+      canonicalIdByKey.set(key, cid);
+      validVertices.set(cid, { x: cx, y: cy, radiusMm, zTarget });
+    } else {
+      // Keep the most conservative (shallowest / smallest radius) boundary clearance at coincident vertices
+      const existing = validVertices.get(cid)!;
+      if (radiusMm < existing.radiusMm) {
+        validVertices.set(cid, { x: cx, y: cy, radiusMm, zTarget });
+      }
+    }
+    triangleToCanonical.set(t, cid);
   }
 
-  const hasExcludePolys = Boolean(excludeInsidePolygons && excludeInsidePolygons.length > 0);
+  const indexedExcludePolys =
+    excludeInsidePolygons && excludeInsidePolygons.length > 0
+      ? indexPolygons(excludeInsidePolygons)
+      : [];
+  const hasExcludePolys = indexedExcludePolys.length > 0;
   const excludedVertexCache = new Map<number, boolean>();
   const isVertexExcluded = (id: number, v: MedialVertex): boolean => {
-    if (!hasExcludePolys || !excludeInsidePolygons) return false;
+    if (!hasExcludePolys) return false;
     const cached = excludedVertexCache.get(id);
     if (cached !== undefined) return cached;
-    const inside = isPointInsidePolygons(v.x, v.y, excludeInsidePolygons);
+    const inside = isPointInsideIndexedPolygons(v.x, v.y, indexedExcludePolys);
     excludedVertexCache.set(id, inside);
     return inside;
   };
@@ -798,10 +854,11 @@ export function extractMedialAxisFromPaths(
     const opp = halfedges[e];
     if (opp === -1 || e > opp) continue;
 
-    const t1 = Math.floor(e / 3);
-    const t2 = Math.floor(opp / 3);
-    const v1 = validVertices.get(t1);
-    const v2 = validVertices.get(t2);
+    const c1 = triangleToCanonical.get(Math.floor(e / 3));
+    const c2 = triangleToCanonical.get(Math.floor(opp / 3));
+    if (c1 === undefined || c2 === undefined || c1 === c2) continue;
+    const v1 = validVertices.get(c1);
+    const v2 = validVertices.get(c2);
     if (!v1 || !v2) continue;
 
     if (
@@ -819,21 +876,20 @@ export function extractMedialAxisFromPaths(
 
     const midX = 0.5 * (v1.x + v2.x);
     const midY = 0.5 * (v1.y + v2.y);
-    if (!isPointInsidePolygons(midX, midY, polygons)) continue;
+    if (!isPointInsideIndexedPolygons(midX, midY, indexedPolygons)) continue;
 
     if (
       hasExcludePolys &&
-      excludeInsidePolygons &&
-      isVertexExcluded(t1, v1) &&
-      isVertexExcluded(t2, v2) &&
-      isPointInsidePolygons(midX, midY, excludeInsidePolygons)
+      isVertexExcluded(c1, v1) &&
+      isVertexExcluded(c2, v2) &&
+      isPointInsideIndexedPolygons(midX, midY, indexedExcludePolys)
     ) {
       continue;
     }
 
     if (Math.hypot(v2.x - v1.x, v2.y - v1.y) < 1e-5) continue;
 
-    medialEdges.push([t1, t2]);
+    medialEdges.push([c1, c2]);
   }
 
   if (medialEdges.length === 0) return [];

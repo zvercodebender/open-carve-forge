@@ -24,6 +24,7 @@ const MITER_LIMIT = 2.5;
 const ARC_TOLERANCE_MM = 0.05;
 const MIN_SPAN_MM = 0.01;
 const THIN_RIBBON_INSET_MM = 0.25;
+const MAX_STAYDOWN_LINK_CAP_MM = 25.0;
 
 interface EdgeMm {
   x1: number;
@@ -32,9 +33,17 @@ interface EdgeMm {
   y2: number;
 }
 
-interface RegionGeometryMm {
-  polys: Point2D[][];
+interface IndexedRegionPolygon {
+  pts: Point2D[];
   edges: EdgeMm[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+interface RegionGeometryMm {
+  polys: IndexedRegionPolygon[];
   maxLinkDistMm: number;
 }
 
@@ -207,32 +216,52 @@ function buildRegionGeometryMm(
   scale: number,
   maxLinkDistMm: number
 ): RegionGeometryMm {
-  const polys: Point2D[][] = [];
-  const edges: EdgeMm[] = [];
+  const polys: IndexedRegionPolygon[] = [];
   for (const path of paths) {
     if (path.length < 3) continue;
-    const poly: Point2D[] = path.map((pt) => ({ x: pt.x / scale, y: pt.y / scale }));
-    polys.push(poly);
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i];
-      const b = poly[(i + 1) % poly.length];
+    const pts: Point2D[] = [];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pt of path) {
+      const x = pt.x / scale;
+      const y = pt.y / scale;
+      pts.push({ x, y });
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const edges: EdgeMm[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
       if (Math.hypot(b.x - a.x, b.y - a.y) >= 1e-6) {
         edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
       }
     }
+    if (edges.length > 0) {
+      polys.push({ pts, edges, minX, maxX, minY, maxY });
+    }
   }
-  return { polys, edges, maxLinkDistMm };
+  return { polys, maxLinkDistMm: Math.min(maxLinkDistMm, MAX_STAYDOWN_LINK_CAP_MM) };
 }
 
-function isPointInsidePolygonsEvenOdd(px: number, py: number, polys: Point2D[][]): boolean {
+function isPointInsidePolygonsEvenOdd(
+  px: number,
+  py: number,
+  polys: IndexedRegionPolygon[]
+): boolean {
   let inside = false;
-  for (const poly of polys) {
-    const n = poly.length;
+  for (const { pts, minX, maxX, minY, maxY } of polys) {
+    if (px < minX || px > maxX || py < minY || py > maxY) continue;
+    const n = pts.length;
     for (let i = 0, j = n - 1; i < n; j = i++) {
-      const xi = poly[i].x;
-      const yi = poly[i].y;
-      const xj = poly[j].x;
-      const yj = poly[j].y;
+      const xi = pts[i].x;
+      const yi = pts[i].y;
+      const xj = pts[j].x;
+      const yj = pts[j].y;
       const intersects =
         yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
       if (intersects) inside = !inside;
@@ -255,14 +284,23 @@ function pointToEdgeDistanceSq(px: number, py: number, e: EdgeMm): number {
 function isPointInOrOnRegion(
   px: number,
   py: number,
-  polys: Point2D[][],
-  edges: EdgeMm[],
+  polys: IndexedRegionPolygon[],
   boundaryTolMm = 2e-3
 ): boolean {
   if (isPointInsidePolygonsEvenOdd(px, py, polys)) return true;
   const tolSq = boundaryTolMm * boundaryTolMm;
-  for (const e of edges) {
-    if (pointToEdgeDistanceSq(px, py, e) <= tolSq) return true;
+  for (const poly of polys) {
+    if (
+      px < poly.minX - boundaryTolMm ||
+      px > poly.maxX + boundaryTolMm ||
+      py < poly.minY - boundaryTolMm ||
+      py > poly.maxY + boundaryTolMm
+    ) {
+      continue;
+    }
+    for (const e of poly.edges) {
+      if (pointToEdgeDistanceSq(px, py, e) <= tolSq) return true;
+    }
   }
   return false;
 }
@@ -271,6 +309,7 @@ function isPointInOrOnRegion(
  * Returns true if the straight horizontal transition `(a -> b)` stays strictly inside (or on
  * the boundary of) the cleared pocket `region` without crossing any island or concave wall,
  * allowing a safe stay-down `MOVE_FEED` link at cutting depth instead of a full `safeZ` retract.
+ * Uses per-polygon AABB rejection for fast O(local edges) collision checks on dense artwork.
  */
 function canLinkInsideRegion(
   ax: number,
@@ -290,34 +329,41 @@ function canLinkInsideRegion(
   const maxY = Math.max(ay, by) + 1e-4;
 
   // Reject if segment AB properly crosses any outer wall or island boundary edge
-  for (const e of region.edges) {
-    if (
-      Math.max(e.x1, e.x2) < minX ||
-      Math.min(e.x1, e.x2) > maxX ||
-      Math.max(e.y1, e.y2) < minY ||
-      Math.min(e.y1, e.y2) > maxY
-    ) {
+  for (const poly of region.polys) {
+    if (poly.maxX < minX || poly.minX > maxX || poly.maxY < minY || poly.minY > maxY) {
       continue;
     }
-    const ex = e.x2 - e.x1;
-    const ey = e.y2 - e.y1;
-    const denom = dx * ey - dy * ex;
-    if (Math.abs(denom) < 1e-10) continue;
+    for (const e of poly.edges) {
+      if (
+        Math.max(e.x1, e.x2) < minX ||
+        Math.min(e.x1, e.x2) > maxX ||
+        Math.max(e.y1, e.y2) < minY ||
+        Math.min(e.y1, e.y2) > maxY
+      ) {
+        continue;
+      }
+      const ex = e.x2 - e.x1;
+      const ey = e.y2 - e.y1;
+      const denom = dx * ey - dy * ex;
+      if (Math.abs(denom) < 1e-10) continue;
 
-    const qpx = e.x1 - ax;
-    const qpy = e.y1 - ay;
-    const t = (qpx * ey - qpy * ex) / denom;
-    const u = (qpx * dy - qpy * dx) / denom;
-    if (t > 1e-4 && t < 1 - 1e-4 && u > 1e-4 && u < 1 - 1e-4) {
-      return false;
+      const qpx = e.x1 - ax;
+      const qpy = e.y1 - ay;
+      const t = (qpx * ey - qpy * ex) / denom;
+      const u = (qpx * dy - qpy * dx) / denom;
+      if (t > 1e-4 && t < 1 - 1e-4 && u > 1e-4 && u < 1 - 1e-4) {
+        return false;
+      }
     }
   }
 
-  // Verify interior samples lie inside (or along straight wall of) the pocket
-  for (const frac of [0.25, 0.5, 0.75]) {
+  // Verify interior samples (adaptive count for longer stepovers) lie inside or along straight wall
+  const samples = Math.min(9, Math.max(3, Math.ceil(dist / 4.0) + 1));
+  for (let i = 1; i <= samples; i++) {
+    const frac = i / (samples + 1);
     const sx = ax + dx * frac;
     const sy = ay + dy * frac;
-    if (!isPointInOrOnRegion(sx, sy, region.polys, region.edges)) {
+    if (!isPointInOrOnRegion(sx, sy, region.polys)) {
       return false;
     }
   }
