@@ -10,8 +10,10 @@
 import { tessellateArcSegment } from './arcs';
 import {
   Contour2D,
+  HeightmapGrid,
   JobConfig,
   JobTilingParams,
+  ManualHoldingTab,
   MOVE_ARC,
   MOVE_FEED,
   MOVE_RAPID,
@@ -122,20 +124,23 @@ export function computeAlignmentPinPositions(
   params: TwoSidedFlipParams
 ): Point2D[] {
   const cfg = resolveTwoSidedFlipParams(params);
-  const halfW = stockWidthMm / 2;
-  const halfH = stockHeightMm / 2;
-  const insetX = Math.min(cfg.pinInsetMm, Math.max(1.0, halfW * 0.45));
-  const insetY = Math.min(cfg.pinInsetMm, Math.max(1.0, halfH * 0.45));
+  const safeW = Number.isFinite(stockWidthMm) && stockWidthMm > 0 ? stockWidthMm : 0;
+  const safeH = Number.isFinite(stockHeightMm) && stockHeightMm > 0 ? stockHeightMm : 0;
+  if (safeW === 0 || safeH === 0) return [];
+  const halfW = safeW / 2;
+  const halfH = safeH / 2;
+  const insetX = Math.max(0, Math.min(cfg.pinInsetMm, halfW * 0.45));
+  const insetY = Math.max(0, Math.min(cfg.pinInsetMm, halfH * 0.45));
 
   if (cfg.pinCount === 2) {
     return cfg.flipAxis === 'x'
       ? [
           { x: insetX, y: halfH },
-          { x: stockWidthMm - insetX, y: halfH },
+          { x: safeW - insetX, y: halfH },
         ]
       : [
           { x: halfW, y: insetY },
-          { x: halfW, y: stockHeightMm - insetY },
+          { x: halfW, y: safeH - insetY },
         ];
   }
 
@@ -143,22 +148,22 @@ export function computeAlignmentPinPositions(
     return cfg.flipAxis === 'x'
       ? [
           { x: insetX, y: insetY },
-          { x: stockWidthMm - insetX, y: insetY },
-          { x: halfW, y: stockHeightMm - insetY },
+          { x: safeW - insetX, y: insetY },
+          { x: halfW, y: safeH - insetY },
         ]
       : [
           { x: insetX, y: insetY },
-          { x: insetX, y: stockHeightMm - insetY },
-          { x: stockWidthMm - insetX, y: halfH },
+          { x: insetX, y: safeH - insetY },
+          { x: safeW - insetX, y: halfH },
         ];
   }
 
   // 4 symmetric corner pins
   return [
     { x: insetX, y: insetY },
-    { x: stockWidthMm - insetX, y: insetY },
-    { x: stockWidthMm - insetX, y: stockHeightMm - insetY },
-    { x: insetX, y: stockHeightMm - insetY },
+    { x: safeW - insetX, y: insetY },
+    { x: safeW - insetX, y: safeH - insetY },
+    { x: insetX, y: safeH - insetY },
   ];
 }
 
@@ -188,6 +193,134 @@ export function mirrorContoursForBackSide(
       points: c.closed !== false ? mirroredPts.reverse() : mirroredPts,
     };
   });
+}
+
+/**
+ * Mirrors manual holding tab positions in stock coordinates (`mm`) across the configured flip axis.
+ * @param tabs Manual holding tabs in stock space (`mm`).
+ * @param stockWidthMm Stock width in millimeters (`mm`).
+ * @param stockHeightMm Stock height in millimeters (`mm`).
+ * @param flipAxis Flip axis (`'x'` reflects X across `W/2`; `'y'` reflects Y across `H/2`).
+ * @returns Mirrored copy of `tabs` in stock coordinates (`mm`).
+ */
+export function mirrorManualTabsForBackSide(
+  tabs: ManualHoldingTab[],
+  stockWidthMm: number,
+  stockHeightMm: number,
+  flipAxis: 'x' | 'y'
+): ManualHoldingTab[] {
+  return tabs.map((tab) =>
+    flipAxis === 'x'
+      ? { ...tab, x: stockWidthMm - tab.x }
+      : { ...tab, y: stockHeightMm - tab.y }
+  );
+}
+
+/**
+ * Mirrors a 3D relief `HeightmapGrid` across `flipAxis` so bottom-side relief carvings align
+ * identically with top-side geometry after flipping the stock (`Z = 0.0` at top-of-stock, `mm`).
+ * @param heightmap Source heightmap grid (`mm`).
+ * @param flipAxis Flip axis (`'x'` mirrors columns left-to-right; `'y'` mirrors rows bottom-to-top).
+ * @returns Mirrored copy of `heightmap` with a newly allocated `Float32Array` buffer.
+ */
+export function mirrorHeightmapForBackSide(
+  heightmap: HeightmapGrid,
+  flipAxis: 'x' | 'y'
+): HeightmapGrid {
+  const { width, height, data } = heightmap;
+  const mirrored = new Float32Array(data.length);
+
+  for (let row = 0; row < height; row++) {
+    const dstRow = flipAxis === 'y' ? height - 1 - row : row;
+    const srcRowOffset = row * width;
+    const dstRowOffset = dstRow * width;
+    for (let col = 0; col < width; col++) {
+      const dstCol = flipAxis === 'x' ? width - 1 - col : col;
+      mirrored[dstRowOffset + dstCol] = data[srcRowOffset + col];
+    }
+  }
+
+  return {
+    ...heightmap,
+    data: mirrored,
+  };
+}
+
+/**
+ * Returns a mirrored copy of `job` for bottom-side machining, consistently reflecting:
+ * - `job.contours` (reversing closed-loop winding while preserving open-stroke direction),
+ * - `job.profileTabs.manualTabs` and every `job.operations[*].profileTabs.manualTabs`, and
+ * - `job.heightmap` (for two-sided 3D relief jobs).
+ * All coordinates remain in millimeters (`mm`) with `Z = 0.0` at top-of-stock.
+ *
+ * @param job Source job configuration (`mm`).
+ * @param flipAxis Flip axis (`'x'` reflects X across `W/2`; `'y'` reflects Y across `H/2`).
+ * @returns Mirrored `JobConfig` ready for bottom-side toolpath generation.
+ */
+export function mirrorJobForBackSide(job: JobConfig, flipAxis: 'x' | 'y'): JobConfig {
+  const mirroredContours = mirrorContoursForBackSide(
+    job.contours,
+    job.stockWidthMm,
+    job.stockHeightMm,
+    flipAxis
+  );
+
+  const mirroredProfileTabs =
+    job.profileTabs?.manualTabs && job.profileTabs.manualTabs.length > 0
+      ? {
+          ...job.profileTabs,
+          manualTabs: mirrorManualTabsForBackSide(
+            job.profileTabs.manualTabs,
+            job.stockWidthMm,
+            job.stockHeightMm,
+            flipAxis
+          ),
+        }
+      : job.profileTabs;
+
+  const mirroredOperations = job.operations?.map((op) =>
+    op.profileTabs?.manualTabs && op.profileTabs.manualTabs.length > 0
+      ? {
+          ...op,
+          profileTabs: {
+            ...op.profileTabs,
+            manualTabs: mirrorManualTabsForBackSide(
+              op.profileTabs.manualTabs,
+              job.stockWidthMm,
+              job.stockHeightMm,
+              flipAxis
+            ),
+          },
+        }
+      : op
+  );
+
+  const mirroredHeightmap = job.heightmap
+    ? mirrorHeightmapForBackSide(job.heightmap, flipAxis)
+    : undefined;
+
+  return {
+    ...job,
+    contours: mirroredContours,
+    profileTabs: mirroredProfileTabs,
+    operations: mirroredOperations,
+    heightmap: mirroredHeightmap,
+  };
+}
+
+/**
+ * Resolves the active machining side for `job.twoSidedFlip` and returns either the original
+ * `job` (when two-sided flip is disabled or `activeSide === 'top'`) or a mirrored copy via
+ * `mirrorJobForBackSide` (when `enabled === true` and `activeSide === 'bottom'`).
+ *
+ * @param job Input job configuration (`mm`).
+ * @returns Oriented `JobConfig` ready for solver dispatch.
+ */
+export function orientJobForTwoSidedFlip(job: JobConfig): JobConfig {
+  if (!job.twoSidedFlip?.enabled) return job;
+  const flipCfg = resolveTwoSidedFlipParams(job.twoSidedFlip);
+  if (flipCfg.activeSide !== 'bottom') return job;
+  return mirrorJobForBackSide(job, flipCfg.flipAxis);
 }
 
 /**
@@ -362,8 +495,12 @@ export function computeTileGrid(
   params: JobTilingParams
 ): TileBox[] {
   const cfg = resolveJobTilingParams(params);
-  const cols = Math.max(1, Math.ceil((stockWidthMm - 1e-6) / cfg.tileWidthMm));
-  const rows = Math.max(1, Math.ceil((stockHeightMm - 1e-6) / cfg.tileHeightMm));
+  const safeW =
+    Number.isFinite(stockWidthMm) && stockWidthMm > 0 ? stockWidthMm : cfg.tileWidthMm;
+  const safeH =
+    Number.isFinite(stockHeightMm) && stockHeightMm > 0 ? stockHeightMm : cfg.tileHeightMm;
+  const cols = Math.max(1, Math.ceil((safeW - 1e-6) / cfg.tileWidthMm));
+  const rows = Math.max(1, Math.ceil((safeH - 1e-6) / cfg.tileHeightMm));
   const halfOverlap = cfg.overlapMm / 2;
   const tiles: TileBox[] = [];
 
@@ -373,10 +510,10 @@ export function computeTileGrid(
       const originYMm = row * cfg.tileHeightMm;
       const minX = col === 0 ? -Infinity : Math.max(0, originXMm - halfOverlap);
       const maxX =
-        col === cols - 1 ? Infinity : Math.min(stockWidthMm, originXMm + cfg.tileWidthMm + halfOverlap);
+        col === cols - 1 ? Infinity : Math.min(safeW, originXMm + cfg.tileWidthMm + halfOverlap);
       const minY = row === 0 ? -Infinity : Math.max(0, originYMm - halfOverlap);
       const maxY =
-        row === rows - 1 ? Infinity : Math.min(stockHeightMm, originYMm + cfg.tileHeightMm + halfOverlap);
+        row === rows - 1 ? Infinity : Math.min(safeH, originYMm + cfg.tileHeightMm + halfOverlap);
 
       tiles.push({
         col,
@@ -397,15 +534,45 @@ export function computeTileGrid(
   return tiles;
 }
 
+function clampToTileBound(value: number, min: number, max: number): number {
+  let clamped = value;
+  if (Number.isFinite(min) && clamped < min) clamped = min;
+  if (Number.isFinite(max) && clamped > max) clamped = max;
+  return clamped;
+}
+
 /**
  * Clips a single 3D linear segment `(x1, y1, z1) -> (x2, y2, z2)` against an axis-aligned
  * 2D tile box `[minX, maxX] × [minY, maxY]` using exact Liang-Barsky clipping with linear Z
- * interpolation (`mm`). Returns `null` when completely outside the tile box.
+ * interpolation (`mm`, `Z = 0.0` at top-of-stock).
+ *
+ * Safeguards:
+ * - Rejects segments containing any non-finite (`NaN`/`Infinity`) coordinates.
+ * - Uses strict parameter bounds (`0 <= t0 <= t1 <= 1`) without corner-graze overshoot.
+ * - Clamps surviving finite endpoints onto `[minX, maxX] × [minY, maxY]` to prevent IEEE-754
+ *   rounding drift across tile seams.
+ * - Preserves vertical-only cutting moves (such as peck-drilled alignment pins) whose `(x, y)`
+ *   lies inside the tile box.
+ *
+ * @param seg Source linear segment in stock coordinates (`mm`).
+ * @param box Target tile clipping bounds (`mm`).
+ * @returns Clipped `MOVE_FEED` segment in stock coordinates (`mm`), or `null` if outside/degenerate.
  */
-function clipLinearSegmentToBox(
+export function clipLinearSegmentToBox(
   seg: ToolpathSegment,
   box: TileBox
 ): ToolpathSegment | null {
+  if (
+    !Number.isFinite(seg.x1) ||
+    !Number.isFinite(seg.y1) ||
+    !Number.isFinite(seg.z1) ||
+    !Number.isFinite(seg.x2) ||
+    !Number.isFinite(seg.y2) ||
+    !Number.isFinite(seg.z2)
+  ) {
+    return null;
+  }
+
   const dx = seg.x2 - seg.x1;
   const dy = seg.y2 - seg.y1;
   let t0 = 0;
@@ -413,14 +580,14 @@ function clipLinearSegmentToBox(
 
   const clipAxis = (p: number, q: number): boolean => {
     if (Math.abs(p) < 1e-12) {
-      return q >= -1e-6;
+      return q >= -1e-9;
     }
     const r = q / p;
     if (p < 0) {
-      if (r > t1 + 1e-9) return false;
+      if (r > t1) return false;
       if (r > t0) t0 = r;
     } else {
-      if (r < t0 - 1e-9) return false;
+      if (r < t0) return false;
       if (r < t1) t1 = r;
     }
     return true;
@@ -435,11 +602,11 @@ function clipLinearSegmentToBox(
   const clampedT1 = Math.max(0, Math.min(1, t1));
   if (clampedT1 < clampedT0) return null;
 
-  const nx1 = seg.x1 + dx * clampedT0;
-  const ny1 = seg.y1 + dy * clampedT0;
+  const nx1 = clampToTileBound(seg.x1 + dx * clampedT0, box.minX, box.maxX);
+  const ny1 = clampToTileBound(seg.y1 + dy * clampedT0, box.minY, box.maxY);
   const nz1 = seg.z1 + (seg.z2 - seg.z1) * clampedT0;
-  const nx2 = seg.x1 + dx * clampedT1;
-  const ny2 = seg.y1 + dy * clampedT1;
+  const nx2 = clampToTileBound(seg.x1 + dx * clampedT1, box.minX, box.maxX);
+  const ny2 = clampToTileBound(seg.y1 + dy * clampedT1, box.minY, box.maxY);
   const nz2 = seg.z1 + (seg.z2 - seg.z1) * clampedT1;
 
   if (Math.hypot(nx2 - nx1, ny2 - ny1, nz2 - nz1) < 1e-6) return null;
@@ -457,25 +624,56 @@ function clipLinearSegmentToBox(
 }
 
 function isArcCompletelyInsideBox(seg: ToolpathSegment, box: TileBox): boolean {
-  if (seg.cx === undefined || seg.cy === undefined) return false;
+  if (
+    seg.cx === undefined ||
+    seg.cy === undefined ||
+    !Number.isFinite(seg.x1) ||
+    !Number.isFinite(seg.y1) ||
+    !Number.isFinite(seg.x2) ||
+    !Number.isFinite(seg.y2) ||
+    !Number.isFinite(seg.cx) ||
+    !Number.isFinite(seg.cy)
+  ) {
+    return false;
+  }
   const r = Math.hypot(seg.x1 - seg.cx, seg.y1 - seg.cy);
+  if (!Number.isFinite(r) || r <= 1e-6) return false;
   const aMinX = seg.cx - r;
   const aMaxX = seg.cx + r;
   const aMinY = seg.cy - r;
   const aMaxY = seg.cy + r;
   return (
-    (!Number.isFinite(box.minX) || aMinX >= box.minX - 1e-4) &&
-    (!Number.isFinite(box.maxX) || aMaxX <= box.maxX + 1e-4) &&
-    (!Number.isFinite(box.minY) || aMinY >= box.minY - 1e-4) &&
-    (!Number.isFinite(box.maxY) || aMaxY <= box.maxY + 1e-4)
+    (!Number.isFinite(box.minX) || aMinX >= box.minX - 1e-6) &&
+    (!Number.isFinite(box.maxX) || aMaxX <= box.maxX + 1e-6) &&
+    (!Number.isFinite(box.minY) || aMinY >= box.minY - 1e-6) &&
+    (!Number.isFinite(box.maxY) || aMaxY <= box.maxY + 1e-6)
+  );
+}
+
+/**
+ * Identifies synthetic vertical approach plunges inserted by `withSafeTransitions`
+ * (`Z > 0 -> next.z1` immediately preceding a cutting move at `(seg.x2, seg.y2, seg.z2)`),
+ * while preserving genuine vertical peck-drilling cuts (e.g., alignment dowel holes).
+ */
+function isTransitionApproachPlunge(segments: ToolpathSegment[], index: number): boolean {
+  const seg = segments[index];
+  if (seg.type !== MOVE_FEED) return false;
+  if (Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) >= 1e-5) return false;
+  if (seg.z1 <= 1e-4 || seg.z2 >= seg.z1) return false;
+  const next = segments[index + 1];
+  if (!next || next.type === MOVE_RAPID) return false;
+  return (
+    Math.hypot(next.x1 - seg.x2, next.y1 - seg.y2) < 1e-4 &&
+    Math.abs(next.z1 - seg.z2) < 1e-4
   );
 }
 
 /**
  * Clips cutting segments (`MOVE_FEED` and `MOVE_ARC`) strictly to `box`, discarding rapid
- * transitions (re-injected safely per tile by `withSafeTransitions`). Arcs lying completely
- * inside the tile remain `MOVE_ARC`; arcs straddling a tile boundary are tessellated and
- * clipped cleanly with exact Z interpolation (`mm`).
+ * transitions and synthetic approach plunges (re-injected safely per tile by
+ * `withSafeTransitions`), while preserving genuine vertical peck-drilling moves.
+ * Arcs lying completely inside the tile remain `MOVE_ARC`; arcs straddling a tile boundary
+ * are tessellated and clipped cleanly with exact Z interpolation (`mm`).
  *
  * When `shiftOrigin` is `true`, translates all surviving coordinates by `(-box.originXMm, -box.originYMm)`.
  *
@@ -493,18 +691,10 @@ export function clipSegmentsToTileBox(
   const shiftY = shiftOrigin ? box.originYMm : 0;
   const out: ToolpathSegment[] = [];
 
-  for (const seg of segments) {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
     if (seg.type === MOVE_RAPID) continue;
-
-    // Skip pure vertical plunge segments from prior transitions (withSafeTransitions re-emits them per tile)
-    if (
-      seg.type === MOVE_FEED &&
-      Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) < 1e-5 &&
-      seg.z1 >= -1e-4 &&
-      seg.z2 < seg.z1
-    ) {
-      continue;
-    }
+    if (isTransitionApproachPlunge(segments, i)) continue;
 
     if (seg.type === MOVE_ARC && seg.cx !== undefined && seg.cy !== undefined) {
       if (isArcCompletelyInsideBox(seg, box)) {

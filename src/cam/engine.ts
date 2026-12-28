@@ -17,7 +17,7 @@ import {
   clipSegmentsToTileBox,
   computeTileGrid,
   generateAlignmentPinSegments,
-  mirrorContoursForBackSide,
+  orientJobForTwoSidedFlip,
   resolveJobTilingParams,
   resolveTwoSidedFlipParams,
 } from './tiling';
@@ -465,22 +465,8 @@ function finalizeSolvedSteps(
  * transitions, packs transferable TypedArrays for Three.js, and emits deterministic GRBL 1.1+ G-code.
  */
 export function computeJob(job: JobConfig, projectName?: string): ToolpathResult {
-  // Apply optional two-sided bottom-side contour mirroring before operation dispatch
-  const flipCfg = job.twoSidedFlip?.enabled
-    ? resolveTwoSidedFlipParams(job.twoSidedFlip)
-    : undefined;
-  const orientedJob: JobConfig =
-    flipCfg && flipCfg.activeSide === 'bottom'
-      ? {
-          ...job,
-          contours: mirrorContoursForBackSide(
-            job.contours,
-            job.stockWidthMm,
-            job.stockHeightMm,
-            flipCfg.flipAxis
-          ),
-        }
-      : job;
+  // Apply optional two-sided bottom-side mirroring (contours, manual holding tabs, heightmap)
+  const orientedJob = orientJobForTwoSidedFlip(job);
 
   const enabledOps = orientedJob.operations?.filter((s) => s.enabled !== false) ?? [];
 

@@ -140,7 +140,7 @@ Both features live inside the **Stock & Machine** collapsible section and persis
 - **Two-Sided Job Flip (`job.twoSidedFlip`):**
   - Choose **Flip Axis** (`Left ↔ Right (X)` or `Top ↔ Bottom (Y)`) and **Active Side** (`Top Side` or `Bottom (Mirrored)`).
   - Enable **Emit Alignment Dowel Pin `.nc` Step** to prepend a dedicated registration drilling/boring `.nc` file (`2` center pins, `3` asymmetric anti-reversal pins, or `4` corner pins). Exact bit-size dowels peck-drill straight down; larger dowels bore smoothly with 3D helical `G2` arcs.
-  - Switch **Active Side** to **`Bottom (Mirrored)`** after flipping the stock onto the pins so bottom-side artwork aligns cleanly with the top side.
+  - Switch **Active Side** to **`Bottom (Mirrored)`** after flipping the stock onto the pins so bottom-side contours, manual holding tabs, and 3D relief heightmaps mirror cleanly across the flip axis and align with the top side.
 - **XY Job Tiling (`job.tiling`):**
   - Set **Tile W**, **Tile H** (matching your CNC's safe working travel, e.g., `300 × 300 mm`), and **Overlap** (`5 mm` default) to split oversized stock into indexed per-tile `.nc` files (`R1C1`, `R1C2`, ...).
   - **`Per-Tile (Slide Fence)`** shifts each tile so `(X0, Y0)` is that tile's bottom-left reference zero — slide the board along your fence by `Tile W` (or `Tile H`) and run the next numbered `.nc` file without re-zeroing. **`Global Stock Origin`** retains full stock coordinates.

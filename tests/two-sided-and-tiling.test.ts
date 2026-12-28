@@ -3,17 +3,22 @@ import { computeJob } from '../src/cam/engine';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
 import { parseProjectFromJson, serializeProjectToJson } from '../src/cam/project';
 import {
+  clipLinearSegmentToBox,
   clipSegmentsToTileBox,
   computeAlignmentPinPositions,
   computeTileGrid,
   generateAlignmentPinSegments,
   mirrorContoursForBackSide,
+  mirrorJobForBackSide,
+  orientJobForTwoSidedFlip,
 } from '../src/cam/tiling';
 import {
   Contour2D,
+  HeightmapGrid,
   JobConfig,
   MOVE_ARC,
   MOVE_FEED,
+  MOVE_RAPID,
   ToolpathSegment,
   TwoSidedFlipParams,
 } from '../src/cam/types';
@@ -177,6 +182,147 @@ describe('Two-Sided Job Flip & Alignment Dowel Pins (#2)', () => {
       assertGrblTileSafe(sf.gcode, 5, 4);
     }
   });
+
+  it('orientJobForTwoSidedFlip handles disabled/top/bottom states, open strokes, manual tabs, and heightmaps across X and Y', () => {
+    const closedRect: Contour2D = {
+      id: 'rect',
+      closed: true,
+      points: [
+        { x: 10, y: 20 },
+        { x: 40, y: 20 },
+        { x: 40, y: 50 },
+        { x: 10, y: 50 },
+      ],
+    };
+    const openStroke: Contour2D = {
+      id: 'cxf-stroke',
+      closed: false,
+      points: [
+        { x: 15, y: 25 },
+        { x: 35, y: 45 },
+      ],
+    };
+    const hm: HeightmapGrid = {
+      width: 2,
+      height: 2,
+      pixelSizeMm: 10,
+      minZMm: -5,
+      maxZMm: 0,
+      // Row 0: [0.1, 0.2], Row 1: [0.3, 0.4]
+      data: new Float32Array([0.1, 0.2, 0.3, 0.4]),
+    };
+
+    const baseJob: JobConfig = {
+      mode: 'profile',
+      stockWidthMm: 200,
+      stockHeightMm: 120,
+      stockThicknessMm: 19,
+      safeZMm: 5,
+      maxCutDepthMm: 4,
+      tool: quarterEndmill,
+      contours: [closedRect, openStroke],
+      profileTabs: {
+        tabWidthMm: 8,
+        tabHeightMm: 2,
+        tabCount: 0,
+        manualTabs: [{ id: 't1', x: 25, y: 20 }],
+      },
+      operations: [
+        {
+          id: 'op-1',
+          name: 'Cutout',
+          mode: 'profile',
+          tool: quarterEndmill,
+          profileTabs: {
+            tabWidthMm: 8,
+            tabHeightMm: 2,
+            tabCount: 0,
+            manualTabs: [{ id: 'op-t1', x: 40, y: 35 }],
+          },
+        },
+      ],
+      heightmap: hm,
+    };
+
+    // 1. Disabled flip with activeSide='bottom' must leave job untouched and emit no pin step
+    const disabledJob: JobConfig = {
+      ...baseJob,
+      twoSidedFlip: {
+        enabled: false,
+        flipAxis: 'x',
+        activeSide: 'bottom',
+        includeAlignmentPins: true,
+        pinCount: 3,
+        pinDiameterMm: 6.35,
+        pinDepthMm: 10,
+        pinInsetMm: 12,
+      },
+    };
+    expect(orientJobForTwoSidedFlip(disabledJob)).toBe(disabledJob);
+    const disabledRes = computeJob({ ...disabledJob, operations: undefined, heightmap: undefined });
+    expect(disabledRes.stepFiles).toBeUndefined();
+
+    // 2. Enabled flip with activeSide='top' must NOT mirror geometry
+    const topJob: JobConfig = {
+      ...baseJob,
+      twoSidedFlip: { ...disabledJob.twoSidedFlip!, enabled: true, activeSide: 'top' },
+    };
+    expect(orientJobForTwoSidedFlip(topJob)).toBe(topJob);
+
+    // 3. Enabled flip with activeSide='bottom' across X mirrors contours, manual tabs, op tabs, and heightmap columns
+    const bottomX = orientJobForTwoSidedFlip({
+      ...baseJob,
+      twoSidedFlip: { ...disabledJob.twoSidedFlip!, enabled: true, flipAxis: 'x', activeSide: 'bottom' },
+    });
+    // Closed contour points mirrored across X=100 & winding reversed
+    expect(bottomX.contours[0].points[0]).toEqual({ x: 190, y: 50 });
+    expect(bottomX.contours[0].points[3]).toEqual({ x: 190, y: 20 });
+    // Open stroke preserves start -> end direction
+    expect(bottomX.contours[1].points).toEqual([
+      { x: 185, y: 25 },
+      { x: 165, y: 45 },
+    ]);
+    expect(bottomX.profileTabs!.manualTabs![0]).toMatchObject({ x: 175, y: 20 });
+    expect(bottomX.operations![0].profileTabs!.manualTabs![0]).toMatchObject({ x: 160, y: 35 });
+    expect(Array.from(bottomX.heightmap!.data).map((v) => Number(v.toFixed(1)))).toEqual([
+      0.2, 0.1, 0.4, 0.3,
+    ]);
+
+    // 4. Bottom flip across Y mirrors rows & Y coordinates
+    const bottomY = orientJobForTwoSidedFlip({
+      ...baseJob,
+      twoSidedFlip: { ...disabledJob.twoSidedFlip!, enabled: true, flipAxis: 'y', activeSide: 'bottom' },
+    });
+    expect(bottomY.contours[1].points).toEqual([
+      { x: 15, y: 95 },
+      { x: 35, y: 75 },
+    ]);
+    expect(bottomY.profileTabs!.manualTabs![0]).toMatchObject({ x: 25, y: 100 });
+    expect(bottomY.operations![0].profileTabs!.manualTabs![0]).toMatchObject({ x: 40, y: 85 });
+    expect(Array.from(bottomY.heightmap!.data).map((v) => Number(v.toFixed(1)))).toEqual([
+      0.3, 0.4, 0.1, 0.2,
+    ]);
+
+    // 5. Double-flip involution restores exact original geometry across both axes
+    for (const axis of ['x', 'y'] as const) {
+      const roundTrip = mirrorJobForBackSide(mirrorJobForBackSide(baseJob, axis), axis);
+      expect(roundTrip.contours).toEqual(baseJob.contours);
+      expect(roundTrip.profileTabs!.manualTabs).toEqual(baseJob.profileTabs!.manualTabs);
+      expect(roundTrip.operations![0].profileTabs!.manualTabs).toEqual(
+        baseJob.operations![0].profileTabs!.manualTabs
+      );
+      expect(Array.from(roundTrip.heightmap!.data)).toEqual(Array.from(baseJob.heightmap!.data));
+    }
+
+    // 6. Degenerate stock size returns empty / safe pins without crossing centerline
+    expect(computeAlignmentPinPositions(0, 120, disabledJob.twoSidedFlip!)).toEqual([]);
+    const tinyPins = computeAlignmentPinPositions(1.5, 1.5, {
+      ...disabledJob.twoSidedFlip!,
+      enabled: true,
+      pinCount: 2,
+    });
+    expect(tinyPins[0].x).toBeLessThan(tinyPins[1].x);
+  });
 });
 
 describe('XY Job Tiling for Oversized Stock (#2)', () => {
@@ -330,5 +476,244 @@ describe('XY Job Tiling for Oversized Stock (#2)', () => {
     expect(legacyRestored.job.tiling).toBeUndefined();
 
     useProjectStore.getState().resetProject();
+  });
+
+  it('handles Liang-Barsky 2x2 diagonal crossings, reversed segments, boundary/corner grazes, and non-finite inputs', () => {
+    const tiles = computeTileGrid(600, 600, {
+      enabled: true,
+      tileWidthMm: 300,
+      tileHeightMm: 300,
+      overlapMm: 10,
+      originMode: 'stock',
+    });
+    expect(tiles).toHaveLength(4); // R1C1, R1C2, R2C1, R2C2
+
+    // Diagonal 3D ramp from (0, 0, 0) to (600, 600, -12) crosses the 2x2 seam junction
+    const diagFwd: ToolpathSegment = {
+      type: MOVE_FEED,
+      x1: 0,
+      y1: 0,
+      z1: 0,
+      x2: 600,
+      y2: 600,
+      z2: -12,
+      feedRate: 1000,
+    };
+    const diagRev: ToolpathSegment = {
+      type: MOVE_FEED,
+      x1: 600,
+      y1: 600,
+      z1: -12,
+      x2: 0,
+      y2: 0,
+      z2: 0,
+      feedRate: 1000,
+    };
+
+    for (const seg of [diagFwd, diagRev]) {
+      for (const tile of tiles) {
+        const clipped = clipLinearSegmentToBox(seg, tile);
+        if (tile.label === 'R1C1') {
+          expect(clipped).not.toBeNull();
+          expect(Math.min(clipped!.x1, clipped!.x2)).toBeCloseTo(0, 6);
+          expect(Math.max(clipped!.x1, clipped!.x2)).toBeCloseTo(305, 6);
+          expect(Math.min(clipped!.y1, clipped!.y2)).toBeCloseTo(0, 6);
+          expect(Math.max(clipped!.y1, clipped!.y2)).toBeCloseTo(305, 6);
+          // Z must interpolate linearly along x = y: z = -12 * (x / 600)
+          expect(clipped!.z1).toBeCloseTo(-12 * (clipped!.x1 / 600), 6);
+          expect(clipped!.z2).toBeCloseTo(-12 * (clipped!.x2 / 600), 6);
+        } else if (tile.label === 'R2C2') {
+          expect(clipped).not.toBeNull();
+          expect(Math.min(clipped!.x1, clipped!.x2)).toBeCloseTo(295, 6);
+          expect(Math.max(clipped!.x1, clipped!.x2)).toBeCloseTo(600, 6);
+          expect(clipped!.z1).toBeCloseTo(-12 * (clipped!.x1 / 600), 6);
+          expect(clipped!.z2).toBeCloseTo(-12 * (clipped!.x2 / 600), 6);
+        } else {
+          // Off-diagonal tiles overlap [295, 305] x [295, 305] only on the shared 10x10 mm corner seam
+          expect(clipped).not.toBeNull();
+          expect(Math.min(clipped!.x1, clipped!.x2)).toBeCloseTo(295, 6);
+          expect(Math.max(clipped!.x1, clipped!.x2)).toBeCloseTo(305, 6);
+          expect(Math.min(clipped!.y1, clipped!.y2)).toBeCloseTo(295, 6);
+          expect(Math.max(clipped!.y1, clipped!.y2)).toBeCloseTo(305, 6);
+          expect(clipped!.z1).toBeCloseTo(-12 * (clipped!.x1 / 600), 6);
+          expect(clipped!.z2).toBeCloseTo(-12 * (clipped!.x2 / 600), 6);
+        }
+      }
+    }
+
+    const r1c1 = tiles[0]; // maxX = 305, maxY = 305
+
+    // Axis-aligned segment lying strictly ON the X=305 boundary is kept & clipped to Y<=305
+    const onBoundary = clipLinearSegmentToBox(
+      { type: MOVE_FEED, x1: 305, y1: 100, z1: -2, x2: 305, y2: 400, z2: -5, feedRate: 800 },
+      r1c1
+    );
+    expect(onBoundary).not.toBeNull();
+    expect(onBoundary!.x1).toBe(305);
+    expect(onBoundary!.x2).toBe(305);
+    expect(onBoundary!.y1).toBe(100);
+    expect(onBoundary!.y2).toBe(305);
+    expect(onBoundary!.z2).toBeCloseTo(-2 + (-3 * 205) / 300, 6);
+
+    // Parallel segment strictly outside X=305 (at X=305.01) is rejected
+    expect(
+      clipLinearSegmentToBox(
+        { type: MOVE_FEED, x1: 305.01, y1: 100, z1: -2, x2: 305.01, y2: 200, z2: -2, feedRate: 800 },
+        r1c1
+      )
+    ).toBeNull();
+
+    // Diagonal merely grazing corner (305, 305) at a single point is rejected (zero-length)
+    expect(
+      clipLinearSegmentToBox(
+        { type: MOVE_FEED, x1: 0, y1: 610, z1: -2, x2: 610, y2: 0, z2: -2, feedRate: 800 },
+        r1c1
+      )
+    ).toBeNull();
+
+    // Zero-length & non-finite segments are rejected cleanly
+    expect(
+      clipLinearSegmentToBox(
+        { type: MOVE_FEED, x1: 100, y1: 100, z1: -2, x2: 100, y2: 100, z2: -2, feedRate: 800 },
+        r1c1
+      )
+    ).toBeNull();
+    expect(
+      clipLinearSegmentToBox(
+        { type: MOVE_FEED, x1: Number.NaN, y1: 100, z1: -2, x2: 120, y2: 100, z2: -2, feedRate: 800 },
+        r1c1
+      )
+    ).toBeNull();
+  });
+
+  it('clips MOVE_ARC segments straddling a tile seam cleanly while keeping interior arcs intact', () => {
+    const tiles = computeTileGrid(600, 200, {
+      enabled: true,
+      tileWidthMm: 300,
+      tileHeightMm: 300,
+      overlapMm: 0,
+      originMode: 'stock',
+    });
+
+    const interiorArc: ToolpathSegment = {
+      type: MOVE_ARC,
+      x1: 120,
+      y1: 100,
+      z1: -3,
+      x2: 80,
+      y2: 100,
+      z2: -3,
+      cx: 100,
+      cy: 100,
+      clockwise: true,
+      feedRate: 1000,
+    };
+    const straddlingArc: ToolpathSegment = {
+      type: MOVE_ARC,
+      x1: 320,
+      y1: 100,
+      z1: -3,
+      x2: 280,
+      y2: 100,
+      z2: -3,
+      cx: 300,
+      cy: 100,
+      clockwise: true,
+      feedRate: 1000,
+    };
+
+    const t1 = clipSegmentsToTileBox([interiorArc, straddlingArc], tiles[0], false);
+    const t2 = clipSegmentsToTileBox([interiorArc, straddlingArc], tiles[1], false);
+
+    // Interior arc stays MOVE_ARC in tile 1 and does not appear in tile 2
+    expect(t1.filter((s) => s.type === MOVE_ARC)).toHaveLength(1);
+    expect(t2.filter((s) => s.type === MOVE_ARC)).toHaveLength(0);
+
+    // Straddling arc tessellates into MOVE_FEED chords strictly within each tile's X bounds
+    const t1Chords = t1.filter((s) => s.type === MOVE_FEED);
+    const t2Chords = t2.filter((s) => s.type === MOVE_FEED);
+    expect(t1Chords.length).toBeGreaterThan(3);
+    expect(t2Chords.length).toBeGreaterThan(3);
+    for (const c of t1Chords) {
+      expect(Math.max(c.x1, c.x2)).toBeLessThanOrEqual(300 + 1e-6);
+      expect(c.z1).toBeCloseTo(-3, 4);
+      expect(c.z2).toBeCloseTo(-3, 4);
+    }
+    for (const c of t2Chords) {
+      expect(Math.min(c.x1, c.x2)).toBeGreaterThanOrEqual(300 - 1e-6);
+      expect(c.z1).toBeCloseTo(-3, 4);
+      expect(c.z2).toBeCloseTo(-3, 4);
+    }
+  });
+
+  it('preserves peck-drilled alignment dowel pins when combining Two-Sided Flip and XY Job Tiling', () => {
+    const longPlaque: Contour2D = {
+      id: 'long-two-sided',
+      closed: true,
+      points: [
+        { x: 30, y: 30 },
+        { x: 570, y: 30 },
+        { x: 570, y: 170 },
+        { x: 30, y: 170 },
+      ],
+    };
+
+    const job: JobConfig = {
+      mode: 'profile',
+      stockWidthMm: 600,
+      stockHeightMm: 200,
+      stockThicknessMm: 19,
+      safeZMm: 5,
+      maxCutDepthMm: 4,
+      tool: quarterEndmill,
+      origin: 'bottom_left',
+      twoSidedFlip: {
+        enabled: true,
+        flipAxis: 'x',
+        activeSide: 'bottom',
+        includeAlignmentPins: true,
+        pinCount: 3,
+        pinDiameterMm: 6.35, // matches quarterEndmill -> peck-drilling
+        pinDepthMm: 10,
+        pinInsetMm: 12,
+      },
+      tiling: {
+        enabled: true,
+        tileWidthMm: 300,
+        tileHeightMm: 300,
+        overlapMm: 6,
+        originMode: 'per_tile',
+      },
+      contours: [longPlaque],
+    };
+
+    const res = computeJob(job, 'Tiled Flip');
+    expect(res.stepFiles).toBeDefined();
+
+    // Both tiles should include a dedicated Alignment Dowel Pins step file (pins at X=12, 300, 588)
+    const pinTileFiles = res.stepFiles!.filter((sf) =>
+      sf.stepId.startsWith('two-sided-alignment-pins-')
+    );
+    expect(pinTileFiles).toHaveLength(2);
+
+    for (const pinFile of pinTileFiles) {
+      const deepestZ = Math.min(
+        ...pinFile.segments.filter((s) => s.type === MOVE_FEED).map((s) => Math.min(s.z1, s.z2))
+      );
+      expect(deepestZ).toBeCloseTo(-10, 3);
+      assertGrblTileSafe(pinFile.gcode, 5, 10);
+    }
+
+    // Confirm synthetic approach plunges (Z > 0 -> cut Z followed by lateral move) are still stripped
+    const syntheticSegments: ToolpathSegment[] = [
+      { type: MOVE_RAPID, x1: 0, y1: 0, z1: 5, x2: 50, y2: 50, z2: 5, feedRate: 3000 },
+      { type: MOVE_FEED, x1: 50, y1: 50, z1: 0.5, x2: 50, y2: 50, z2: -2, feedRate: 300 },
+      { type: MOVE_FEED, x1: 50, y1: 50, z1: -2, x2: 150, y2: 50, z2: -2, feedRate: 1000 },
+    ];
+    const singleTile = computeTileGrid(600, 200, job.tiling!)[0];
+    const clipped = clipSegmentsToTileBox(syntheticSegments, singleTile, false);
+    expect(clipped).toHaveLength(1);
+    expect(clipped[0].x1).toBe(50);
+    expect(clipped[0].x2).toBe(150);
   });
 });
