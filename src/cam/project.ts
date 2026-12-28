@@ -2,6 +2,7 @@ import { syncLayersWithContours } from './cad';
 import { resolvePostProcessorConfig } from './post/grbl';
 import { DEFAULT_TOOLS } from './presets';
 import { BUILTIN_TEMPLATES } from './templates';
+import { resolveJobTilingParams, resolveTwoSidedFlipParams } from './tiling';
 import {
   CleanupPassDirection,
   Contour2D,
@@ -9,11 +10,13 @@ import {
   InvertFrameShape,
   InvertRaisedParams,
   JobConfig,
+  JobTilingParams,
   OperationMode,
   PostProcessorConfig,
   TextEngravingParams,
   ToolBit,
   ToolpathTemplate,
+  TwoSidedFlipParams,
   WorkOrigin,
 } from './types';
 
@@ -480,6 +483,16 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
     };
   }
 
+  const twoSidedFlip: TwoSidedFlipParams | undefined =
+    rawJob.twoSidedFlip && typeof rawJob.twoSidedFlip === 'object'
+      ? resolveTwoSidedFlipParams(rawJob.twoSidedFlip as Partial<TwoSidedFlipParams>)
+      : undefined;
+
+  const tiling: JobTilingParams | undefined =
+    rawJob.tiling && typeof rawJob.tiling === 'object'
+      ? resolveJobTilingParams(rawJob.tiling as Partial<JobTilingParams>)
+      : undefined;
+
   const job: JobConfig = {
     ...(rawJob as unknown as JobConfig),
     stockWidthMm,
@@ -496,6 +509,8 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
     postProcessor,
     cleanupDirection,
     invertRaised,
+    twoSidedFlip,
+    tiling,
   };
 
   const rawTemplates = Array.isArray(obj.templates)

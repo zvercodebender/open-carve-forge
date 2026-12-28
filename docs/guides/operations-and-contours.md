@@ -133,6 +133,20 @@ When a multi-operation stack (or two-bit clearance + V-bit job) is active, **Exp
 
 ---
 
+## 5. Two-Sided Job Flip & XY Job Tiling (`Stock & Machine`)
+
+Both features live inside the **Stock & Machine** collapsible section and persist automatically across IndexedDB autosave and `.ocf` project files:
+
+- **Two-Sided Job Flip (`job.twoSidedFlip`):**
+  - Choose **Flip Axis** (`Left ↔ Right (X)` or `Top ↔ Bottom (Y)`) and **Active Side** (`Top Side` or `Bottom (Mirrored)`).
+  - Enable **Emit Alignment Dowel Pin `.nc` Step** to prepend a dedicated registration drilling/boring `.nc` file (`2` center pins, `3` asymmetric anti-reversal pins, or `4` corner pins). Exact bit-size dowels peck-drill straight down; larger dowels bore smoothly with 3D helical `G2` arcs.
+  - Switch **Active Side** to **`Bottom (Mirrored)`** after flipping the stock onto the pins so bottom-side artwork aligns cleanly with the top side.
+- **XY Job Tiling (`job.tiling`):**
+  - Set **Tile W**, **Tile H** (matching your CNC's safe working travel, e.g., `300 × 300 mm`), and **Overlap** (`5 mm` default) to split oversized stock into indexed per-tile `.nc` files (`R1C1`, `R1C2`, ...).
+  - **`Per-Tile (Slide Fence)`** shifts each tile so `(X0, Y0)` is that tile's bottom-left reference zero — slide the board along your fence by `Tile W` (or `Tile H`) and run the next numbered `.nc` file without re-zeroing. **`Global Stock Origin`** retains full stock coordinates.
+
+---
+
 ## Step-by-Step Example: V-Carved Plaque + Profile Cutout with Tabs
 
 1. Click **`+ Frame`** in **Layers** to place an `Outer Cutout Frame` on the `Cutout` layer around your artwork on the `Default` layer.
