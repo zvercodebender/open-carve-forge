@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { computeJob } from '../src/cam/engine';
+import { emitGrblGcode } from '../src/cam/post/grbl';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
-import { JobConfig } from '../src/cam/types';
+import { JobConfig, MOVE_FEED, ToolpathSegment } from '../src/cam/types';
 
 describe('GRBL Post-Processor & Inlay Pipeline Safety', () => {
   const sampleJob: JobConfig = {
@@ -50,5 +51,42 @@ describe('GRBL Post-Processor & Inlay Pipeline Safety', () => {
     // outward prismatic allowance Delta_out + r_tip = 3.5*tan(30°) + 0.05 = 2.071mm -> [37.929, 82.071]
     expect(maleResult.gcode).toContain('X82.071');
     expect(maleResult.gcode).toContain('X37.929');
+  });
+
+  it('never emits phantom G0 safe-Z retracts between connected sub-micron floating-point segments', () => {
+    // Connected polyline whose coordinates have sub-micron decimals (e.g. .8274 -> round3 = .827, diff = 4e-4 > 1e-4).
+    // Regression guard: emitGrblGcode must quantize start & end identically so connected segments never trigger retracts.
+    const pts = [
+      { x: 10.1234, y: 20.5678, z: -0.5004 },
+      { x: 10.8274, y: 21.3894, z: -0.7514 },
+      { x: 11.4196, y: 22.1046, z: -1.1236 },
+      { x: 12.0044, y: 22.9914, z: -1.5004 },
+      { x: 12.6786, y: 23.4566, z: -1.5004 },
+    ];
+    const connectedSegs: ToolpathSegment[] = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      connectedSegs.push({
+        type: MOVE_FEED,
+        x1: pts[i].x,
+        y1: pts[i].y,
+        z1: pts[i].z,
+        x2: pts[i + 1].x,
+        y2: pts[i + 1].y,
+        z2: pts[i + 1].z,
+        feedRate: 800,
+      });
+    }
+
+    const gcode = emitGrblGcode(
+      { ...sampleJob, origin: 'center', safeZMm: 5.0804 },
+      connectedSegs
+    );
+    const g0SafeZLines = gcode
+      .split('\n')
+      .map((l) => l.split(';')[0].trim())
+      .filter((l) => l === 'G0 Z5.080');
+
+    // Only initial safe-Z lift + final safe-Z retract (2 total), ZERO mid-chain phantom retracts!
+    expect(g0SafeZLines).toHaveLength(2);
   });
 });

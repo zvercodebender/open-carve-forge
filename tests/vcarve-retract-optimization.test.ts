@@ -826,8 +826,15 @@ describe('V-Carve & Flat Clearing Vertical Retract Optimization (#32)', () => {
     const midChannelAirCuts = radii.filter((r) => r > 17.0 && r < 29.0);
     expect(midChannelAirCuts).toHaveLength(0);
 
-    // Total retracts across all 5 Z-passes stay minimal (<= 6)
-    expect(countVerticalRetracts(vbitStep.segments)).toBeLessThanOrEqual(6);
+    // Total retracts across all 5 Z-passes stay minimal (<= 6) — verify BOTH segments AND emitted .nc G-code!
+    const segRetracts = countVerticalRetracts(vbitStep.segments);
+    expect(segRetracts).toBeLessThanOrEqual(6);
+    const gcodeRetracts = vbitStep.gcode
+      .split('\n')
+      .map((l) => l.split(';')[0].trim())
+      .filter((l) => l === 'G0 Z5.000').length;
+    // Initial header G0 Z5.000 + actual retracts (must never explode from 0.001 mm rounding drift)
+    expect(gcodeRetracts).toBeLessThanOrEqual(segRetracts + 2);
 
     // Depth-first multi-region linear_x clearing on 4 separate squares across 5 passes
     const fourSquares: Contour2D[] = [0, 1, 2, 3].map((i) => {
