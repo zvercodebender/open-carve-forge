@@ -6,7 +6,15 @@
 
 **Launch directly in your browser:** https://zvercodebender.github.io/open-carve-forge/
 
-Zero-install, free open-source browser 2.5D CAD/CAM application — a web-based alternative to Vectric VCarve, Carbide Create, and Scorch Works' F-Engrave. Computes medial-axis V-carves, cutting-board prismatic V-carve inlays (female pocket + mirrored male plug with live 2D mating cross-section), one-click raised/inverted text, single-line `.cxf`/Hershey stick-font scoring, 2D pockets/profiles with helical `G2`/`G3` entries and interactive holding tabs, and 3D 16-bit heightmap/STL relief toolpaths inside a Web Worker, exporting deterministic GRBL 1.1+ G-code (`.nc`) ready for CNCjs, Shapeoko, FoxAlien, and 3018-class hobby CNC routers.
+**OpenCarveForge** is a free, open-source, zero-install **browser-based 2.5D CNC CAD/CAM** application built for woodworkers, makers, and hobby CNC machinists. Designed as a modern web alternative to **Vectric VCarve**, **Carbide Create**, **Easel**, and **Scorch Works' F-Engrave**, it runs 100% locally in your browser with no cloud account, no subscription, and no software to install.
+
+Import **SVG**, **DXF**, **TTF/OTF** fonts, **single-line `.cxf`/Hershey stick fonts**, **PNG/JPG bitmaps**, **16-bit grayscale heightmaps**, or **3D STL meshes**, lay them out on an interactive 2D CAD canvas, and preview the finished cut in a real-time **3D carved wood simulation**. Powered by a non-blocking Web Worker engine, OpenCarveForge generates deterministic **GRBL 1.1+ G-code (`.nc`)** ready for **CNCjs**, **UGS**, **gSender**, **Shapeoko**, **FoxAlien**, **X-Carve**, **Onefinity**, and **3018-class CNC routers**.
+
+- **Medial-Axis V-Carving & Raised Text:** Variable-depth V-carving with flat-bottom clearing (`Concentric`, `Linear X`, `Linear Y`, `Crosshatch`), two-bit roughing/cleanup, single-line centerline scoring, and one-click **Invert / Raised Artwork** framing.
+- **Cutting-Board Prismatic V-Carve Inlays:** Automatic female pocket + mirrored male plug generation with precision `inlay depth`, `glue gap`, and `top air gap` controls — plus a live **interactive 2D mating cross-section diagram** to verify fit before cutting wood.
+- **2D Pocketing, Rest Machining & Profile Cutouts:** Island-aware pocketing, multi-bit rest machining, smooth **3D helical `G2`/`G3` ramp entries**, nearest-neighbor rapid-travel optimization, and draggable holding tabs.
+- **3D Relief Carving:** Native 16-bit PNG/TIFF heightmap decoding and STL depth rastering with tapered ball-nose collision compensation.
+- **Shop-Floor Safety & Control:** Automated **Pre-Flight CNC Safety Checklist** (deepest Z vs. stock thickness, out-of-bounds alerts, missing-tab checks), multi-operation tool stacks (`M0` pauses or separate per-tool `.nc` export), `mm`/`in` switching, custom tool presets, and local IndexedDB autosave + `.ocf` project files.
 
 ## Screenshots
 
