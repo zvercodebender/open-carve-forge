@@ -67,7 +67,8 @@ All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock
 
 ## Milestone Summary
 - **Milestones 1–3 (Complete):** Medial-axis V-carve & prismatic inlay solvers, `clipper2-ts` pocketing/rest/tabs, `G2`/`G3` arc fitting & helical entries, 16-bit PNG/TIFF & STL 3D relief carving, and GRBL post-processor customization.
-- **Milestone 4 (Active):** SVG/DXF/TTF/CXF/Bitmap importers, 2D CAD canvas, layers & per-op contour assignment, inlay cross-section diagram, X/Y/crosshatch cleanup, Invert/Raised Text mode, IndexedDB autosave & `.ocf` persistence are complete; remaining items (two-sided flip, XY tiling, template editor, playback, UI polish) are tracked in [docs/ROADMAP.md](./ROADMAP.md).
+- **Milestone 4 / `v1.0.0` (Complete):** SVG/DXF/TTF/CXF/Bitmap importers, 2D CAD canvas, layers & per-op contour assignment, inlay cross-section diagram, X/Y/crosshatch cleanup, Invert/Raised Text mode, V-carve/clearing vertical retract optimization, visual Multi-Op Template Library Editor, Two-Sided Job Flip & XY Job Tiling, 3D animated spinning-bit toolpath playback & camera presets, Pre-Flight Safety Checklist, and IndexedDB autosave & `.ocf` persistence.
+- **Milestone 5 / `v1.1.0` (Next):** UI enhancements (drag-and-drop import, keyboard shortcuts, 2D rulers/snap/guides, full-file G-code inspector, tooltips, quick-start demos, toasts, bright-workshop theme), worker progress/cancellation, undo/redo, and VitePress `/docs/` site — tracked in [docs/ROADMAP.md](./ROADMAP.md).
 
 ## System Architecture & Data Flow
 
