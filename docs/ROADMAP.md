@@ -54,15 +54,15 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Stay-down medial trail traversal (with inline out-and-back short corner spurs), interior `flatCleared` medial exclusion in two-bit mode, collision-checked stay-down in-pocket stepover links for Concentric / Linear X / Linear Y / Crosshatch clearing, and two-stage rapid-to-clearance (`+0.5 mm`) plunges cut vertical Z retracts and plunge time by 80–98%.
 - [x] **Custom Multi-Op Template Library UI Editor (`src/components/TemplateLibraryModal.tsx`, `src/cam/templates.ts`, `src/store/projectStore.ts`)**
   - Visual two-pane modal editor (`Library` / `Save` in `Operations & Contour Assignment`) to create, capture from active stacks, duplicate built-ins, reorder/edit mode-scoped steps (`mm`/`in`), delete custom templates, and import/export strictly validated `.ocf-template.json` files.
+- [x] **Two-Sided Job Flip & XY Job Tiling (`src/cam/tiling.ts`, `src/cam/engine.ts`, `src/cam/project.ts`, `src/App.tsx`)**
+  - Generates mirror-symmetric 2-, 3- (asymmetric-along-axis), or 4-pin alignment dowel hole `.nc` steps (peck-drilled for exact bit diameter or helically bored with `G2` arcs for larger dowels) and automatically mirrors bottom-side contours across the configured `X` or `Y` flip axis.
+  - Splits oversized toolpaths across an indexed XY tile grid (`R1C1`, `R1C2`, ...) using exact Liang-Barsky clipping with 3D Z interpolation, configurable seam overlap, and per-tile fence-slide or global stock origins, persisted across IndexedDB & `.ocf`.
 
 ---
 
 ## Remaining Features
 
 ### 1. Planned Roadmap Items
-- [ ] **Two-Sided Job Flip & XY Job Tiling** ([#2](https://github.com/zvercodebender/open-carve-forge/issues/2))
-  - Generate symmetric alignment pin / dowel holes for accurate two-sided stock flips.
-  - Split oversized toolpaths into indexed XY tiles for carving boards larger than the CNC bed (e.g., FoxAlien Masuter 3S).
 - [ ] **Worker Progress & Cancellation** ([#4](https://github.com/zvercodebender/open-carve-forge/issues/4))
   - Stream progress percentage updates during heavy 3D relief or dense-SVG calculations and support cancelling/restarting in-flight worker jobs.
 

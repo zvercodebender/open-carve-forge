@@ -34,6 +34,12 @@ import {
 import { BitmapTraceParams } from './cam/importers/bitmap';
 import { HeightmapLoadOptions } from './cam/importers/heightmap';
 import { DEFAULT_POST_PROCESSOR, resolvePostProcessorConfig } from './cam/post/grbl';
+import {
+  DEFAULT_JOB_TILING,
+  DEFAULT_TWO_SIDED_FLIP,
+  resolveJobTilingParams,
+  resolveTwoSidedFlipParams,
+} from './cam/tiling';
 import { DEFAULT_TOOLS } from './cam/presets';
 import { buildProjectFilename, PROJECT_FILE_EXTENSION } from './cam/project';
 import {
@@ -1442,6 +1448,241 @@ export function App() {
                   )}
                 </div>
               )}
+
+              {/* Two-Sided Job Flip & Alignment Dowel Pins */}
+              <div className="space-y-2 pt-1.5 border-t border-slate-800">
+                <label
+                  className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
+                  title="Enable symmetric dowel alignment pins and mirrored bottom-side machining for two-sided flips"
+                >
+                  <span className="font-medium">Two-Sided Job Flip</span>
+                  <div className="flex items-center gap-1.5">
+                    {job.twoSidedFlip?.enabled && (
+                      <span className="rounded bg-sky-900/60 border border-sky-700/60 px-1.5 py-0.2 text-[9px] font-medium text-sky-200">
+                        {job.twoSidedFlip.activeSide === 'bottom' ? 'Bottom (Mirrored)' : 'Top Side'}
+                      </span>
+                    )}
+                    <input
+                      type="checkbox"
+                      checked={Boolean(job.twoSidedFlip?.enabled)}
+                      onChange={(e) => {
+                        const base = resolveTwoSidedFlipParams(job.twoSidedFlip ?? DEFAULT_TWO_SIDED_FLIP);
+                        setJob({
+                          ...job,
+                          twoSidedFlip: { ...base, enabled: e.target.checked },
+                        });
+                      }}
+                    />
+                  </div>
+                </label>
+
+                {job.twoSidedFlip?.enabled && (() => {
+                  const flip = resolveTwoSidedFlipParams(job.twoSidedFlip);
+                  const updateFlip = (patch: Partial<typeof flip>) =>
+                    setJob({ ...job, twoSidedFlip: { ...flip, ...patch } });
+                  return (
+                    <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950/60 p-2">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="block text-[10px] text-slate-400">
+                          <span>Flip Axis</span>
+                          <select
+                            value={flip.flipAxis}
+                            onChange={(e) =>
+                              updateFlip({ flipAxis: e.target.value as 'x' | 'y' })
+                            }
+                            className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-[11px] text-slate-100"
+                          >
+                            <option value="x">Left ↔ Right (X)</option>
+                            <option value="y">Top ↔ Bottom (Y)</option>
+                          </select>
+                        </label>
+                        <label className="block text-[10px] text-slate-400">
+                          <span>Active Side</span>
+                          <select
+                            value={flip.activeSide}
+                            onChange={(e) =>
+                              updateFlip({ activeSide: e.target.value as 'top' | 'bottom' })
+                            }
+                            className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-[11px] text-slate-100"
+                          >
+                            <option value="top">Top Side</option>
+                            <option value="bottom">Bottom (Mirrored)</option>
+                          </select>
+                        </label>
+                      </div>
+                      <label className="flex items-center justify-between text-[10px] text-slate-300 cursor-pointer">
+                        <span>Emit Alignment Dowel Pin .nc Step</span>
+                        <input
+                          type="checkbox"
+                          checked={flip.includeAlignmentPins}
+                          onChange={(e) =>
+                            updateFlip({ includeAlignmentPins: e.target.checked })
+                          }
+                        />
+                      </label>
+                      {flip.includeAlignmentPins && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="block text-[10px] text-slate-400">
+                            <span>Pin Layout</span>
+                            <select
+                              value={flip.pinCount}
+                              onChange={(e) =>
+                                updateFlip({
+                                  pinCount: Number(e.target.value) as 2 | 3 | 4,
+                                })
+                              }
+                              className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-[11px] text-slate-100"
+                            >
+                              <option value={2}>2 Pins (Center)</option>
+                              <option value={3}>3 Pins (Asymmetric)</option>
+                              <option value={4}>4 Pins (Corners)</option>
+                            </select>
+                          </label>
+                          <label className="block text-[10px] text-slate-400">
+                            <span>Dowel Dia ({uLabel})</span>
+                            <input
+                              type="number"
+                              step={fineStep}
+                              value={toDisp(flip.pinDiameterMm)}
+                              onChange={(e) =>
+                                updateFlip({ pinDiameterMm: fromDisp(e.target.value, 1) })
+                              }
+                              className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-right font-mono text-[11px] text-slate-100 tabular-nums"
+                            />
+                          </label>
+                          <label className="block text-[10px] text-slate-400">
+                            <span>Pin Depth ({uLabel})</span>
+                            <input
+                              type="number"
+                              step={fineStep}
+                              value={toDisp(flip.pinDepthMm)}
+                              onChange={(e) =>
+                                updateFlip({ pinDepthMm: fromDisp(e.target.value, 0.5) })
+                              }
+                              className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-right font-mono text-[11px] text-slate-100 tabular-nums"
+                            />
+                          </label>
+                          <label className="block text-[10px] text-slate-400">
+                            <span>Edge Inset ({uLabel})</span>
+                            <input
+                              type="number"
+                              step={fineStep}
+                              value={toDisp(flip.pinInsetMm)}
+                              onChange={(e) =>
+                                updateFlip({ pinInsetMm: fromDisp(e.target.value, 2) })
+                              }
+                              className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-right font-mono text-[11px] text-slate-100 tabular-nums"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* XY Job Tiling for Oversized Stock */}
+              <div className="space-y-2 pt-1.5 border-t border-slate-800">
+                {(() => {
+                  const tiling = resolveJobTilingParams(job.tiling ?? DEFAULT_JOB_TILING);
+                  const tileCols = Math.max(
+                    1,
+                    Math.ceil((job.stockWidthMm - 1e-6) / tiling.tileWidthMm)
+                  );
+                  const tileRows = Math.max(
+                    1,
+                    Math.ceil((job.stockHeightMm - 1e-6) / tiling.tileHeightMm)
+                  );
+                  const updateTiling = (patch: Partial<typeof tiling>) =>
+                    setJob({ ...job, tiling: { ...tiling, ...patch } });
+
+                  return (
+                    <>
+                      <label
+                        className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
+                        title="Split oversized toolpaths into indexed XY tile .nc files for boards larger than your CNC bed"
+                      >
+                        <span className="font-medium">XY Job Tiling</span>
+                        <div className="flex items-center gap-1.5">
+                          {tiling.enabled && (
+                            <span className="rounded bg-amber-900/50 border border-amber-700/60 px-1.5 py-0.2 font-mono text-[9px] text-amber-200 tabular-nums">
+                              {tileCols}×{tileRows} tile{tileCols * tileRows === 1 ? '' : 's'}
+                            </span>
+                          )}
+                          <input
+                            type="checkbox"
+                            checked={tiling.enabled}
+                            onChange={(e) => updateTiling({ enabled: e.target.checked })}
+                          />
+                        </div>
+                      </label>
+
+                      {tiling.enabled && (
+                        <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950/60 p-2">
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <label className="block text-[10px] text-slate-400">
+                              <span>Tile W ({uLabel})</span>
+                              <input
+                                type="number"
+                                step={lenStep}
+                                value={toDisp(tiling.tileWidthMm)}
+                                onChange={(e) =>
+                                  updateTiling({ tileWidthMm: fromDisp(e.target.value, 10) })
+                                }
+                                className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-right font-mono text-[11px] text-slate-100 tabular-nums"
+                              />
+                            </label>
+                            <label className="block text-[10px] text-slate-400">
+                              <span>Tile H ({uLabel})</span>
+                              <input
+                                type="number"
+                                step={lenStep}
+                                value={toDisp(tiling.tileHeightMm)}
+                                onChange={(e) =>
+                                  updateTiling({ tileHeightMm: fromDisp(e.target.value, 10) })
+                                }
+                                className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-right font-mono text-[11px] text-slate-100 tabular-nums"
+                              />
+                            </label>
+                            <label className="block text-[10px] text-slate-400">
+                              <span>Overlap ({uLabel})</span>
+                              <input
+                                type="number"
+                                step={fineStep}
+                                value={toDisp(tiling.overlapMm)}
+                                onChange={(e) =>
+                                  updateTiling({ overlapMm: fromDisp(e.target.value, 0) })
+                                }
+                                className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-right font-mono text-[11px] text-slate-100 tabular-nums"
+                              />
+                            </label>
+                          </div>
+                          <label className="flex items-center justify-between text-[10px] text-slate-300">
+                            <span>Tile Origin</span>
+                            <select
+                              value={tiling.originMode}
+                              onChange={(e) =>
+                                updateTiling({
+                                  originMode: e.target.value as 'per_tile' | 'stock',
+                                })
+                              }
+                              className="rounded bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-100"
+                            >
+                              <option value="per_tile">Per-Tile (Slide Fence)</option>
+                              <option value="stock">Global Stock Origin</option>
+                            </select>
+                          </label>
+                          {tileCols === 1 && tileRows === 1 && (
+                            <p className="text-[10px] text-slate-400">
+                              Stock fits inside a single tile — reduce Tile W/H or enlarge Stock to split into multiple `.nc` tile files.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
             </>
           </CollapsibleSection>
         )}

@@ -14,6 +14,15 @@ import { solveRelief } from './solvers/relief';
 import { solveMedialAxisVCarve, solveVCarveTwoBit } from './solvers/vcarve';
 import { buildStepFilename, createJobForStep } from './templates';
 import {
+  alignMirroredReliefSegments,
+  clipSegmentsToTileBox,
+  computeTileGrid,
+  generateAlignmentPinSegments,
+  orientJobForTwoSidedFlip,
+  resolveJobTilingParams,
+  resolveTwoSidedFlipParams,
+} from './tiling';
+import {
   JobConfig,
   MOVE_FEED,
   MOVE_RAPID,
@@ -39,7 +48,7 @@ function dispatchSolver(job: JobConfig): ToolpathSegment[] {
       raw = solvePocket(job);
       break;
     case 'relief':
-      return solveRelief(job);
+      return alignMirroredReliefSegments(solveRelief(job), job);
   }
   return fitArcsToSegments(raw, job.arcFitting);
 }
@@ -315,36 +324,182 @@ function buildMultiStepResult(
   };
 }
 
+function expandStepsForTiling(
+  baseJob: JobConfig,
+  solvedSteps: SolvedOperationStep[],
+  projectName?: string
+): PerStepToolpathFile[] | undefined {
+  if (!baseJob.tiling?.enabled) return undefined;
+  const tilingCfg = resolveJobTilingParams(baseJob.tiling);
+  const tiles = computeTileGrid(baseJob.stockWidthMm, baseJob.stockHeightMm, tilingCfg);
+  if (tiles.length <= 1) return undefined;
+
+  const shiftOrigin = tilingCfg.originMode === 'per_tile';
+  const tileFiles: PerStepToolpathFile[] = [];
+  let fileIdx = 0;
+
+  for (const tile of tiles) {
+    for (const { step, job: stepJob, segments } of solvedSteps) {
+      const clipped = clipSegmentsToTileBox(segments, tile, shiftOrigin);
+      if (clipped.length === 0) continue;
+
+      const tileJob: JobConfig = {
+        ...stepJob,
+        origin: shiftOrigin ? 'bottom_left' : stepJob.origin,
+      };
+      const safeTileSegs = withSafeTransitions(tileJob, clipped);
+      const tileStep: OperationStep = {
+        ...step,
+        id: `${step.id}-${tile.label.toLowerCase()}`,
+        name: `${tile.label} ${step.name}`,
+      };
+      const spanNote =
+        tile.tileSpanXMm < tilingCfg.tileWidthMm - 1e-3 ||
+        tile.tileSpanYMm < tilingCfg.tileHeightMm - 1e-3
+          ? `, span ${tile.tileSpanXMm.toFixed(1)}x${tile.tileSpanYMm.toFixed(1)}mm`
+          : '';
+      const tileHeader = `; Tile ${tile.label} (Col ${tile.col + 1}/${tile.cols}, Row ${tile.row + 1}/${tile.rows}${spanNote})${
+        shiftOrigin
+          ? ` — Index board X=${tile.originXMm.toFixed(1)}mm, Y=${tile.originYMm.toFixed(1)}mm`
+          : ' — Global stock origin'
+      }\n`;
+      const tileGcode = tileHeader + emitGrblGcode(tileJob, safeTileSegs);
+      const stepPost = tileJob.postProcessor ?? baseJob.postProcessor;
+
+      tileFiles.push({
+        stepId: tileStep.id,
+        stepName: tileStep.name,
+        toolId: tileStep.tool.id,
+        toolName: tileStep.tool.name,
+        mode: tileStep.mode,
+        filename: buildStepFilename(fileIdx++, tileStep, projectName),
+        segments: safeTileSegs,
+        gcode: tileGcode,
+        estimatedSeconds: estimateToolpathSeconds(
+          safeTileSegs,
+          stepPost,
+          safeTileSegs.length > 0 ? 1 : 0
+        ),
+      });
+    }
+  }
+
+  return tileFiles.length > 0 ? tileFiles : undefined;
+}
+
+function buildAlignmentPinStep(baseJob: JobConfig): SolvedOperationStep | null {
+  if (!baseJob.twoSidedFlip?.enabled || !baseJob.twoSidedFlip.includeAlignmentPins) {
+    return null;
+  }
+  const flipCfg = resolveTwoSidedFlipParams(baseJob.twoSidedFlip);
+  const drillTool =
+    baseJob.clearanceTool &&
+    (baseJob.clearanceTool.type === 'endmill' || baseJob.clearanceTool.type === 'surfacing')
+      ? baseJob.clearanceTool
+      : baseJob.tool;
+
+  const pinJob: JobConfig = {
+    ...baseJob,
+    mode: 'profile',
+    tool: drillTool,
+    maxCutDepthMm: flipCfg.pinDepthMm,
+  };
+  const rawPinSegs = generateAlignmentPinSegments(pinJob, flipCfg, drillTool);
+  if (rawPinSegs.length === 0) return null;
+
+  const pinStep: OperationStep = {
+    id: 'two-sided-alignment-pins',
+    name: `Alignment Dowel Pins (${flipCfg.pinCount}x ${flipCfg.flipAxis.toUpperCase()}-Flip)`,
+    enabled: true,
+    mode: 'profile',
+    tool: drillTool,
+    maxCutDepthMm: flipCfg.pinDepthMm,
+  };
+
+  return {
+    step: pinStep,
+    job: pinJob,
+    segments: withSafeTransitions(pinJob, rawPinSegs),
+  };
+}
+
+function finalizeSolvedSteps(
+  baseJob: JobConfig,
+  solvedSteps: SolvedOperationStep[],
+  projectName?: string
+): ToolpathResult {
+  const pinStep = buildAlignmentPinStep(baseJob);
+  const stepsWithPins = pinStep ? [pinStep, ...solvedSteps] : solvedSteps;
+  const tiledStepFiles = expandStepsForTiling(baseJob, stepsWithPins, projectName);
+
+  if (stepsWithPins.length === 1 && !tiledStepFiles) {
+    const only = stepsWithPins[0];
+    const packed = packSegments(only.segments, baseJob.postProcessor);
+    const gcode = emitGrblGcode(only.job, only.segments);
+    return {
+      segments: only.segments,
+      vertexBuffer: packed.vertexBuffer,
+      moveTypeBuffer: packed.moveTypeBuffer,
+      gcode,
+      estimatedSeconds: packed.estimatedSeconds,
+      preflight: computePreFlightSummary(baseJob, only.segments, packed.estimatedSeconds),
+    };
+  }
+
+  const baseResult = buildMultiStepResult(baseJob, stepsWithPins, projectName);
+  if (tiledStepFiles) {
+    return {
+      ...baseResult,
+      stepFiles: tiledStepFiles,
+      gcode: tiledStepFiles[0].gcode,
+      preflight: computePreFlightSummary(
+        baseJob,
+        baseResult.segments,
+        baseResult.estimatedSeconds,
+        tiledStepFiles
+      ),
+    };
+  }
+  return baseResult;
+}
+
 /**
  * Main CAM pipeline entry point.
  * Dispatches single-operation jobs, two-bit V-carve/inlay cleanup jobs (flat clearance bit + V-bit),
- * or ordered multi-operation template stacks (`job.operations`), injects explicit safe-Z rapid
+ * or ordered multi-operation template stacks (`job.operations`), applies optional two-sided flip
+ * mirroring + alignment dowel pin holes and XY job tiling, injects explicit safe-Z rapid
  * transitions, packs transferable TypedArrays for Three.js, and emits deterministic GRBL 1.1+ G-code.
  */
 export function computeJob(job: JobConfig, projectName?: string): ToolpathResult {
-  const enabledOps = job.operations?.filter((s) => s.enabled !== false) ?? [];
+  // Apply optional two-sided bottom-side mirroring (contours, manual holding tabs, heightmap)
+  const orientedJob = orientJobForTwoSidedFlip(job);
+
+  const enabledOps = orientedJob.operations?.filter((s) => s.enabled !== false) ?? [];
 
   if (enabledOps.length > 0) {
     const solvedSteps: SolvedOperationStep[] = enabledOps.map((step) => {
-      const stepJob = createJobForStep(job, step);
+      const stepJob = createJobForStep(orientedJob, step);
       const stepSegments = withSafeTransitions(stepJob, dispatchSolver(stepJob));
       return { step, job: stepJob, segments: stepSegments };
     });
-    return buildMultiStepResult(job, solvedSteps, projectName);
+    return finalizeSolvedSteps(orientedJob, solvedSteps, projectName);
   }
 
   // Apply layer visibility and optional single-operation contour subset filtering
   const resolvedContours = resolveOperationContours(
-    job.contours,
-    job.layers,
-    job.targetContourIds
+    orientedJob.contours,
+    orientedJob.layers,
+    orientedJob.targetContourIds
   );
   const activeContours =
-    (job.mode === 'vcarve' || job.mode === 'pocket') && job.invertRaised?.enabled
-      ? applyInvertRaisedContours(resolvedContours, job.invertRaised)
+    (orientedJob.mode === 'vcarve' || orientedJob.mode === 'pocket') &&
+    orientedJob.invertRaised?.enabled
+      ? applyInvertRaisedContours(resolvedContours, orientedJob.invertRaised)
       : resolvedContours;
   const activeJob: JobConfig =
-    activeContours === job.contours ? job : { ...job, contours: activeContours };
+    activeContours === orientedJob.contours
+      ? orientedJob
+      : { ...orientedJob, contours: activeContours };
 
   // Two-bit roughing/cleanup export for inlays and V-carving when a flat clearance bit is configured
   const isTwoBitEligible =
@@ -398,7 +553,7 @@ export function computeJob(job: JobConfig, projectName?: string): ToolpathResult
           ),
         },
       ];
-      return buildMultiStepResult(activeJob, solvedSteps, projectName);
+      return finalizeSolvedSteps(activeJob, solvedSteps, projectName);
     }
 
     // Clearance bit could not fit inside narrow geometry -> fall through with V-bit only
@@ -406,27 +561,39 @@ export function computeJob(job: JobConfig, projectName?: string): ToolpathResult
       activeJob,
       fitArcsToSegments(twoBit.vbitSegments, activeJob.arcFitting)
     );
-    const packed = packSegments(segments, activeJob.postProcessor);
-    return {
-      segments,
-      vertexBuffer: packed.vertexBuffer,
-      moveTypeBuffer: packed.moveTypeBuffer,
-      gcode: emitGrblGcode(activeJob, segments),
-      estimatedSeconds: packed.estimatedSeconds,
-      preflight: computePreFlightSummary(activeJob, segments, packed.estimatedSeconds),
-    };
+    return finalizeSolvedSteps(
+      activeJob,
+      [
+        {
+          step: {
+            id: `single-${activeJob.mode}`,
+            name: activeJob.mode,
+            mode: activeJob.mode,
+            tool: activeJob.tool,
+          },
+          job: activeJob,
+          segments,
+        },
+      ],
+      projectName
+    );
   }
 
   const segments = withSafeTransitions(activeJob, dispatchSolver(activeJob));
-  const packed = packSegments(segments, activeJob.postProcessor);
-  const gcode = emitGrblGcode(activeJob, segments);
-
-  return {
-    segments,
-    vertexBuffer: packed.vertexBuffer,
-    moveTypeBuffer: packed.moveTypeBuffer,
-    gcode,
-    estimatedSeconds: packed.estimatedSeconds,
-    preflight: computePreFlightSummary(activeJob, segments, packed.estimatedSeconds),
-  };
+  return finalizeSolvedSteps(
+    activeJob,
+    [
+      {
+        step: {
+          id: `single-${activeJob.mode}`,
+          name: activeJob.mode,
+          mode: activeJob.mode,
+          tool: activeJob.tool,
+        },
+        job: activeJob,
+        segments,
+      },
+    ],
+    projectName
+  );
 }
