@@ -1,9 +1,21 @@
 import { Grid, OrbitControls } from '@react-three/drei';
-import { Canvas } from '@react-three/fiber';
-import { useEffect, useMemo, useState } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Pause, Play, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
-import { Contour2D, MOVE_RAPID, WorkOrigin } from '../cam/types';
+import { Contour2D, MOVE_ARC, MOVE_RAPID, ToolBit, WorkOrigin } from '../cam/types';
+import {
+  buildPlaybackIndex,
+  CameraPreset,
+  computeCameraPresetPose,
+  PLAYBACK_SPEEDS,
+  PlaybackIndex,
+  PlaybackPose,
+  samplePlaybackPose,
+} from '../utils/toolpathPlayback';
+import { DisplayUnit, mmToDisplay, unitLabel } from '../utils/units';
 
 export interface Viewport3DProps {
   stockWidthMm: number;
@@ -17,6 +29,10 @@ export interface Viewport3DProps {
   simWidth: number;
   simHeight: number;
   simHeights: Float32Array | null;
+  /** Optional active tool bit used to shape the animated 3D playback cutter mesh. */
+  tool?: ToolBit;
+  /** Optional display unit (`mm` or `in`) for playback Z readout (defaults to `'mm'`). */
+  displayUnit?: DisplayUnit;
 }
 
 /**
@@ -375,6 +391,165 @@ function WorkOriginGizmo({
   );
 }
 
+function CameraPresetController({
+  presetRequest,
+  stockWidthMm,
+  stockHeightMm,
+  stockThicknessMm,
+  controlsRef,
+}: {
+  presetRequest: { preset: CameraPreset; seq: number } | null;
+  stockWidthMm: number;
+  stockHeightMm: number;
+  stockThicknessMm: number;
+  controlsRef: React.RefObject<OrbitControlsImpl | null>;
+}) {
+  const { camera } = useThree();
+
+  useEffect(() => {
+    if (!presetRequest) return;
+    const pose = computeCameraPresetPose(
+      presetRequest.preset,
+      stockWidthMm,
+      stockHeightMm,
+      stockThicknessMm
+    );
+    camera.up.set(pose.up[0], pose.up[1], pose.up[2]);
+    camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+    const controls = controlsRef.current;
+    if (controls) {
+      controls.target.set(pose.target[0], pose.target[1], pose.target[2]);
+      controls.update();
+    } else {
+      camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
+    }
+  }, [presetRequest, stockWidthMm, stockHeightMm, stockThicknessMm, camera, controlsRef]);
+
+  return null;
+}
+
+function AnimatedCncBit({
+  pose,
+  tool,
+  isPlaying,
+  playbackIndex,
+  speedMultiplier,
+  onAdvance,
+}: {
+  pose: PlaybackPose | null;
+  tool?: ToolBit;
+  isPlaying: boolean;
+  playbackIndex: PlaybackIndex;
+  speedMultiplier: number;
+  onAdvance: (deltaProgress: number) => void;
+}) {
+  const spinGroupRef = useRef<THREE.Group | null>(null);
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    if (spinGroupRef.current) {
+      // Visual spindle rotation around vertical Z axis
+      const spinRadPerSec = isPlaying ? 26 : 3.5;
+      spinGroupRef.current.rotation.z += dt * spinRadPerSec;
+    }
+    if (isPlaying && playbackIndex.totalLengthMm > 0) {
+      // Complete a full job traversal in ~18 seconds at 1x speed
+      const baseDurationSec = 18;
+      onAdvance((dt * speedMultiplier) / baseDurationSec);
+    }
+  });
+
+  if (!pose) return null;
+
+  const diameter = Math.max(1.2, Math.min(28, tool?.diameterMm ?? 6.35));
+  const radius = diameter / 2;
+  const shankRadius = Math.max(1.5, Math.min(radius, 3.175));
+  const toolType = tool?.type ?? 'vbit';
+  const isRapid = pose.moveType === MOVE_RAPID;
+  const accentColor = isRapid
+    ? '#f97316'
+    : pose.moveType === MOVE_ARC
+      ? '#34d399'
+      : '#38bdf8';
+
+  const vAngleDeg = Math.max(15, Math.min(150, tool?.angleDeg ?? 60));
+  const coneHeight =
+    toolType === 'vbit'
+      ? Math.max(3, Math.min(18, radius / Math.tan(((vAngleDeg / 2) * Math.PI) / 180)))
+      : toolType === 'tapered_ballnose'
+        ? 14
+        : 10;
+  const tipRadius =
+    toolType === 'tapered_ballnose'
+      ? Math.max(0.25, Math.min(radius * 0.5, (tool?.tipDiameterMm ?? 0.5) / 2))
+      : toolType === 'vbit'
+        ? Math.max(0.05, (tool?.tipDiameterMm ?? 0.1) / 2)
+        : radius;
+
+  return (
+    <group position={[pose.x, pose.y, pose.z]}>
+      {/* Highlight ring right around active tip */}
+      <mesh position={[0, 0, 0.05]}>
+        <ringGeometry args={[Math.max(1.0, radius * 0.7), Math.max(1.6, radius * 1.15), 24]} />
+        <meshBasicMaterial color={accentColor} side={THREE.DoubleSide} transparent opacity={0.85} />
+      </mesh>
+
+      {/* Spinning tool geometry oriented along +Z (tip at local Z=0) */}
+      <group ref={spinGroupRef}>
+        {/* Cutting profile */}
+        {toolType === 'vbit' ? (
+          <mesh position={[0, 0, coneHeight / 2]} rotation={[-Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[tipRadius, radius, coneHeight, 20]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.25} />
+          </mesh>
+        ) : toolType === 'tapered_ballnose' ? (
+          <>
+            <mesh position={[0, 0, tipRadius]}>
+              <sphereGeometry args={[tipRadius, 16, 12]} />
+              <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.25} />
+            </mesh>
+            <mesh position={[0, 0, tipRadius + coneHeight / 2]} rotation={[-Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[tipRadius, radius, coneHeight, 20]} />
+              <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.25} />
+            </mesh>
+          </>
+        ) : (
+          <mesh position={[0, 0, coneHeight / 2]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[radius, radius, coneHeight, 20]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.25} />
+          </mesh>
+        )}
+
+        {/* Flute accent fins so rotation is clearly visible */}
+        <mesh position={[0, 0, coneHeight * 0.55]}>
+          <boxGeometry args={[radius * 1.95, Math.max(0.35, radius * 0.2), coneHeight * 0.5]} />
+          <meshStandardMaterial color={accentColor} metalness={0.4} roughness={0.35} />
+        </mesh>
+
+        {/* Shank */}
+        <mesh position={[0, 0, coneHeight + 9]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[shankRadius, shankRadius, 18, 16]} />
+          <meshStandardMaterial color="#94a3b8" metalness={0.8} roughness={0.3} />
+        </mesh>
+
+        {/* Collet nut */}
+        <mesh position={[0, 0, coneHeight + 21]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[shankRadius * 2.0, shankRadius * 1.8, 7, 6]} />
+          <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> = [
+  { id: 'top', label: 'Top', title: 'Top-down orthographic-style view (XY plane)' },
+  { id: 'front', label: 'Front', title: 'Front elevation view (XZ plane)' },
+  { id: 'side', label: 'Side', title: 'Right-side elevation view (YZ plane)' },
+  { id: 'iso', label: 'Iso', title: 'Isometric 3D angle' },
+  { id: 'fit', label: 'Fit Stock', title: 'Reset camera to fit full stock' },
+];
+
 export function Viewport3D({
   stockWidthMm,
   stockHeightMm,
@@ -387,12 +562,70 @@ export function Viewport3D({
   simWidth,
   simHeight,
   simHeights,
+  tool,
+  displayUnit = 'mm',
 }: Viewport3DProps) {
   const [showCarved, setShowCarved] = useState(true);
   const [showCuts, setShowCuts] = useState(true);
   const [showRapids, setShowRapids] = useState(true);
   const [showVectors, setShowVectors] = useState(true);
   const [showOrigin, setShowOrigin] = useState(true);
+
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const [cameraPresetReq, setCameraPresetReq] = useState<{
+    preset: CameraPreset;
+    seq: number;
+  } | null>(null);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackProgress, setPlaybackProgress] = useState(0);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [showBit, setShowBit] = useState(false);
+
+  const playbackIndex = useMemo(() => buildPlaybackIndex(vertexBuffer), [vertexBuffer]);
+
+  // Reset playback state cleanly whenever toolpath geometry changes
+  useEffect(() => {
+    setIsPlaying(false);
+    setPlaybackProgress(0);
+  }, [vertexBuffer]);
+
+  const currentPose = useMemo(
+    () =>
+      showBit || isPlaying || playbackProgress > 0
+        ? samplePlaybackPose(playbackIndex, vertexBuffer, moveTypeBuffer, playbackProgress)
+        : null,
+    [showBit, isPlaying, playbackProgress, playbackIndex, vertexBuffer, moveTypeBuffer]
+  );
+
+  const handleTogglePlay = () => {
+    if (playbackIndex.segmentCount === 0) return;
+    setShowBit(true);
+    if (!isPlaying && playbackProgress >= 0.999) {
+      setPlaybackProgress(0);
+    }
+    setIsPlaying((prev) => !prev);
+  };
+
+  const handleAdvancePlayback = (deltaProgress: number) => {
+    setPlaybackProgress((prev) => {
+      const next = prev + deltaProgress;
+      if (next >= 1) {
+        setIsPlaying(false);
+        return 1;
+      }
+      return next;
+    });
+  };
+
+  const handleCameraPreset = (preset: CameraPreset) => {
+    setCameraPresetReq((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }));
+  };
+
+  const uLabel = unitLabel(displayUnit);
+  const zDisplay = currentPose
+    ? mmToDisplay(currentPose.z, displayUnit).toFixed(displayUnit === 'in' ? 3 : 2)
+    : null;
 
   return (
     <div className="relative h-full w-full">
@@ -413,6 +646,14 @@ export function Viewport3D({
         <ambientLight intensity={0.65} />
         <directionalLight position={[120, -120, 220]} intensity={1.15} />
         <directionalLight position={[-100, 120, 120]} intensity={0.4} />
+
+        <CameraPresetController
+          presetRequest={cameraPresetReq}
+          stockWidthMm={stockWidthMm}
+          stockHeightMm={stockHeightMm}
+          stockThicknessMm={stockThicknessMm}
+          controlsRef={controlsRef}
+        />
 
         <CarvedWoodStock
           stockWidthMm={stockWidthMm}
@@ -435,6 +676,15 @@ export function Viewport3D({
           showRapids={showRapids}
         />
 
+        <AnimatedCncBit
+          pose={currentPose}
+          tool={tool}
+          isPlaying={isPlaying}
+          playbackIndex={playbackIndex}
+          speedMultiplier={playbackSpeed}
+          onAdvance={handleAdvancePlayback}
+        />
+
         <WorkOriginGizmo
           stockWidthMm={stockWidthMm}
           stockHeightMm={stockHeightMm}
@@ -451,8 +701,35 @@ export function Viewport3D({
           cellColor="#1e293b"
           sectionColor="#334155"
         />
-        <OrbitControls target={[stockWidthMm / 2, stockHeightMm / 2, 0]} makeDefault />
+        <OrbitControls
+          ref={controlsRef}
+          target={[stockWidthMm / 2, stockHeightMm / 2, 0]}
+          makeDefault
+        />
       </Canvas>
+
+      {/* Top-Left Quick Camera Preset Bar */}
+      <div
+        className="absolute top-3 left-3 flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-2 py-1.5 text-[11px] shadow-lg"
+        role="toolbar"
+        aria-label="3D camera presets"
+      >
+        {CAMERA_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            title={preset.title}
+            onClick={() => handleCameraPreset(preset.id)}
+            className={`rounded px-2 py-0.5 font-medium transition ${
+              cameraPresetReq?.preset === preset.id
+                ? 'bg-sky-600/30 text-sky-200 border border-sky-500/50'
+                : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white'
+            }`}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
 
       {/* Floating 3D Layer Controls */}
       <div className="absolute top-3 right-3 flex flex-wrap gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-2.5 py-2 text-xs shadow-lg">
@@ -513,8 +790,99 @@ export function Viewport3D({
         </button>
       </div>
 
+      {/* Bottom-Left Toolpath Playback Scrubber */}
+      {playbackIndex.segmentCount > 0 && (
+        <div
+          className="absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/95 backdrop-blur px-2.5 py-1.5 text-[11px] text-slate-200 shadow-lg max-w-[min(560px,calc(100%-24px))]"
+          aria-label="Toolpath playback controls"
+        >
+          <button
+            type="button"
+            onClick={handleTogglePlay}
+            aria-label={isPlaying ? 'Pause toolpath playback' : 'Play toolpath playback'}
+            title={isPlaying ? 'Pause animated bit preview' : 'Play animated bit preview'}
+            className={`flex items-center justify-center rounded p-1.5 transition ${
+              isPlaying
+                ? 'bg-sky-600 text-white hover:bg-sky-500'
+                : 'bg-slate-800 text-sky-300 border border-slate-700 hover:bg-slate-700'
+            }`}
+          >
+            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsPlaying(false);
+              setPlaybackProgress(0);
+              setShowBit(false);
+            }}
+            aria-label="Reset toolpath playback"
+            title="Reset bit to start and hide playback preview"
+            className="rounded border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+
+          <input
+            type="range"
+            aria-label="Toolpath playback timeline"
+            min={0}
+            max={1000}
+            value={Math.round(playbackProgress * 1000)}
+            onChange={(e) => {
+              setShowBit(true);
+              setIsPlaying(false);
+              setPlaybackProgress(Number(e.target.value) / 1000);
+            }}
+            className="w-28 sm:w-36 accent-sky-500 cursor-pointer"
+          />
+
+          <select
+            aria-label="Playback speed"
+            value={playbackSpeed}
+            onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
+            className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-200 tabular-nums"
+            title="Playback speed multiplier"
+          >
+            {PLAYBACK_SPEEDS.map((spd) => (
+              <option key={spd} value={spd}>
+                {spd}×
+              </option>
+            ))}
+          </select>
+
+          <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+            {Math.round(playbackProgress * 100)}%
+          </span>
+
+          {currentPose && (
+            <>
+              <span
+                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  currentPose.moveType === MOVE_RAPID
+                    ? 'border-orange-700/70 bg-orange-950/60 text-orange-300'
+                    : currentPose.moveType === MOVE_ARC
+                      ? 'border-emerald-700/70 bg-emerald-950/60 text-emerald-300'
+                      : 'border-sky-700/70 bg-sky-950/60 text-sky-300'
+                }`}
+              >
+                {currentPose.moveType === MOVE_RAPID
+                  ? 'G0 Rapid'
+                  : currentPose.moveType === MOVE_ARC
+                    ? 'G2/G3 Arc'
+                    : 'G1 Cut'}
+              </span>
+              <span className="font-mono text-[10px] text-slate-200 tabular-nums">
+                Z {zDisplay} {uLabel}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Depth & Move Legend */}
-      <div className="absolute bottom-3 right-3 flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-3 py-1.5 text-[11px] text-slate-300 shadow-lg">
+      <div className="absolute bottom-3 right-3 hidden xl:flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-3 py-1.5 text-[11px] text-slate-300 shadow-lg">
         <div className="flex items-center gap-1.5">
           <span className="inline-block h-2 w-8 rounded bg-gradient-to-r from-emerald-400 via-sky-400 to-fuchsia-500" />
           <span>Cut Depth (0 → -{maxCutDepthMm.toFixed(1)}mm)</span>

@@ -79,7 +79,7 @@ flowchart LR
     Persist["store/indexedDb.ts + cam/project.ts (.ocf) + utils/fileDialog.ts"]
     Panels["Layers, Template Library Editor, Inlay Cross-Section, Bitmap Trace, 16-Bit & STL Panels"]
     Canvas2D["Canvas2D.tsx (2D CAD & Holding Tabs)"]
-    View3D["Viewport3D.tsx (R3F Carved Wood & Toolpath)"]
+    View3D["Viewport3D.tsx (R3F Carved Wood, Animated Bit Playback & Camera Presets)"]
     Export["GRBL .nc Export & G-Code Inspector"]
   end
 

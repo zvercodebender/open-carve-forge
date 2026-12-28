@@ -2920,6 +2920,8 @@ export function App() {
                 simWidth={simWidth}
                 simHeight={simHeight}
                 simHeights={simHeights}
+                tool={job.tool}
+                displayUnit={displayUnit}
               />
               {isResizingSplit && <div className="absolute inset-0 z-20 cursor-col-resize" />}
             </div>
