@@ -17,6 +17,9 @@ import {
 } from './types';
 
 const MAX_TEMPLATE_STEPS = 32;
+/** Maximum allowed raw `.ocf-template.json` payload size (256 KB) to guard against accidental binary/oversized imports. */
+export const MAX_TEMPLATE_JSON_BYTES = 256 * 1024;
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const VALID_OPERATION_MODES = new Set<OperationMode>([
   'vcarve',
   'inlay_female_pocket',
@@ -337,39 +340,62 @@ function optionalFiniteInRange(
 }
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+  const proto = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownProp(obj: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
 }
 
 function sanitizeToolBit(raw: unknown, label: string): ToolBit {
   if (!isPlainRecord(raw)) {
     throw new Error(`Invalid template JSON: "${label}" must be an object.`);
   }
-  const typeRaw = raw.type;
+  const typeRaw = ownProp(raw, 'type');
   if (typeof typeRaw !== 'string' || !VALID_TOOL_TYPES.has(typeRaw as ToolType)) {
     throw new Error(`Invalid template JSON: "${label}.type" is not a supported tool type.`);
   }
 
   const tool: ToolBit = {
-    id: sanitizeShortText(raw.id, 'custom-tool', 80),
-    name: sanitizeShortText(raw.name, 'Custom Tool', 120),
+    id: sanitizeShortText(ownProp(raw, 'id'), 'custom-tool', 80),
+    name: sanitizeShortText(ownProp(raw, 'name'), 'Custom Tool', 120),
     type: typeRaw as ToolType,
-    diameterMm: requireFiniteInRange(raw.diameterMm, `${label}.diameterMm`, 0.05, 150),
-    stepdownMm: requireFiniteInRange(raw.stepdownMm, `${label}.stepdownMm`, 0.05, 50),
-    stepoverRatio: requireFiniteInRange(raw.stepoverRatio, `${label}.stepoverRatio`, 0.05, 1.0),
-    feedRateMmMin: requireFiniteInRange(raw.feedRateMmMin, `${label}.feedRateMmMin`, 10, 20000),
+    diameterMm: requireFiniteInRange(ownProp(raw, 'diameterMm'), `${label}.diameterMm`, 0.05, 150),
+    stepdownMm: requireFiniteInRange(ownProp(raw, 'stepdownMm'), `${label}.stepdownMm`, 0.05, 50),
+    stepoverRatio: requireFiniteInRange(
+      ownProp(raw, 'stepoverRatio'),
+      `${label}.stepoverRatio`,
+      0.05,
+      1.0
+    ),
+    feedRateMmMin: requireFiniteInRange(
+      ownProp(raw, 'feedRateMmMin'),
+      `${label}.feedRateMmMin`,
+      10,
+      20000
+    ),
     plungeRateMmMin: requireFiniteInRange(
-      raw.plungeRateMmMin,
+      ownProp(raw, 'plungeRateMmMin'),
       `${label}.plungeRateMmMin`,
       10,
       10000
     ),
-    spindleRpm: Math.round(requireFiniteInRange(raw.spindleRpm, `${label}.spindleRpm`, 0, 60000)),
+    spindleRpm: Math.round(
+      requireFiniteInRange(ownProp(raw, 'spindleRpm'), `${label}.spindleRpm`, 0, 60000)
+    ),
   };
 
-  const angleDeg = optionalFiniteInRange(raw.angleDeg, `${label}.angleDeg`, 5, 175);
+  const angleDeg = optionalFiniteInRange(ownProp(raw, 'angleDeg'), `${label}.angleDeg`, 5, 175);
   if (angleDeg !== undefined) tool.angleDeg = angleDeg;
 
-  const tipDiameterMm = optionalFiniteInRange(raw.tipDiameterMm, `${label}.tipDiameterMm`, 0, 50);
+  const tipDiameterMm = optionalFiniteInRange(
+    ownProp(raw, 'tipDiameterMm'),
+    `${label}.tipDiameterMm`,
+    0,
+    50
+  );
   if (tipDiameterMm !== undefined) tool.tipDiameterMm = tipDiameterMm;
 
   return tool;
@@ -381,9 +407,9 @@ function sanitizeProfileTabs(raw: unknown, label: string): HoldingTabParams | un
     throw new Error(`Invalid template JSON: "${label}" must be an object.`);
   }
   return {
-    tabWidthMm: requireFiniteInRange(raw.tabWidthMm, `${label}.tabWidthMm`, 0.5, 100),
-    tabHeightMm: requireFiniteInRange(raw.tabHeightMm, `${label}.tabHeightMm`, 0.1, 50),
-    tabCount: Math.round(requireFiniteInRange(raw.tabCount, `${label}.tabCount`, 0, 64)),
+    tabWidthMm: requireFiniteInRange(ownProp(raw, 'tabWidthMm'), `${label}.tabWidthMm`, 0.5, 100),
+    tabHeightMm: requireFiniteInRange(ownProp(raw, 'tabHeightMm'), `${label}.tabHeightMm`, 0.1, 50),
+    tabCount: Math.round(requireFiniteInRange(ownProp(raw, 'tabCount'), `${label}.tabCount`, 0, 64)),
   };
 }
 
@@ -392,22 +418,31 @@ function sanitizeInlay(raw: unknown, label: string): InlayParams | undefined {
   if (!isPlainRecord(raw)) {
     throw new Error(`Invalid template JSON: "${label}" must be an object.`);
   }
-  const mirrorAxis = raw.mirrorAxis === 'y' ? 'y' : 'x';
+  const mirrorAxis = ownProp(raw, 'mirrorAxis') === 'y' ? 'y' : 'x';
   const inlay: InlayParams = {
-    inlayDepthMm: requireFiniteInRange(raw.inlayDepthMm, `${label}.inlayDepthMm`, 0.1, 50),
-    glueGapMm: requireFiniteInRange(raw.glueGapMm, `${label}.glueGapMm`, 0, 20),
-    topAirGapMm: requireFiniteInRange(raw.topAirGapMm, `${label}.topAirGapMm`, 0, 20),
+    inlayDepthMm: requireFiniteInRange(
+      ownProp(raw, 'inlayDepthMm'),
+      `${label}.inlayDepthMm`,
+      0.1,
+      50
+    ),
+    glueGapMm: requireFiniteInRange(ownProp(raw, 'glueGapMm'), `${label}.glueGapMm`, 0, 20),
+    topAirGapMm: requireFiniteInRange(ownProp(raw, 'topAirGapMm'), `${label}.topAirGapMm`, 0, 20),
     mirrorAxis,
   };
-  if (
-    typeof raw.plugBorderShape === 'string' &&
-    VALID_PLUG_BORDERS.has(raw.plugBorderShape as PlugBorderShape)
-  ) {
-    inlay.plugBorderShape = raw.plugBorderShape as PlugBorderShape;
+  const borderRaw = ownProp(raw, 'plugBorderShape');
+  if (typeof borderRaw === 'string' && VALID_PLUG_BORDERS.has(borderRaw as PlugBorderShape)) {
+    inlay.plugBorderShape = borderRaw as PlugBorderShape;
   }
-  const margin = optionalFiniteInRange(raw.plugBorderMarginMm, `${label}.plugBorderMarginMm`, 0, 100);
+  const margin = optionalFiniteInRange(
+    ownProp(raw, 'plugBorderMarginMm'),
+    `${label}.plugBorderMarginMm`,
+    0,
+    100
+  );
   if (margin !== undefined) inlay.plugBorderMarginMm = margin;
-  if (typeof raw.useMedialAxis === 'boolean') inlay.useMedialAxis = raw.useMedialAxis;
+  const useMedial = ownProp(raw, 'useMedialAxis');
+  if (typeof useMedial === 'boolean') inlay.useMedialAxis = useMedial;
   return inlay;
 }
 
@@ -416,23 +451,25 @@ function sanitizeRelief(raw: unknown, label: string): ReliefParams | undefined {
   if (!isPlainRecord(raw)) {
     throw new Error(`Invalid template JSON: "${label}" must be an object.`);
   }
+  const stratRaw = ownProp(raw, 'strategy');
   const strategy =
-    typeof raw.strategy === 'string' &&
-    VALID_RELIEF_STRATEGIES.has(raw.strategy as ReliefParams['strategy'])
-      ? (raw.strategy as ReliefParams['strategy'])
+    typeof stratRaw === 'string' &&
+    VALID_RELIEF_STRATEGIES.has(stratRaw as ReliefParams['strategy'])
+      ? (stratRaw as ReliefParams['strategy'])
       : 'raster_x';
   const relief: ReliefParams = {
     strategy,
-    includeRoughing: Boolean(raw.includeRoughing),
+    includeRoughing: Boolean(ownProp(raw, 'includeRoughing')),
     roughingAllowanceMm: requireFiniteInRange(
-      raw.roughingAllowanceMm ?? 0.5,
+      ownProp(raw, 'roughingAllowanceMm') ?? 0.5,
       `${label}.roughingAllowanceMm`,
       0,
       20
     ),
   };
-  if (raw.roughingTool !== undefined && raw.roughingTool !== null) {
-    relief.roughingTool = sanitizeToolBit(raw.roughingTool, `${label}.roughingTool`);
+  const roughingToolRaw = ownProp(raw, 'roughingTool');
+  if (roughingToolRaw !== undefined && roughingToolRaw !== null) {
+    relief.roughingTool = sanitizeToolBit(roughingToolRaw, `${label}.roughingTool`);
   }
   return relief;
 }
@@ -443,18 +480,16 @@ function sanitizeInvertRaised(raw: unknown, label: string): InvertRaisedParams |
     throw new Error(`Invalid template JSON: "${label}" must be an object.`);
   }
   const out: InvertRaisedParams = {
-    enabled: Boolean(raw.enabled),
+    enabled: Boolean(ownProp(raw, 'enabled')),
   };
-  if (
-    typeof raw.frameShape === 'string' &&
-    VALID_INVERT_SHAPES.has(raw.frameShape as InvertFrameShape)
-  ) {
-    out.frameShape = raw.frameShape as InvertFrameShape;
+  const shapeRaw = ownProp(raw, 'frameShape');
+  if (typeof shapeRaw === 'string' && VALID_INVERT_SHAPES.has(shapeRaw as InvertFrameShape)) {
+    out.frameShape = shapeRaw as InvertFrameShape;
   }
-  const marginMm = optionalFiniteInRange(raw.marginMm, `${label}.marginMm`, 0, 200);
+  const marginMm = optionalFiniteInRange(ownProp(raw, 'marginMm'), `${label}.marginMm`, 0, 200);
   if (marginMm !== undefined) out.marginMm = marginMm;
   const cornerRadiusMm = optionalFiniteInRange(
-    raw.cornerRadiusMm,
+    ownProp(raw, 'cornerRadiusMm'),
     `${label}.cornerRadiusMm`,
     0,
     100
@@ -467,49 +502,54 @@ function sanitizeOperationStep(raw: unknown, idx: number): OperationStep {
   if (!isPlainRecord(raw)) {
     throw new Error(`Invalid template JSON: step[${idx}] must be an object.`);
   }
-  const modeRaw = raw.mode;
+  const modeRaw = ownProp(raw, 'mode');
   if (typeof modeRaw !== 'string' || !VALID_OPERATION_MODES.has(modeRaw as OperationMode)) {
     throw new Error(
       `Invalid template JSON: step[${idx}].mode ("${String(modeRaw)}") is not a valid OperationMode.`
     );
   }
   const step: OperationStep = {
-    id: sanitizeShortText(raw.id, `step-${idx + 1}`, 80),
-    name: sanitizeShortText(raw.name, `Step ${idx + 1}`, 120),
-    enabled: raw.enabled !== false,
+    id: sanitizeShortText(ownProp(raw, 'id'), `step-${idx + 1}`, 80),
+    name: sanitizeShortText(ownProp(raw, 'name'), `Step ${idx + 1}`, 120),
+    enabled: ownProp(raw, 'enabled') !== false,
     mode: modeRaw as OperationMode,
-    tool: sanitizeToolBit(raw.tool, `step[${idx}].tool`),
+    tool: sanitizeToolBit(ownProp(raw, 'tool'), `step[${idx}].tool`),
   };
 
   const maxCutDepthMm = optionalFiniteInRange(
-    raw.maxCutDepthMm,
+    ownProp(raw, 'maxCutDepthMm'),
     `step[${idx}].maxCutDepthMm`,
     0.05,
     200
   );
   if (maxCutDepthMm !== undefined) step.maxCutDepthMm = maxCutDepthMm;
 
-  if (raw.clearanceTool !== undefined && raw.clearanceTool !== null) {
-    step.clearanceTool = sanitizeToolBit(raw.clearanceTool, `step[${idx}].clearanceTool`);
+  const clearanceRaw = ownProp(raw, 'clearanceTool');
+  if (clearanceRaw !== undefined && clearanceRaw !== null) {
+    step.clearanceTool = sanitizeToolBit(clearanceRaw, `step[${idx}].clearanceTool`);
   }
 
+  const cleanupDirRaw = ownProp(raw, 'cleanupDirection');
   if (
-    typeof raw.cleanupDirection === 'string' &&
-    VALID_CLEANUP_DIRECTIONS.has(raw.cleanupDirection as CleanupPassDirection)
+    typeof cleanupDirRaw === 'string' &&
+    VALID_CLEANUP_DIRECTIONS.has(cleanupDirRaw as CleanupPassDirection)
   ) {
-    step.cleanupDirection = raw.cleanupDirection as CleanupPassDirection;
+    step.cleanupDirection = cleanupDirRaw as CleanupPassDirection;
   }
 
-  const profileTabs = sanitizeProfileTabs(raw.profileTabs, `step[${idx}].profileTabs`);
+  const profileTabs = sanitizeProfileTabs(ownProp(raw, 'profileTabs'), `step[${idx}].profileTabs`);
   if (profileTabs) step.profileTabs = profileTabs;
 
-  const inlay = sanitizeInlay(raw.inlay, `step[${idx}].inlay`);
+  const inlay = sanitizeInlay(ownProp(raw, 'inlay'), `step[${idx}].inlay`);
   if (inlay) step.inlay = inlay;
 
-  const relief = sanitizeRelief(raw.relief, `step[${idx}].relief`);
+  const relief = sanitizeRelief(ownProp(raw, 'relief'), `step[${idx}].relief`);
   if (relief) step.relief = relief;
 
-  const invertRaised = sanitizeInvertRaised(raw.invertRaised, `step[${idx}].invertRaised`);
+  const invertRaised = sanitizeInvertRaised(
+    ownProp(raw, 'invertRaised'),
+    `step[${idx}].invertRaised`
+  );
   if (invertRaised) step.invertRaised = invertRaised;
 
   return step;
@@ -526,38 +566,98 @@ export function sanitizeTemplate(raw: unknown): ToolpathTemplate {
   if (!isPlainRecord(raw)) {
     throw new Error('Invalid template JSON: expected an object.');
   }
-  if (typeof raw.id !== 'string' || !raw.id.trim()) {
+  const idRaw = ownProp(raw, 'id');
+  const nameRaw = ownProp(raw, 'name');
+  const stepsRaw = ownProp(raw, 'steps');
+
+  if (typeof idRaw !== 'string' || !idRaw.trim()) {
     throw new Error('Invalid template JSON: missing "id".');
   }
-  if (typeof raw.name !== 'string' || !raw.name.trim()) {
+  if (typeof nameRaw !== 'string' || !nameRaw.trim()) {
     throw new Error('Invalid template JSON: missing "name".');
   }
-  if (!Array.isArray(raw.steps) || raw.steps.length === 0) {
+  if (!Array.isArray(stepsRaw) || stepsRaw.length === 0) {
     throw new Error('Invalid template JSON: "steps" must be a non-empty array.');
   }
-  if (raw.steps.length > MAX_TEMPLATE_STEPS) {
+  if (stepsRaw.length > MAX_TEMPLATE_STEPS) {
     throw new Error(
-      `Invalid template JSON: too many steps (${raw.steps.length}; max ${MAX_TEMPLATE_STEPS}).`
+      `Invalid template JSON: too many steps (${stepsRaw.length}; max ${MAX_TEMPLATE_STEPS}).`
     );
   }
 
   return {
-    id: sanitizeShortText(raw.id, generateCustomTemplateId(), 80),
-    name: sanitizeShortText(raw.name, 'Untitled Template', 120),
-    description: sanitizeShortText(raw.description, '', 300),
-    steps: raw.steps.map((s, idx) => sanitizeOperationStep(s, idx)),
+    id: sanitizeShortText(idRaw, generateCustomTemplateId(), 80),
+    name: sanitizeShortText(nameRaw, 'Untitled Template', 120),
+    description: sanitizeShortText(ownProp(raw, 'description'), '', 300),
+    steps: stepsRaw.map((s, idx) => sanitizeOperationStep(s, idx)),
   };
+}
+
+function safeJsonParse(rawJson: string): unknown {
+  if (typeof rawJson !== 'string' || !rawJson.trim()) {
+    throw new Error('Invalid template JSON: file is empty.');
+  }
+  if (rawJson.length > MAX_TEMPLATE_JSON_BYTES) {
+    throw new Error(
+      `Invalid template JSON: file exceeds maximum allowed size (${Math.round(MAX_TEMPLATE_JSON_BYTES / 1024)} KB).`
+    );
+  }
+  try {
+    return JSON.parse(rawJson, (key, value) =>
+      FORBIDDEN_JSON_KEYS.has(key) ? undefined : value
+    );
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'malformed JSON syntax';
+    throw new Error(`Invalid template JSON: could not parse JSON (${detail}).`);
+  }
 }
 
 /**
  * Parses and strictly validates a `.ocf-template.json` string into a clean `ToolpathTemplate`.
- * All numeric parameters are checked for finiteness and safe CNC bounds (`mm`, `deg`, `mm/min`).
+ * Strips prototype-pollution keys during JSON parsing, caps payload size, and validates all
+ * numeric parameters for finiteness and safe CNC bounds (`mm`, `deg`, `mm/min`).
  * @param json Raw JSON string.
  * @returns Sanitized `ToolpathTemplate`.
  */
 export function parseTemplateFromJson(json: string): ToolpathTemplate {
-  const parsed: unknown = JSON.parse(json);
+  const parsed = safeJsonParse(json);
   return sanitizeTemplate(parsed);
+}
+
+/**
+ * Restores saved templates from a serialized `localStorage` JSON payload while guaranteeing
+ * that all current `BUILTIN_TEMPLATES` remain present and uncorrupted even if older storage
+ * omitted newer defaults or contains malformed/corrupted entries.
+ * @param rawJson Raw `localStorage` value (or `null` when unset).
+ * @returns Sanitized array containing all built-in templates followed by valid custom templates.
+ */
+export function restoreTemplatesFromStorage(rawJson: string | null | undefined): ToolpathTemplate[] {
+  const freshBuiltins = BUILTIN_TEMPLATES.map((b) => sanitizeTemplate(b));
+  if (!rawJson || !rawJson.trim()) return freshBuiltins;
+
+  let parsed: unknown;
+  try {
+    parsed = safeJsonParse(rawJson);
+  } catch {
+    return freshBuiltins;
+  }
+  if (!Array.isArray(parsed)) return freshBuiltins;
+
+  const seenIds = new Set(freshBuiltins.map((b) => b.id));
+  const customTemplates: ToolpathTemplate[] = [];
+  for (const item of parsed) {
+    try {
+      const clean = sanitizeTemplate(item);
+      if (!seenIds.has(clean.id)) {
+        seenIds.add(clean.id);
+        customTemplates.push(clean);
+      }
+    } catch {
+      // Skip individual corrupted entries without losing built-in or other valid custom templates
+    }
+  }
+
+  return [...freshBuiltins, ...customTemplates];
 }
 
 /**

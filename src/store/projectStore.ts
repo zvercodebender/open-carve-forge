@@ -30,6 +30,7 @@ import {
   cloneTemplate,
   isBuiltinTemplateId,
   parseTemplateFromJson,
+  restoreTemplatesFromStorage,
   sanitizeTemplate,
   serializeTemplateToJson,
 } from '../cam/templates';
@@ -119,23 +120,9 @@ function loadSavedTemplates(): ToolpathTemplate[] {
     if (typeof globalThis.localStorage === 'undefined') {
       return BUILTIN_TEMPLATES;
     }
-    const raw = globalThis.localStorage.getItem(TEMPLATES_STORAGE_KEY);
-    if (!raw) return BUILTIN_TEMPLATES;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return BUILTIN_TEMPLATES;
-    const valid: ToolpathTemplate[] = [];
-    for (const item of parsed) {
-      try {
-        valid.push(sanitizeTemplate(item));
-      } catch {
-        // Skip corrupted entries cleanly
-      }
-    }
-    if (valid.length === 0) return BUILTIN_TEMPLATES;
-    // Ensure built-in templates remain available even if older storage omitted new defaults
-    const existingIds = new Set(valid.map((t) => t.id));
-    const missingBuiltins = BUILTIN_TEMPLATES.filter((b) => !existingIds.has(b.id));
-    return missingBuiltins.length > 0 ? [...missingBuiltins, ...valid] : valid;
+    return restoreTemplatesFromStorage(
+      globalThis.localStorage.getItem(TEMPLATES_STORAGE_KEY)
+    );
   } catch {
     return BUILTIN_TEMPLATES;
   }

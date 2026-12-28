@@ -7,7 +7,9 @@ import {
   createBlankTemplate,
   createTemplateFromOperations,
   isBuiltinTemplateId,
+  MAX_TEMPLATE_JSON_BYTES,
   parseTemplateFromJson,
+  restoreTemplatesFromStorage,
   serializeTemplateToJson,
 } from '../src/cam/templates';
 import { OperationStep } from '../src/cam/types';
@@ -149,12 +151,70 @@ describe('Multi-Op Template Library Editor & Security Validation (#3)', () => {
         "mode": "vcarve",
         "maxCutDepthMm": 3.0,
         "extraUntrusted": "drop-me",
-        "tool": ${JSON.stringify(vbit60)}
+        "__proto__": { "stepPolluted": true },
+        "tool": {
+          "__proto__": { "toolPolluted": true },
+          "id": "${vbit60.id}",
+          "name": "${vbit60.name}",
+          "type": "${vbit60.type}",
+          "diameterMm": ${vbit60.diameterMm},
+          "angleDeg": ${vbit60.angleDeg},
+          "tipDiameterMm": ${vbit60.tipDiameterMm},
+          "stepdownMm": ${vbit60.stepdownMm},
+          "stepoverRatio": ${vbit60.stepoverRatio},
+          "feedRateMmMin": ${vbit60.feedRateMmMin},
+          "plungeRateMmMin": ${vbit60.plungeRateMmMin},
+          "spindleRpm": ${vbit60.spindleRpm}
+        }
       }]
     }`;
     const parsed = parseTemplateFromJson(pollutedJson);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(({} as Record<string, unknown>).stepPolluted).toBeUndefined();
+    expect(({} as Record<string, unknown>).toolPolluted).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(parsed, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parsed.steps[0], '__proto__')).toBe(false);
     expect((parsed.steps[0] as unknown as Record<string, unknown>).extraUntrusted).toBeUndefined();
+
+    // Corrupted JSON syntax, blank strings, non-objects, and oversized payloads fail gracefully
+    expect(() => parseTemplateFromJson('')).toThrow(/empty/);
+    expect(() => parseTemplateFromJson('{not valid json')).toThrow(/could not parse JSON/);
+    expect(() => parseTemplateFromJson('[]')).toThrow(/expected an object/);
+    expect(() => parseTemplateFromJson('null')).toThrow(/expected an object/);
+    expect(() => parseTemplateFromJson('x'.repeat(MAX_TEMPLATE_JSON_BYTES + 1))).toThrow(
+      /maximum allowed size/
+    );
+  });
+
+  it('restores all built-in templates cleanly even when older storage omits defaults or contains corrupted entries', () => {
+    // 1. Corrupted / non-JSON / non-array storage falls back safely to all built-ins
+    expect(restoreTemplatesFromStorage(null).map((t) => t.id)).toEqual(
+      BUILTIN_TEMPLATES.map((b) => b.id)
+    );
+    expect(restoreTemplatesFromStorage('{broken-json').map((t) => t.id)).toEqual(
+      BUILTIN_TEMPLATES.map((b) => b.id)
+    );
+    expect(restoreTemplatesFromStorage('"not-an-array"').map((t) => t.id)).toEqual(
+      BUILTIN_TEMPLATES.map((b) => b.id)
+    );
+
+    // 2. Older storage containing only a custom template + one corrupted entry + a stale built-in copy
+    const customValid = createBlankTemplate(DEFAULT_TOOLS);
+    customValid.name = 'Legacy Shop Template';
+    const mixedRaw = JSON.stringify([
+      { id: BUILTIN_TEMPLATES[0].id, name: 'Stale Corrupted Builtin', steps: [] },
+      customValid,
+      { id: 'broken-entry', name: 'Broken', steps: [{ mode: 'bogus', tool: null }] },
+    ]);
+
+    const restored = restoreTemplatesFromStorage(mixedRaw);
+    // Every built-in template is preserved fresh from BUILTIN_TEMPLATES + valid custom entry kept
+    expect(restored.map((t) => t.id)).toEqual([
+      ...BUILTIN_TEMPLATES.map((b) => b.id),
+      customValid.id,
+    ]);
+    expect(restored[0].name).toBe(BUILTIN_TEMPLATES[0].name);
+    expect(restored[restored.length - 1].name).toBe('Legacy Shop Template');
   });
 
   it('wires saveTemplate, importTemplateJson, exportTemplateJson, applyTemplate, and deleteTemplate cleanly in projectStore', () => {

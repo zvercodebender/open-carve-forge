@@ -21,6 +21,8 @@ import {
   createBlankTemplate,
   createTemplateFromOperations,
   isBuiltinTemplateId,
+  MAX_TEMPLATE_JSON_BYTES,
+  serializeTemplateToJson,
 } from '../cam/templates';
 import {
   CleanupPassDirection,
@@ -253,11 +255,12 @@ export function TemplateLibraryModal({
   };
 
   const handleExport = async (tpl: ToolpathTemplate) => {
-    const json = isNewDraft && draft?.id === tpl.id
-      ? JSON.stringify(tpl, null, 2)
-      : exportTemplateJson(tpl.id);
-    if (!json) return;
     try {
+      const json =
+        isNewDraft && draft?.id === tpl.id
+          ? serializeTemplateToJson(tpl)
+          : exportTemplateJson(tpl.id);
+      if (!json) return;
       const res = await saveTextFileWithDialog({
         suggestedName: buildTemplateFilename(tpl),
         content: json,
@@ -280,6 +283,13 @@ export function TemplateLibraryModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > MAX_TEMPLATE_JSON_BYTES) {
+      setStatusMsg({
+        kind: 'err',
+        text: `File "${file.name}" is too large (${Math.round(file.size / 1024)} KB; max ${Math.round(MAX_TEMPLATE_JSON_BYTES / 1024)} KB).`,
+      });
+      return;
+    }
     try {
       const text = await file.text();
       const imported = importTemplateJson(text);
