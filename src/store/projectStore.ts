@@ -27,7 +27,10 @@ import {
 } from '../cam/project';
 import {
   BUILTIN_TEMPLATES,
+  cloneTemplate,
+  isBuiltinTemplateId,
   parseTemplateFromJson,
+  sanitizeTemplate,
   serializeTemplateToJson,
 } from '../cam/templates';
 import {
@@ -120,7 +123,19 @@ function loadSavedTemplates(): ToolpathTemplate[] {
     if (!raw) return BUILTIN_TEMPLATES;
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return BUILTIN_TEMPLATES;
-    return parsed as ToolpathTemplate[];
+    const valid: ToolpathTemplate[] = [];
+    for (const item of parsed) {
+      try {
+        valid.push(sanitizeTemplate(item));
+      } catch {
+        // Skip corrupted entries cleanly
+      }
+    }
+    if (valid.length === 0) return BUILTIN_TEMPLATES;
+    // Ensure built-in templates remain available even if older storage omitted new defaults
+    const existingIds = new Set(valid.map((t) => t.id));
+    const missingBuiltins = BUILTIN_TEMPLATES.filter((b) => !existingIds.has(b.id));
+    return missingBuiltins.length > 0 ? [...missingBuiltins, ...valid] : valid;
   } catch {
     return BUILTIN_TEMPLATES;
   }
@@ -1296,7 +1311,16 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const ops = found.steps.map((s) => ({
       ...s,
       tool: { ...s.tool },
+      clearanceTool: s.clearanceTool ? { ...s.clearanceTool } : undefined,
       profileTabs: s.profileTabs ? { ...s.profileTabs } : undefined,
+      inlay: s.inlay ? { ...s.inlay } : undefined,
+      relief: s.relief
+        ? {
+            ...s.relief,
+            roughingTool: s.relief.roughingTool ? { ...s.relief.roughingTool } : undefined,
+          }
+        : undefined,
+      invertRaised: s.invertRaised ? { ...s.invertRaised } : undefined,
     }));
     set((state) => ({
       activeTemplateId: found.id,
@@ -1309,13 +1333,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   saveTemplate: (template) => {
-    const existing = get().templates.filter((t) => t.id !== template.id);
-    const next = [...existing, template];
+    const clean = sanitizeTemplate(template);
+    const current = get().templates;
+    const existingIdx = current.findIndex((t) => t.id === clean.id);
+    const next =
+      existingIdx >= 0
+        ? current.map((t, idx) => (idx === existingIdx ? clean : t))
+        : [...current, clean];
     persistTemplates(next);
     set({ templates: next });
   },
 
   deleteTemplate: (templateId) => {
+    if (isBuiltinTemplateId(templateId)) return;
     const next = get().templates.filter((t) => t.id !== templateId);
     persistTemplates(next);
     set((state) => ({
@@ -1332,8 +1362,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   importTemplateJson: (json) => {
     const parsed = parseTemplateFromJson(json);
-    get().saveTemplate(parsed);
-    return parsed;
+    const finalTemplate = isBuiltinTemplateId(parsed.id)
+      ? cloneTemplate(parsed, parsed.name)
+      : parsed;
+    get().saveTemplate(finalTemplate);
+    return finalTemplate;
   },
 
   exportTemplateJson: (templateId) => {

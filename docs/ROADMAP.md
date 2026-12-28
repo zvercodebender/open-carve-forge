@@ -52,6 +52,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **V-Carve & Flat-Clearing Retract / Plunge Optimization (`src/cam/solvers/vcarve.ts`, `src/cam/clearing.ts`, `src/cam/engine.ts`)**
   - Object-angle Voronoi spur pruning (`>= 28°`) eliminates smooth-curve chord-discretization spurs across TTF text, SVG, DXF, and traced bitmaps while preserving crisp sharp corners.
   - Stay-down medial trail traversal (with inline out-and-back short corner spurs), interior `flatCleared` medial exclusion in two-bit mode, collision-checked stay-down in-pocket stepover links for Concentric / Linear X / Linear Y / Crosshatch clearing, and two-stage rapid-to-clearance (`+0.5 mm`) plunges cut vertical Z retracts and plunge time by 80–98%.
+- [x] **Custom Multi-Op Template Library UI Editor (`src/components/TemplateLibraryModal.tsx`, `src/cam/templates.ts`, `src/store/projectStore.ts`)**
+  - Visual two-pane modal editor (`Library` / `Save` in `Operations & Contour Assignment`) to create, capture from active stacks, duplicate built-ins, reorder/edit mode-scoped steps (`mm`/`in`), delete custom templates, and import/export strictly validated `.ocf-template.json` files.
 
 ---
 
@@ -61,8 +63,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [ ] **Two-Sided Job Flip & XY Job Tiling** ([#2](https://github.com/zvercodebender/open-carve-forge/issues/2))
   - Generate symmetric alignment pin / dowel holes for accurate two-sided stock flips.
   - Split oversized toolpaths into indexed XY tiles for carving boards larger than the CNC bed (e.g., FoxAlien Masuter 3S).
-- [ ] **Custom Multi-Op Template Library UI Editor** ([#3](https://github.com/zvercodebender/open-carve-forge/issues/3))
-  - Visual UI editor to create, edit, delete, import, and export custom multi-operation template stacks (backed by existing `saveTemplate` / `importTemplateJson` / `exportTemplateJson` store actions).
 - [ ] **Worker Progress & Cancellation** ([#4](https://github.com/zvercodebender/open-carve-forge/issues/4))
   - Stream progress percentage updates during heavy 3D relief or dense-SVG calculations and support cancelling/restarting in-flight worker jobs.
 

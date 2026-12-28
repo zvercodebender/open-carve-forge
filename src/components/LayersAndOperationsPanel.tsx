@@ -7,9 +7,11 @@ import {
   EyeOff,
   FolderPlus,
   Layers,
+  Library,
   Lock,
   Pin,
   Plus,
+  Save,
   Square,
   Target,
   Trash2,
@@ -20,6 +22,7 @@ import { DEFAULT_LAYER_ID, resolveOperationContours } from '../cam/cad';
 import { MultiToolOutputMode, OperationMode } from '../cam/types';
 import { useProjectStore } from '../store/projectStore';
 import { displayToMm, mmToDisplay, unitLabel } from '../utils/units';
+import { TemplateLibraryModal } from './TemplateLibraryModal';
 
 const MODE_BADGES: Record<OperationMode, { label: string; cls: string }> = {
   vcarve: { label: 'V-Carve', cls: 'bg-sky-900/60 text-sky-300 border-sky-700/60' },
@@ -282,47 +285,88 @@ export function OperationsStackPanel({ stepCount }: { stepCount: number }) {
   const fromDisp = (val: string, minMm = 0) =>
     Math.max(minMm, displayToMm(Number(val) || 0, displayUnit));
 
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [templateModalIntent, setTemplateModalIntent] = useState<'browse' | 'from-stack'>(
+    'browse'
+  );
+
   const ops = job.operations ?? [];
   const hasStack = ops.length > 0;
   const layers = job.layers ?? [];
 
   return (
     <div className="space-y-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-1">
         <label className="text-[11px] uppercase tracking-wider text-slate-300 font-semibold">
           Operations &amp; Contour Assignment
         </label>
-        <button
-          type="button"
-          onClick={() => addOperation('profile', selectedContourIds.length > 0)}
-          className="flex items-center gap-0.5 rounded border border-sky-700/70 bg-sky-900/40 px-1.5 py-0.5 text-[10px] font-medium text-sky-200 hover:bg-sky-800/60"
-          title="Add a new operation step (auto-assigns currently selected contours if any)"
-        >
-          <Plus className="h-3 w-3" />
-          Add Op
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setTemplateModalIntent('browse');
+              setTemplateModalOpen(true);
+            }}
+            className="flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
+            title="Open the Multi-Op Template Library Editor to create, edit, import, or export templates"
+          >
+            <Library className="h-3 w-3 text-sky-400" />
+            Library
+          </button>
+          <button
+            type="button"
+            onClick={() => addOperation('profile', selectedContourIds.length > 0)}
+            className="flex items-center gap-0.5 rounded border border-sky-700/70 bg-sky-900/40 px-1.5 py-0.5 text-[10px] font-medium text-sky-200 hover:bg-sky-800/60"
+            title="Add a new operation step (auto-assigns currently selected contours if any)"
+          >
+            <Plus className="h-3 w-3" />
+            Add Op
+          </button>
+        </div>
       </div>
 
-      {/* Template Loader */}
-      <select
-        value={activeTemplateId ?? (hasStack ? '__custom__' : '')}
-        onChange={(e) => {
-          const val = e.target.value;
-          if (val === '__custom__') return;
-          applyTemplate(val || null);
-        }}
-        className="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
-      >
-        <option value="">Single Operation Mode</option>
-        {hasStack && !activeTemplateId && (
-          <option value="__custom__">Custom Operation Stack ({ops.length})</option>
+      {/* Template Loader & Quick Save Stack */}
+      <div className="flex items-center gap-1.5">
+        <select
+          value={activeTemplateId ?? (hasStack ? '__custom__' : '')}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (val === '__custom__') return;
+            applyTemplate(val || null);
+          }}
+          className="min-w-0 flex-1 rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
+        >
+          <option value="">Single Operation Mode</option>
+          {hasStack && !activeTemplateId && (
+            <option value="__custom__">Custom Operation Stack ({ops.length})</option>
+          )}
+          {templates.map((tpl) => (
+            <option key={tpl.id} value={tpl.id}>
+              Template: {tpl.name}
+            </option>
+          ))}
+        </select>
+        {hasStack && (
+          <button
+            type="button"
+            onClick={() => {
+              setTemplateModalIntent('from-stack');
+              setTemplateModalOpen(true);
+            }}
+            className="shrink-0 flex items-center gap-1 rounded border border-emerald-700/70 bg-emerald-900/40 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-800/60"
+            title="Save this operation stack as a reusable custom template"
+          >
+            <Save className="h-3 w-3" />
+            Save
+          </button>
         )}
-        {templates.map((tpl) => (
-          <option key={tpl.id} value={tpl.id}>
-            Template: {tpl.name}
-          </option>
-        ))}
-      </select>
+      </div>
+
+      <TemplateLibraryModal
+        open={templateModalOpen}
+        initialIntent={templateModalIntent}
+        onClose={() => setTemplateModalOpen(false)}
+      />
 
       {/* Single-Operation Contour Subset Selector (2D/2.5D modes only) */}
       {!hasStack && job.mode !== 'relief' && (
