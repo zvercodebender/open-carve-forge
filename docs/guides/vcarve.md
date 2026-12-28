@@ -117,6 +117,13 @@ G1 Z-2.000 F400   ; Controlled plunge feed into hardwood
 | **Inverted Raised Text (`Linear X`)** | 2,370 retracts (`77.8 min`) | **309 retracts (`18.3 min`)** — 4.3× faster |
 | **Inverted Raised Text (`Crosshatch`)** | 4,484 retracts (`131.1 min`) | **394 retracts (`20.4 min`)** — 6.4× faster |
 
+### Practical Examples Across Vector Sources
+
+- **SVG Logos & DXF Curves:** Flattened Beziers, circles, arcs, and NURBS splines automatically benefit from object-angle spur pruning (`>= 28°`) and stay-down junction chaining. Keep **G2/G3 Arcs** enabled so smooth constant-depth walls and concentric flat clearing passes also emit compact arc moves.
+- **Traced Bitmaps (`PNG` / `JPG`):** Organic traced shapes are the biggest beneficiary of spur pruning. For cleanest V-carves on traced logos, leave **Smoothing Iterations** at `2`–`3` and **Simplify Tolerance** around `0.15`–`0.25 mm` in the **Bitmap Trace** panel so jagged pixel staircases don't appear as false sharp corners.
+- **Two-Bit Raised-Text / Inverted Plaques:** Enable **Invert / Raised Artwork**, pair a `60° V-Bit` with a `1/4"` (`6.35 mm`) upcut end mill as the **Flat-Bottom Clearance Bit**, and pick **Linear X** (along the wood grain) or **Crosshatch** for the flat floor. The end mill clears the wide background first (staying down across adjacent scanlines and retracting only around raised letter islands), and the V-bit follows with beveled letter walls and rest corners without air-cutting the cleared background.
+- **Long Narrow Borders & Fine Hairlines:** Coincident Delaunay circumcenters at square ends are merged (`0.1 µm` grid) so long rectangular borders and letter stems (`I`, `L`, `T`, `E`, `H`) keep their corner ramps attached in a single continuous pass. Strokes narrower than the bit's flat **Tip Dia** (`d_tip`) safely evaluate to `Z = 0` without diving, and if **Safe Z** is configured below `0.5 mm`, the two-stage rapid plunge automatically falls back to a direct controlled `G1` plunge from `Safe Z`.
+
 ---
 
 ## Shop & Hardwood Tips
