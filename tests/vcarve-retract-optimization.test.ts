@@ -660,4 +660,212 @@ describe('V-Carve & Flat Clearing Vertical Retract Optimization (#32)', () => {
     // Indexed polygon AABB acceleration keeps full 2-bit inverted crosshatch generation responsive
     expect(elapsedMs).toBeLessThan(4000);
   });
+
+  it('uses depth-first ping-pong multi-pass on fine stepdowns without multiplying retracts per pass (#41)', () => {
+    const fineVBit30 = {
+      ...DEFAULT_TOOLS.find((t) => t.id === 'vbit-30')!,
+      stepdownMm: 0.5, // 5 passes for 2.5 mm max depth
+    };
+
+    // 6 disconnected narrow strokes (1.4 mm wide -> full 2.4+ mm V-carve depth, pure medial axis)
+    const shapes: Contour2D[] = Array.from({ length: 6 }, (_, i) => {
+      const ox = 15 + (i % 3) * 35;
+      const oy = 15 + Math.floor(i / 3) * 35;
+      return {
+        id: `rect-${i}`,
+        closed: true,
+        points: [
+          { x: ox, y: oy },
+          { x: ox + 22, y: oy },
+          { x: ox + 22, y: oy + 1.4 },
+          { x: ox, y: oy + 1.4 },
+        ],
+      };
+    });
+
+    const job: JobConfig = {
+      mode: 'vcarve',
+      stockWidthMm: 130,
+      stockHeightMm: 90,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 2.5,
+      tool: fineVBit30,
+      origin: 'bottom_left',
+      contours: shapes,
+    };
+
+    const singlePassRes = computeJob({
+      ...job,
+      tool: { ...fineVBit30, stepdownMm: 2.5 },
+    });
+    const fivePassRes = computeJob(job);
+
+    const singleRetracts = countVerticalRetracts(singlePassRes.segments);
+    const fivePassRetracts = countVerticalRetracts(fivePassRes.segments);
+
+    // Depth-first ping-pong finishes all 5 passes per trail in place (previously ~5x retracts!)
+    expect(fivePassRetracts).toBeLessThanOrEqual(singleRetracts + 2);
+    expect(fivePassRetracts).toBeLessThanOrEqual(8);
+
+    const minZ = Math.min(
+      ...fivePassRes.segments
+        .filter((s) => s.type === MOVE_FEED)
+        .map((s) => Math.min(s.z1, s.z2))
+    );
+    expect(minZ).toBeLessThan(-2.3);
+    assertStrictGrblSafety(fivePassRes.gcode, 5.0, 2.5);
+  });
+
+  it('iteratively folds multi-level branching trees into continuous stay-down trails (#41)', () => {
+    // Y-shaped branch whose upper arms split again into secondary forks (2-level tree, ~2.0 mm strokes)
+    const forkedTree: Contour2D = {
+      id: 'antler-tree',
+      closed: true,
+      points: [
+        { x: 49, y: 15 },
+        { x: 51, y: 15 },
+        { x: 51, y: 30 },
+        { x: 57, y: 36 },
+        { x: 61, y: 34 },
+        { x: 62, y: 35.8 },
+        { x: 58.2, y: 37.8 },
+        { x: 61, y: 42 },
+        { x: 59.2, y: 43 },
+        { x: 55.5, y: 37.5 },
+        { x: 50, y: 32.5 },
+        { x: 44.5, y: 37.5 },
+        { x: 40.8, y: 43 },
+        { x: 39, y: 42 },
+        { x: 41.8, y: 37.8 },
+        { x: 38, y: 35.8 },
+        { x: 39, y: 34 },
+        { x: 43, y: 36 },
+        { x: 49, y: 30 },
+      ],
+    };
+
+    const fineVBit60 = {
+      ...vbit60,
+      stepdownMm: 0.5, // multi-pass medial carving across all forks
+    };
+
+    const res = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 100,
+      stockHeightMm: 60,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 2.5,
+      tool: fineVBit60,
+      origin: 'bottom_left',
+      contours: [forkedTree],
+    });
+
+    // Multi-level tree folds into 1 continuous stay-down path across all Z passes
+    expect(countVerticalRetracts(res.segments)).toBeLessThanOrEqual(3);
+    assertStrictGrblSafety(res.gcode, 5.0, 2.5);
+  });
+
+  it('skips pure-air flatCleared hole rings in vbitRestFloor while preserving real island walls and depth-first linear_x clearing (#41)', () => {
+    const fineVBit30 = {
+      ...DEFAULT_TOOLS.find((t) => t.id === 'vbit-30')!,
+      stepdownMm: 0.5,
+    };
+
+    // Wide Bold 'O' ring (outer r=32, real inner island r=14) where 1/16" endmill clears a wide channel
+    // between the outer wall and inner island — producing BOTH a real island hole and a flatCleared hole.
+    const boldO: Contour2D[] = [
+      {
+        id: 'outer-o',
+        closed: true,
+        points: Array.from({ length: 48 }, (_, i) => ({
+          x: 60 + 32 * Math.cos((2 * Math.PI * i) / 48),
+          y: 60 + 32 * Math.sin((2 * Math.PI * i) / 48),
+        })),
+      },
+      {
+        id: 'inner-island',
+        closed: true,
+        points: Array.from({ length: 48 }, (_, i) => ({
+          x: 60 + 14 * Math.cos((2 * Math.PI * i) / 48),
+          y: 60 + 14 * Math.sin((2 * Math.PI * i) / 48),
+        })),
+      },
+    ];
+
+    const res = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 120,
+      stockHeightMm: 120,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 2.5,
+      tool: fineVBit30,
+      clearanceTool: sixteenthEndmill,
+      cleanupDirection: 'concentric',
+      origin: 'bottom_left',
+      contours: boldO,
+    });
+
+    expect(res.stepFiles).toHaveLength(2);
+    const [flatStep, vbitStep] = res.stepFiles!;
+    assertStrictGrblSafety(flatStep.gcode, 5.0, 2.5);
+    assertStrictGrblSafety(vbitStep.gcode, 5.0, 2.5);
+
+    // 30° V-bit at 2.5 mm depth has rMax = 0.72 mm -> real outer wall at r ≈ 31.28, real inner island wall at r ≈ 14.72.
+    // The 1/16" flatCleared boundary sits ~1.5 mm further inward (~29.9 and ~16.1) inside already-cleared air.
+    const vbitFeed = vbitStep.segments.filter((s) => s.type === MOVE_FEED && Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 1e-4);
+    const radii = vbitFeed.map((s) => Math.hypot((s.x1 + s.x2) / 2 - 60, (s.y1 + s.y2) / 2 - 60));
+
+    // Real inner island wall (r ≈ 14.72) AND outer wall (r ≈ 31.28) MUST be carved
+    expect(radii.some((r) => Math.abs(r - 14.72) < 0.35)).toBe(true);
+    expect(radii.some((r) => Math.abs(r - 31.28) < 0.35)).toBe(true);
+
+    // Pure-air channel center (r in [17.0, 29.0]) must NOT be air-cut by the V-bit
+    const midChannelAirCuts = radii.filter((r) => r > 17.0 && r < 29.0);
+    expect(midChannelAirCuts).toHaveLength(0);
+
+    // Total retracts across all 5 Z-passes stay minimal (<= 6) — verify BOTH segments AND emitted .nc G-code!
+    const segRetracts = countVerticalRetracts(vbitStep.segments);
+    expect(segRetracts).toBeLessThanOrEqual(6);
+    const gcodeRetracts = vbitStep.gcode
+      .split('\n')
+      .map((l) => l.split(';')[0].trim())
+      .filter((l) => l === 'G0 Z5.000').length;
+    // Initial header G0 Z5.000 + actual retracts (must never explode from 0.001 mm rounding drift)
+    expect(gcodeRetracts).toBeLessThanOrEqual(segRetracts + 2);
+
+    // Depth-first multi-region linear_x clearing on 4 separate squares across 5 passes
+    const fourSquares: Contour2D[] = [0, 1, 2, 3].map((i) => {
+      const ox = 10 + (i % 2) * 55;
+      const oy = 10 + Math.floor(i / 2) * 55;
+      return {
+        id: `sq-${i}`,
+        closed: true,
+        points: [
+          { x: ox, y: oy },
+          { x: ox + 30, y: oy },
+          { x: ox + 30, y: oy + 30 },
+          { x: ox, y: oy + 30 },
+        ],
+      };
+    });
+    const linearMulti = computeJob({
+      mode: 'vcarve',
+      stockWidthMm: 120,
+      stockHeightMm: 120,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 2.5,
+      tool: fineVBit30,
+      clearanceTool: sixteenthEndmill,
+      cleanupDirection: 'linear_x',
+      origin: 'bottom_left',
+      contours: fourSquares,
+    });
+    assertStrictGrblSafety(linearMulti.gcode, 5.0, 2.5);
+    // Flat clearance step finishes all 4 pockets depth-first (<= 8 retracts across 5 passes instead of 20+)
+    expect(countVerticalRetracts(linearMulti.stepFiles![0].segments)).toBeLessThanOrEqual(8);
+  });
 });

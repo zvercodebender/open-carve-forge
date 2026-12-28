@@ -13,9 +13,10 @@ Run this workflow whenever cutting a new semantic version release (`vMAJOR.MINOR
 - Confirm [docs/ROADMAP.md](../../../docs/ROADMAP.md) accurately reflects completed vs. remaining features for this release.
 
 ## 2. Synchronize Package Version Before Tagging
-Keep npm metadata aligned with the SemVer tag **before** creating the tag (omit the leading `v` in JSON files):
+Keep npm metadata and local `-dev` fallbacks aligned with the SemVer tag **before** creating the tag (omit the leading `v` in JSON files):
 - Update `"version"` in `package.json` to `X.Y.Z`.
 - Update both top-level `"version"` and `packages[""].version` in `package-lock.json` to `X.Y.Z`.
+- Update the fallback dev version strings in `vite.config.ts` and `src/cam/post/grbl.ts` to `'vX.Y.Z-dev'`.
 - Confirm `public/sitemap.xml` and `README.md` links remain accurate (`https://zvercodebender.github.io/open-carve-forge/`).
 
 ## 3. Run the Full Verification Gate

@@ -152,50 +152,60 @@ function appendSegmentLines(
   offsetX: number,
   offsetY: number
 ): void {
+  const safeZRounded = round3(job.safeZMm);
+
   for (const seg of segments) {
-    const sx1 = seg.x1 - offsetX;
-    const sy1 = seg.y1 - offsetY;
-    const sx2 = seg.x2 - offsetX;
-    const sy2 = seg.y2 - offsetY;
+    // Quantize both start and end coordinates to the 0.001 mm G-code grid so consecutive
+    // connected segments match `state.curX/Y/Z` identically and never trigger spurious
+    // retract/rapid/plunge cycles from sub-micron floating-point rounding drift.
+    const sx1 = round3(seg.x1 - offsetX);
+    const sy1 = round3(seg.y1 - offsetY);
+    const sz1 = round3(seg.z1);
+    const sx2 = round3(seg.x2 - offsetX);
+    const sy2 = round3(seg.y2 - offsetY);
+    const sz2 = round3(seg.z2);
 
-    const needsStartMove =
-      Math.hypot(sx1 - state.curX, sy1 - state.curY) > 1e-4 ||
-      Math.abs(seg.z1 - state.curZ) > 1e-4;
+    const startLateralGap = Math.hypot(sx1 - state.curX, sy1 - state.curY) > 1e-4;
+    const startZGap = Math.abs(sz1 - state.curZ) > 1e-4;
 
-    if (needsStartMove) {
-      if (state.curZ < job.safeZMm - 1e-4) {
-        lines.push(`G0 Z${fmt(job.safeZMm)}`);
-        state.curZ = job.safeZMm;
+    if (startLateralGap || startZGap) {
+      if (startLateralGap && state.curZ < safeZRounded - 1e-4) {
+        lines.push(`G0 Z${fmt(safeZRounded)}`);
+        state.curZ = safeZRounded;
       }
-      if (Math.hypot(sx1 - state.curX, sy1 - state.curY) > 1e-4) {
+      if (startLateralGap) {
         lines.push(`G0 X${fmt(sx1)} Y${fmt(sy1)}`);
         state.curX = sx1;
         state.curY = sy1;
       }
 
-      if (seg.z1 < job.safeZMm - 1e-4) {
-        const plunge = Math.round(job.tool.plungeRateMmMin);
-        lines.push(`G1 Z${fmt(seg.z1)} F${plunge}`);
-        state.lastFeed = plunge;
-        state.curZ = seg.z1;
+      if (Math.abs(sz1 - state.curZ) > 1e-4) {
+        if (sz1 < state.curZ) {
+          const plunge = Math.round(job.tool.plungeRateMmMin);
+          lines.push(`G1 Z${fmt(sz1)} F${plunge}`);
+          state.lastFeed = plunge;
+        } else {
+          lines.push(`G0 Z${fmt(sz1)}`);
+        }
+        state.curZ = sz1;
       }
     }
 
     if (seg.type === MOVE_RAPID) {
       const lateralMove = Math.hypot(sx2 - state.curX, sy2 - state.curY) > 1e-4;
-      const zMove = Math.abs(seg.z2 - state.curZ) > 1e-4;
+      const zMove = Math.abs(sz2 - state.curZ) > 1e-4;
 
-      if (lateralMove && state.curZ < job.safeZMm - 1e-4) {
-        lines.push(`G0 Z${fmt(job.safeZMm)}`);
-        state.curZ = job.safeZMm;
+      if (lateralMove && state.curZ < safeZRounded - 1e-4) {
+        lines.push(`G0 Z${fmt(safeZRounded)}`);
+        state.curZ = safeZRounded;
       }
 
       if (lateralMove && zMove) {
-        lines.push(`G0 X${fmt(sx2)} Y${fmt(sy2)} Z${fmt(seg.z2)}`);
+        lines.push(`G0 X${fmt(sx2)} Y${fmt(sy2)} Z${fmt(sz2)}`);
       } else if (lateralMove) {
         lines.push(`G0 X${fmt(sx2)} Y${fmt(sy2)}`);
       } else if (zMove) {
-        lines.push(`G0 Z${fmt(seg.z2)}`);
+        lines.push(`G0 Z${fmt(sz2)}`);
       }
     } else if (
       seg.type === MOVE_ARC &&
@@ -205,11 +215,11 @@ function appendSegmentLines(
     ) {
       const feed = Math.round(seg.feedRate);
       const feedToken = feed !== state.lastFeed ? ` F${feed}` : '';
-      const rx1 = round3(state.curX);
-      const ry1 = round3(state.curY);
-      const rx2 = round3(sx2);
-      const ry2 = round3(sy2);
-      const rz2 = round3(seg.z2);
+      const rx1 = state.curX;
+      const ry1 = state.curY;
+      const rx2 = sx2;
+      const ry2 = sy2;
+      const rz2 = sz2;
 
       let scx = seg.cx - offsetX;
       let scy = seg.cy - offsetY;
@@ -256,17 +266,19 @@ function appendSegmentLines(
       const feed = Math.round(seg.feedRate);
       const feedToken = feed !== state.lastFeed ? ` F${feed}` : '';
       const lateralMove = Math.hypot(sx2 - state.curX, sy2 - state.curY) > 1e-4;
+      const zMove = Math.abs(sz2 - state.curZ) > 1e-4;
       if (lateralMove) {
-        lines.push(`G1 X${fmt(sx2)} Y${fmt(sy2)} Z${fmt(seg.z2)}${feedToken}`);
-      } else {
-        lines.push(`G1 Z${fmt(seg.z2)}${feedToken}`);
+        lines.push(`G1 X${fmt(sx2)} Y${fmt(sy2)} Z${fmt(sz2)}${feedToken}`);
+        state.lastFeed = feed;
+      } else if (zMove) {
+        lines.push(`G1 Z${fmt(sz2)}${feedToken}`);
+        state.lastFeed = feed;
       }
-      state.lastFeed = feed;
     }
 
-    state.curX = round3(sx2);
-    state.curY = round3(sy2);
-    state.curZ = round3(seg.z2);
+    state.curX = sx2;
+    state.curY = sy2;
+    state.curZ = sz2;
   }
 }
 
@@ -302,14 +314,15 @@ export function emitGrblGcode(job: JobConfig, segments: ToolpathSegment[]): stri
   const state: MachineState = {
     curX: 0,
     curY: 0,
-    curZ: job.safeZMm,
+    curZ: round3(job.safeZMm),
     lastFeed: -1,
   };
 
   appendSegmentLines(job, segments, state, lines, offsetX, offsetY);
 
-  if (state.curZ < job.safeZMm - 1e-4) {
-    lines.push(`G0 Z${fmt(job.safeZMm)}`);
+  const safeZRounded = round3(job.safeZMm);
+  if (state.curZ < safeZRounded - 1e-4) {
+    lines.push(`G0 Z${fmt(safeZRounded)}`);
   }
   appendSpindleAndCoolantStop(lines, post, 'Spindle stop');
   lines.push('G0 X0.000 Y0.000');
@@ -366,14 +379,14 @@ export function emitMultiStepGrblGcode(
   const state: MachineState = {
     curX: 0,
     curY: 0,
-    curZ: baseJob.safeZMm,
+    curZ: round3(baseJob.safeZMm),
     lastFeed: -1,
   };
 
   let activeToolId: string | null = null;
 
   solvedSteps.forEach(({ step, job, segments }, idx) => {
-    const safeZ = Math.max(baseJob.safeZMm, job.safeZMm);
+    const safeZ = round3(Math.max(baseJob.safeZMm, job.safeZMm));
 
     if (idx === 0) {
       appendSpindleStartAndCoolant(lines, job.tool.spindleRpm, post);
