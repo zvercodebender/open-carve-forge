@@ -71,6 +71,7 @@ import {
 } from './components/HeightmapLoaderPanel';
 import { InlayCrossSectionDiagram } from './components/InlayCrossSectionDiagram';
 import { LayersPanel, OperationsStackPanel } from './components/LayersAndOperationsPanel';
+import { ParamTooltip } from './components/ParamTooltip';
 import { PreFlightSummaryCard } from './components/PreFlightSummaryCard';
 import { StlHeightmapLoader } from './components/StlHeightmapLoader';
 import { Viewport3D } from './components/Viewport3D';
@@ -1375,7 +1376,10 @@ export function App() {
               </div>
               <div className={`grid ${showStockMaxDepth ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                 <label className="block text-[11px] text-slate-400">
-                  <span>Safe Z ({uLabel})</span>
+                  <span className="inline-flex items-center">
+                    Safe Z ({uLabel})
+                    <ParamTooltip param="safeZ" />
+                  </span>
                   <input
                     type="number"
                     step={fineStep}
@@ -1398,7 +1402,10 @@ export function App() {
                 )}
               </div>
               <label className="flex justify-between items-center text-xs text-slate-300 pt-0.5">
-                <span>Work Origin (X0, Y0)</span>
+                <span className="inline-flex items-center">
+                  Work Origin (X0, Y0)
+                  <ParamTooltip param="workOrigin" />
+                </span>
                 <select
                   value={job.origin ?? 'center'}
                   onChange={(e) => setJob({ ...job, origin: e.target.value as WorkOrigin })}
@@ -1440,7 +1447,10 @@ export function App() {
                       className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer"
                       title="Use 3D helical G2/G3 ramp entries for circular pockets and tight plunge zones"
                     >
-                      <span>Helical Entry</span>
+                      <span className="inline-flex items-center">
+                        Helical Entry
+                        <ParamTooltip param="rampEntry" />
+                      </span>
                       <input
                         type="checkbox"
                         checked={job.helicalEntry !== false}
@@ -1843,7 +1853,10 @@ export function App() {
                     </label>
                     {showStepover && (
                       <label className="block text-[11px] text-slate-400">
-                        <span>Stepover (%)</span>
+                        <span className="inline-flex items-center">
+                          Stepover (%)
+                          <ParamTooltip param="stepover" />
+                        </span>
                         <input
                           type="number"
                           step="5"
@@ -2010,7 +2023,10 @@ export function App() {
                 </select>
                 {job.mode === 'vcarve' && (
                   <label className="flex justify-between items-center text-xs text-slate-300 pt-1">
-                    <span>Cleanup Pass Direction</span>
+                    <span className="inline-flex items-center">
+                      Cleanup Pass Direction
+                      <ParamTooltip param="cleanupDirection" />
+                    </span>
                     <select
                       value={job.cleanupDirection ?? 'concentric'}
                       onChange={(e) =>
@@ -2161,7 +2177,10 @@ export function App() {
                 }
               >
                 <label className="flex justify-between items-center text-xs font-medium text-slate-200">
-                  <span>Enable Holding Tabs</span>
+                  <span className="inline-flex items-center">
+                    Enable Holding Tabs
+                    <ParamTooltip param="holdingTabs" />
+                  </span>
                   <input
                     type="checkbox"
                     checked={tabsEnabled}
@@ -2407,8 +2426,11 @@ export function App() {
                     className="w-20 rounded bg-slate-800 px-1.5 py-0.5 text-right"
                   />
                 </label>
-                <label className="flex justify-between text-xs text-slate-300">
-                  <span>Glue Gap ({uLabel})</span>
+                <label className="flex justify-between items-center text-xs text-slate-300">
+                  <span className="inline-flex items-center">
+                    Glue Gap ({uLabel})
+                    <ParamTooltip param="glueGap" />
+                  </span>
                   <input
                     type="number"
                     step={fineStep}
@@ -2422,8 +2444,11 @@ export function App() {
                     className="w-20 rounded bg-slate-800 px-1.5 py-0.5 text-right"
                   />
                 </label>
-                <label className="flex justify-between text-xs text-slate-300">
-                  <span>Top Air Gap ({uLabel})</span>
+                <label className="flex justify-between items-center text-xs text-slate-300">
+                  <span className="inline-flex items-center">
+                    Top Air Gap ({uLabel})
+                    <ParamTooltip param="topAirGap" />
+                  </span>
                   <input
                     type="number"
                     step={fineStep}
@@ -2547,7 +2572,10 @@ export function App() {
                       ))}
                   </select>
                   <label className="flex justify-between items-center text-xs text-slate-300 pt-1">
-                    <span>Cleanup Pass Direction</span>
+                    <span className="inline-flex items-center">
+                      Cleanup Pass Direction
+                      <ParamTooltip param="cleanupDirection" />
+                    </span>
                     <select
                       value={job.cleanupDirection ?? 'concentric'}
                       onChange={(e) =>
