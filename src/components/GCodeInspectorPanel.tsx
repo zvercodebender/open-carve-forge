@@ -17,12 +17,9 @@ import {
   useState,
 } from 'react';
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
+import { MultiToolOutputMode, WorkOrigin } from '../cam/types';
 import {
-  MultiToolOutputMode,
-  PerStepToolpathFile,
-  WorkOrigin,
-} from '../cam/types';
-import {
+  buildInspectorTabs,
   computeVirtualWindow,
   findIndexInSorted,
   GCodeFilterKind,
@@ -30,23 +27,17 @@ import {
   GCodeLineCategory,
   getFilteredLineIndices,
   indexGcodeDocument,
+  InspectorStepFile,
+  InspectorTab,
   resolveGcodeLineMove,
 } from '../utils/gcodeInspector';
 
-export type InspectorStepFile = Omit<PerStepToolpathFile, 'segments'>;
-
-interface InspectorTab {
-  id: string;
-  label: string;
-  sublabel?: string;
-  filename: string;
-  gcode: string;
-}
+export type { InspectorStepFile };
 
 export interface GCodeInspectorPanelProps {
   combinedGcode: string;
   stepFiles: InspectorStepFile[];
-  multiToolOutputMode: MultiToolOutputMode;
+  multiToolOutputMode?: MultiToolOutputMode;
   stockWidthMm: number;
   stockHeightMm: number;
   safeZMm: number;
@@ -93,46 +84,10 @@ export function GCodeInspectorPanel({
   onSelectMove,
   onClose,
 }: GCodeInspectorPanelProps) {
-  const tabs: InspectorTab[] = useMemo(() => {
-    if (stepFiles.length === 0) {
-      return [
-        {
-          id: 'single',
-          label: 'Program (.nc)',
-          filename: 'toolpath.nc',
-          gcode: combinedGcode,
-        },
-      ];
-    }
-
-    const list: InspectorTab[] = [];
-    const hasDistinctCombined =
-      multiToolOutputMode === 'combined' &&
-      combinedGcode.length > 0 &&
-      combinedGcode !== stepFiles[0]?.gcode;
-
-    if (hasDistinctCombined) {
-      list.push({
-        id: 'combined',
-        label: 'Combined (M0)',
-        sublabel: `${stepFiles.length} steps`,
-        filename: 'combined.nc',
-        gcode: combinedGcode,
-      });
-    }
-
-    stepFiles.forEach((sf, idx) => {
-      list.push({
-        id: sf.stepId || `step-${idx}`,
-        label: `${String(idx + 1).padStart(2, '0')} · ${sf.stepName}`,
-        sublabel: sf.toolName,
-        filename: sf.filename,
-        gcode: sf.gcode,
-      });
-    });
-
-    return list;
-  }, [combinedGcode, stepFiles, multiToolOutputMode]);
+  const tabs: InspectorTab[] = useMemo(
+    () => buildInspectorTabs(combinedGcode, stepFiles, multiToolOutputMode),
+    [combinedGcode, stepFiles, multiToolOutputMode]
+  );
 
   const [activeTabId, setActiveTabId] = useState<string>(tabs[0]?.id ?? 'single');
   const [filter, setFilter] = useState<GCodeFilterKind>('all');

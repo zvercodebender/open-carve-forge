@@ -368,6 +368,106 @@ describe('.ocf Project Serialization & Validation', () => {
       'open-carve-forge-vcarve.nc'
     );
   });
+
+  it('hydrates legacy .ocf files and IndexedDB snapshots omitting newer optional fields without prototype pollution', () => {
+    // Minimal v0.x-era .ocf JSON payload missing format/version, origin, layers,
+    // multiToolOutputMode, postProcessor, cleanupDirection, invertRaised, twoSidedFlip,
+    // tiling, templates, and textParams.curveToleranceMm — plus a legacy malformed clearanceTool
+    // and duplicate operation step IDs.
+    const legacyJson = JSON.stringify({
+      name: 'Legacy Sign v0.2',
+      job: {
+        stockWidthMm: 150,
+        stockHeightMm: 100,
+        stockThicknessMm: 19,
+        safeZMm: 5,
+        maxCutDepthMm: 4,
+        mode: 'vcarve',
+        tool: DEFAULT_TOOLS[0],
+        clearanceTool: { id: 'broken', diameterMm: -1 }, // malformed -> stripped safely
+        operations: [
+          {
+            id: 'step-dup',
+            name: 'Clearance Pass',
+            mode: 'pocket',
+            tool: DEFAULT_TOOLS[2],
+            maxCutDepthMm: 3,
+          },
+          {
+            id: 'step-dup',
+            name: 'V-Carve Detail',
+            mode: 'vcarve',
+            // omitted tool -> falls back cleanly to job.tool
+          },
+          {
+            id: 'invalid-op',
+            mode: 'laser_etch', // unknown mode -> skipped cleanly
+          },
+        ],
+        contours: [
+          {
+            id: 'c-1',
+            closed: true,
+            points: [
+              { x: 25, y: 25 },
+              { x: 125, y: 25 },
+              { x: 125, y: 75 },
+              { x: 25, y: 75 },
+            ],
+          },
+        ],
+        __proto__: { polluted: true },
+        unexpectedLegacyProp: 'ignored',
+      },
+      textParams: {
+        text: 'LEGACY',
+        fontHeightMm: 14,
+      },
+    });
+
+    const restored = parseProjectFromJson(legacyJson);
+    expect(restored.name).toBe('Legacy Sign v0.2');
+    expect(restored.job.origin).toBe('center');
+    expect(restored.job.multiToolOutputMode).toBe('combined');
+    expect(restored.job.clearanceTool).toBeUndefined();
+    expect(restored.job.layers?.length).toBeGreaterThanOrEqual(1);
+    expect(restored.templates.length).toBeGreaterThanOrEqual(BUILTIN_TEMPLATES.length);
+    expect(restored.textParams.curveToleranceMm).toBe(0.05);
+    expect((restored.job as unknown as Record<string, unknown>).unexpectedLegacyProp).toBeUndefined();
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    // Duplicate operation IDs disambiguated, invalid mode stripped, missing tool defaulted
+    expect(restored.job.operations).toHaveLength(2);
+    expect(restored.job.operations![0].id).toBe('step-dup');
+    expect(restored.job.operations![1].id).toBe('step-dup-2');
+    expect(restored.job.operations![1].tool.id).toBe(DEFAULT_TOOLS[0].id);
+
+    // IndexedDB-style object hydration (no format/version, raw object) works identically
+    const idbRestored = parseProjectFromObject({
+      name: 'Legacy IDB Autosave',
+      savedAt: '2026-01-01T00:00:00.000Z',
+      job: {
+        stockWidthMm: 100,
+        stockHeightMm: 100,
+        stockThicknessMm: 19,
+        safeZMm: 5,
+        maxCutDepthMm: 3,
+        mode: 'pocket',
+        tool: DEFAULT_TOOLS[2],
+        contours: restored.job.contours,
+      },
+    });
+    expect(idbRestored.job.multiToolOutputMode).toBe('combined');
+    expect(idbRestored.job.origin).toBe('center');
+
+    // Hydrating into Zustand store & computing G-code produces valid GRBL output
+    useProjectStore.getState().loadProjectSnapshot(restored);
+    const res = computeJob(useProjectStore.getState().job);
+    expect(res.gcode).toContain('G21');
+    expect(res.gcode).toContain('M0');
+    expect(res.stepFiles).toHaveLength(2);
+    useProjectStore.getState().resetProject();
+  });
 });
 
 describe('Native Save File Dialog Helper (.ocf & .nc)', () => {

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildInspectorTabs,
   classifyGcodeLine,
   computeVirtualWindow,
   findIndexInSorted,
   getFilteredLineIndices,
   indexGcodeDocument,
+  InspectorStepFile,
   parseTileOriginHeader,
   resolveGcodeLineMove,
 } from '../src/utils/gcodeInspector';
@@ -259,5 +261,46 @@ describe('Upgraded G-Code Inspector Utilities (#15)', () => {
     expect(afterMalformed.x2).toBeCloseTo(40.0, 4);
     expect(afterMalformed.y2).toBeCloseTo(10.0, 4);
     expect(afterMalformed.z2).toBeCloseTo(-2.0, 4);
+  });
+
+  it('builds unique inspector tabs and preserves Combined (M0) tab for legacy .ocf jobs omitting multiToolOutputMode', () => {
+    const stepFiles: InspectorStepFile[] = [
+      {
+        stepId: 'dup-id',
+        stepName: 'Roughing',
+        toolId: 'em-6',
+        toolName: '1/4" End Mill',
+        mode: 'pocket',
+        filename: '01-roughing.nc',
+        gcode: 'G21\nG90\nG0 Z5\nM3 S16000\nM5\nM2\n',
+        estimatedSeconds: 30,
+      },
+      {
+        stepId: 'dup-id',
+        stepName: 'V-Carve',
+        toolId: 'vb-60',
+        toolName: '60° V-Bit',
+        mode: 'vcarve',
+        filename: '02-vcarve.nc',
+        gcode: 'G21\nG90\nG0 Z5\nM3 S18000\nM5\nM2\n',
+        estimatedSeconds: 45,
+      },
+    ];
+    const combinedGcode = 'G21\nG90\nM3 S16000\nM0\nM3 S18000\nM5\nM2\n';
+
+    // Legacy .ocf / IndexedDB snapshot with undefined multiToolOutputMode defaults to 'combined'
+    const legacyTabs = buildInspectorTabs(combinedGcode, stepFiles, undefined);
+    expect(legacyTabs.map((t) => t.id)).toEqual(['combined', 'dup-id', 'dup-id-2']);
+    expect(legacyTabs[0].label).toBe('Combined (M0)');
+    expect(new Set(legacyTabs.map((t) => t.id)).size).toBe(3);
+
+    // Explicit 'separate' mode omits Combined tab while keeping unique per-step IDs
+    const sepTabs = buildInspectorTabs(combinedGcode, stepFiles, 'separate');
+    expect(sepTabs.map((t) => t.id)).toEqual(['dup-id', 'dup-id-2']);
+
+    // Single-file program falls back to one Program (.nc) tab
+    const singleTabs = buildInspectorTabs('G21\nM2\n', [], undefined);
+    expect(singleTabs).toHaveLength(1);
+    expect(singleTabs[0].id).toBe('single');
   });
 });

@@ -1,4 +1,15 @@
 import { arcSweepRad } from '../cam/arcs';
+import { MultiToolOutputMode, PerStepToolpathFile } from '../cam/types';
+
+export type InspectorStepFile = Omit<PerStepToolpathFile, 'segments'>;
+
+export interface InspectorTab {
+  id: string;
+  label: string;
+  sublabel?: string;
+  filename: string;
+  gcode: string;
+}
 
 export type GCodeFilterKind = 'all' | 'M0' | 'M3' | 'G0';
 
@@ -558,4 +569,68 @@ export function resolveGcodeLineMove(
   }
 
   return null;
+}
+
+/**
+ * Builds the ordered tab list for `GCodeInspectorPanel` from combined G-code and per-step / per-tile
+ * `.nc` files. Defaults an omitted `multiToolOutputMode` (e.g., from legacy `.ocf` or IndexedDB
+ * snapshots) to `'combined'` to match `computeJob()`, and disambiguates duplicate or empty `stepId`s
+ * so every tab carries a unique stable key.
+ */
+export function buildInspectorTabs(
+  combinedGcode: string,
+  stepFiles: InspectorStepFile[],
+  multiToolOutputMode?: MultiToolOutputMode
+): InspectorTab[] {
+  if (stepFiles.length === 0) {
+    return [
+      {
+        id: 'single',
+        label: 'Program (.nc)',
+        filename: 'toolpath.nc',
+        gcode: combinedGcode,
+      },
+    ];
+  }
+
+  const resolvedMode: MultiToolOutputMode =
+    multiToolOutputMode === 'separate' ? 'separate' : 'combined';
+  const list: InspectorTab[] = [];
+  const usedIds = new Set<string>();
+
+  const hasDistinctCombined =
+    resolvedMode === 'combined' &&
+    combinedGcode.length > 0 &&
+    combinedGcode !== stepFiles[0]?.gcode;
+
+  if (hasDistinctCombined) {
+    usedIds.add('combined');
+    list.push({
+      id: 'combined',
+      label: 'Combined (M0)',
+      sublabel: `${stepFiles.length} steps`,
+      filename: 'combined.nc',
+      gcode: combinedGcode,
+    });
+  }
+
+  stepFiles.forEach((sf, idx) => {
+    const baseId = sf.stepId?.trim() || `step-${idx}`;
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      id = `${baseId}-${suffix++}`;
+    }
+    usedIds.add(id);
+
+    list.push({
+      id,
+      label: `${String(idx + 1).padStart(2, '0')} · ${sf.stepName || `Step ${idx + 1}`}`,
+      sublabel: sf.toolName,
+      filename: sf.filename || `step-${idx + 1}.nc`,
+      gcode: sf.gcode,
+    });
+  });
+
+  return list;
 }

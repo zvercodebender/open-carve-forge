@@ -333,6 +333,7 @@ export function App() {
         const saved = await loadProjectFromIndexedDb();
         if (!cancelled && saved) {
           loadProjectSnapshot(saved);
+          setHighlightedGcodeMove(null);
           setAutosaveMeta('saved', saved.savedAt);
         }
       } finally {
@@ -573,6 +574,7 @@ export function App() {
     try {
       const json = await file.text();
       const snapshot = importProjectJson(json);
+      setHighlightedGcodeMove(null);
       if (!snapshot.job.heightmap) {
         setLastHeightmapMeta(null);
       }
@@ -588,6 +590,7 @@ export function App() {
 
   const handleResetProject = () => {
     resetProject();
+    setHighlightedGcodeMove(null);
     setLastHeightmapMeta(null);
     setShowSaveToolForm(false);
     void clearProjectFromIndexedDb();
@@ -2991,7 +2994,7 @@ export function App() {
           <GCodeInspectorPanel
             combinedGcode={gcode}
             stepFiles={stepFiles}
-            multiToolOutputMode={job.multiToolOutputMode ?? 'separate'}
+            multiToolOutputMode={job.multiToolOutputMode ?? 'combined'}
             stockWidthMm={job.stockWidthMm}
             stockHeightMm={job.stockHeightMm}
             safeZMm={job.safeZMm}

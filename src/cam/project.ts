@@ -4,18 +4,25 @@ import { DEFAULT_TOOLS } from './presets';
 import { BUILTIN_TEMPLATES } from './templates';
 import { resolveJobTilingParams, resolveTwoSidedFlipParams } from './tiling';
 import {
+  ArcFittingParams,
   CleanupPassDirection,
   Contour2D,
   HeightmapGrid,
+  HoldingTabParams,
+  InlayParams,
   InvertFrameShape,
   InvertRaisedParams,
   JobConfig,
   JobTilingParams,
+  MultiToolOutputMode,
   OperationMode,
+  OperationStep,
   PostProcessorConfig,
+  ReliefParams,
   TextEngravingParams,
   ToolBit,
   ToolpathTemplate,
+  ToolType,
   TwoSidedFlipParams,
   WorkOrigin,
 } from './types';
@@ -122,6 +129,13 @@ const VALID_INVERT_SHAPES = new Set<InvertFrameShape>([
   'box',
   'rounded_box',
   'circle',
+]);
+
+const VALID_TOOL_TYPES = new Set<ToolType>([
+  'vbit',
+  'endmill',
+  'tapered_ballnose',
+  'surfacing',
 ]);
 
 /**
@@ -295,17 +309,260 @@ function isValidTool(raw: unknown): raw is ToolBit {
   const t = raw as Record<string, unknown>;
   return (
     typeof t.id === 'string' &&
+    t.id.trim().length > 0 &&
     typeof t.name === 'string' &&
     typeof t.type === 'string' &&
+    VALID_TOOL_TYPES.has(t.type as ToolType) &&
     typeof t.diameterMm === 'number' &&
     Number.isFinite(t.diameterMm) &&
     t.diameterMm > 0 &&
     typeof t.stepdownMm === 'number' &&
+    Number.isFinite(t.stepdownMm) &&
+    t.stepdownMm > 0 &&
     typeof t.stepoverRatio === 'number' &&
+    Number.isFinite(t.stepoverRatio) &&
+    t.stepoverRatio > 0 &&
+    t.stepoverRatio <= 1 &&
     typeof t.feedRateMmMin === 'number' &&
+    Number.isFinite(t.feedRateMmMin) &&
+    t.feedRateMmMin > 0 &&
     typeof t.plungeRateMmMin === 'number' &&
-    typeof t.spindleRpm === 'number'
+    Number.isFinite(t.plungeRateMmMin) &&
+    t.plungeRateMmMin > 0 &&
+    typeof t.spindleRpm === 'number' &&
+    Number.isFinite(t.spindleRpm) &&
+    t.spindleRpm > 0
   );
+}
+
+function sanitizeTool(raw: ToolBit): ToolBit {
+  const out: ToolBit = {
+    id: raw.id,
+    name: raw.name.trim() || 'Tool',
+    type: raw.type,
+    diameterMm: raw.diameterMm,
+    stepdownMm: raw.stepdownMm,
+    stepoverRatio: raw.stepoverRatio,
+    feedRateMmMin: raw.feedRateMmMin,
+    plungeRateMmMin: raw.plungeRateMmMin,
+    spindleRpm: raw.spindleRpm,
+  };
+  if (typeof raw.angleDeg === 'number' && Number.isFinite(raw.angleDeg) && raw.angleDeg > 0 && raw.angleDeg < 180) {
+    out.angleDeg = raw.angleDeg;
+  }
+  if (typeof raw.tipDiameterMm === 'number' && Number.isFinite(raw.tipDiameterMm) && raw.tipDiameterMm >= 0) {
+    out.tipDiameterMm = raw.tipDiameterMm;
+  }
+  return out;
+}
+
+function sanitizeInlay(raw: unknown): InlayParams | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const inlayDepthMm =
+    typeof obj.inlayDepthMm === 'number' && Number.isFinite(obj.inlayDepthMm) && obj.inlayDepthMm > 0
+      ? obj.inlayDepthMm
+      : 4.0;
+  const glueGapMm =
+    typeof obj.glueGapMm === 'number' && Number.isFinite(obj.glueGapMm) && obj.glueGapMm >= 0
+      ? obj.glueGapMm
+      : 0.5;
+  const topAirGapMm =
+    typeof obj.topAirGapMm === 'number' && Number.isFinite(obj.topAirGapMm) && obj.topAirGapMm >= 0
+      ? obj.topAirGapMm
+      : 1.0;
+  const out: InlayParams = {
+    inlayDepthMm,
+    glueGapMm,
+    topAirGapMm,
+    mirrorAxis: obj.mirrorAxis === 'y' ? 'y' : 'x',
+  };
+  if (obj.plugBorderShape === 'none' || obj.plugBorderShape === 'box' || obj.plugBorderShape === 'circle') {
+    out.plugBorderShape = obj.plugBorderShape;
+  }
+  if (
+    typeof obj.plugBorderMarginMm === 'number' &&
+    Number.isFinite(obj.plugBorderMarginMm) &&
+    obj.plugBorderMarginMm >= 0
+  ) {
+    out.plugBorderMarginMm = obj.plugBorderMarginMm;
+  }
+  if (typeof obj.useMedialAxis === 'boolean') {
+    out.useMedialAxis = obj.useMedialAxis;
+  }
+  return out;
+}
+
+function sanitizeProfileTabs(raw: unknown): HoldingTabParams | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const tabWidthMm =
+    typeof obj.tabWidthMm === 'number' && Number.isFinite(obj.tabWidthMm) && obj.tabWidthMm > 0
+      ? obj.tabWidthMm
+      : 8.0;
+  const tabHeightMm =
+    typeof obj.tabHeightMm === 'number' && Number.isFinite(obj.tabHeightMm) && obj.tabHeightMm > 0
+      ? obj.tabHeightMm
+      : 2.0;
+  const tabCount =
+    typeof obj.tabCount === 'number' && Number.isFinite(obj.tabCount) && obj.tabCount >= 0
+      ? Math.round(obj.tabCount)
+      : 4;
+  const out: HoldingTabParams = { tabWidthMm, tabHeightMm, tabCount };
+  if (Array.isArray(obj.manualTabs)) {
+    const manualTabs = obj.manualTabs
+      .filter(
+        (t): t is Record<string, unknown> =>
+          Boolean(t) &&
+          typeof t === 'object' &&
+          typeof (t as Record<string, unknown>).x === 'number' &&
+          Number.isFinite((t as Record<string, unknown>).x) &&
+          typeof (t as Record<string, unknown>).y === 'number' &&
+          Number.isFinite((t as Record<string, unknown>).y)
+      )
+      .map((t, idx) => ({
+        id: typeof t.id === 'string' && t.id.trim() ? t.id : `tab-${idx + 1}`,
+        contourId: typeof t.contourId === 'string' ? t.contourId : undefined,
+        x: t.x as number,
+        y: t.y as number,
+        widthMm:
+          typeof t.widthMm === 'number' && Number.isFinite(t.widthMm) && t.widthMm > 0
+            ? t.widthMm
+            : undefined,
+        heightMm:
+          typeof t.heightMm === 'number' && Number.isFinite(t.heightMm) && t.heightMm > 0
+            ? t.heightMm
+            : undefined,
+      }));
+    out.manualTabs = manualTabs;
+  }
+  return out;
+}
+
+function sanitizeRelief(raw: unknown): ReliefParams | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const strategy: ReliefParams['strategy'] =
+    obj.strategy === 'raster_y' || obj.strategy === 'raster_45' ? obj.strategy : 'raster_x';
+  const roughingAllowanceMm =
+    typeof obj.roughingAllowanceMm === 'number' &&
+    Number.isFinite(obj.roughingAllowanceMm) &&
+    obj.roughingAllowanceMm >= 0
+      ? obj.roughingAllowanceMm
+      : 0.5;
+  return {
+    strategy,
+    includeRoughing: Boolean(obj.includeRoughing),
+    roughingAllowanceMm,
+    roughingTool: isValidTool(obj.roughingTool) ? sanitizeTool(obj.roughingTool) : undefined,
+  };
+}
+
+function sanitizeInvertRaised(raw: unknown): InvertRaisedParams | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const ir = raw as Record<string, unknown>;
+  return {
+    enabled: Boolean(ir.enabled),
+    frameShape:
+      typeof ir.frameShape === 'string' &&
+      VALID_INVERT_SHAPES.has(ir.frameShape as InvertFrameShape)
+        ? (ir.frameShape as InvertFrameShape)
+        : 'rounded_box',
+    marginMm:
+      typeof ir.marginMm === 'number' && Number.isFinite(ir.marginMm) && ir.marginMm >= 0.5
+        ? ir.marginMm
+        : 8.0,
+    cornerRadiusMm:
+      typeof ir.cornerRadiusMm === 'number' &&
+      Number.isFinite(ir.cornerRadiusMm) &&
+      ir.cornerRadiusMm >= 0
+        ? ir.cornerRadiusMm
+        : 4.0,
+  };
+}
+
+function sanitizeArcFitting(raw: unknown): ArcFittingParams | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: ArcFittingParams = {};
+  if (typeof obj.enabled === 'boolean') out.enabled = obj.enabled;
+  if (typeof obj.toleranceMm === 'number' && Number.isFinite(obj.toleranceMm) && obj.toleranceMm > 0) {
+    out.toleranceMm = obj.toleranceMm;
+  }
+  if (typeof obj.minRadiusMm === 'number' && Number.isFinite(obj.minRadiusMm) && obj.minRadiusMm > 0) {
+    out.minRadiusMm = obj.minRadiusMm;
+  }
+  if (typeof obj.maxRadiusMm === 'number' && Number.isFinite(obj.maxRadiusMm) && obj.maxRadiusMm > 0) {
+    out.maxRadiusMm = obj.maxRadiusMm;
+  }
+  return out;
+}
+
+function sanitizeOperationSteps(
+  raw: unknown,
+  fallbackTool: ToolBit,
+  validContourIds: Set<string>
+): OperationStep[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const usedIds = new Set<string>();
+  const out: OperationStep[] = [];
+
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const op = item as Record<string, unknown>;
+    const mode = op.mode as OperationMode;
+    if (!VALID_MODES.has(mode)) continue;
+
+    const baseId = typeof op.id === 'string' && op.id.trim() ? op.id.trim() : `op-${i + 1}`;
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      id = `${baseId}-${suffix++}`;
+    }
+    usedIds.add(id);
+
+    const step: OperationStep = {
+      id,
+      name: typeof op.name === 'string' && op.name.trim() ? op.name.trim() : `Operation ${i + 1}`,
+      enabled: op.enabled !== false,
+      mode,
+      tool: isValidTool(op.tool) ? sanitizeTool(op.tool) : { ...fallbackTool },
+    };
+
+    if (typeof op.maxCutDepthMm === 'number' && Number.isFinite(op.maxCutDepthMm) && op.maxCutDepthMm > 0) {
+      step.maxCutDepthMm = op.maxCutDepthMm;
+    }
+    const inlay = sanitizeInlay(op.inlay);
+    if (inlay) step.inlay = inlay;
+    const profileTabs = sanitizeProfileTabs(op.profileTabs);
+    if (profileTabs) step.profileTabs = profileTabs;
+    if (isValidTool(op.clearanceTool)) step.clearanceTool = sanitizeTool(op.clearanceTool);
+    if (
+      typeof op.cleanupDirection === 'string' &&
+      VALID_CLEANUP_DIRECTIONS.has(op.cleanupDirection as CleanupPassDirection)
+    ) {
+      step.cleanupDirection = op.cleanupDirection as CleanupPassDirection;
+    }
+    const invertRaised = sanitizeInvertRaised(op.invertRaised);
+    if (invertRaised) step.invertRaised = invertRaised;
+    const relief = sanitizeRelief(op.relief);
+    if (relief) step.relief = relief;
+    if (Array.isArray(op.contourIds)) {
+      const kept = op.contourIds.filter(
+        (cid): cid is string => typeof cid === 'string' && validContourIds.has(cid)
+      );
+      if (kept.length > 0) step.contourIds = kept;
+    }
+    if (Array.isArray(op.layerIds)) {
+      const keptLayers = op.layerIds.filter((lid): lid is string => typeof lid === 'string');
+      if (keptLayers.length > 0) step.layerIds = keptLayers;
+    }
+
+    out.push(step);
+  }
+
+  return out.length > 0 ? out : undefined;
 }
 
 function sanitizeContours(raw: unknown): Contour2D[] {
@@ -436,10 +693,11 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
 
   const rawTools = Array.isArray(obj.tools) ? obj.tools.filter(isValidTool) : [];
   const tools: ToolBit[] =
-    rawTools.length > 0 ? rawTools.map((t) => ({ ...t })) : DEFAULT_TOOLS.map((t) => ({ ...t }));
+    rawTools.length > 0 ? rawTools.map(sanitizeTool) : DEFAULT_TOOLS.map((t) => ({ ...t }));
 
-  const jobTool = isValidTool(rawJob.tool) ? { ...rawJob.tool } : { ...tools[0] };
+  const jobTool = isValidTool(rawJob.tool) ? sanitizeTool(rawJob.tool) : { ...tools[0] };
   const contours = sanitizeContours(rawJob.contours);
+  const validContourIds = new Set(contours.map((c) => c.id));
   const rawLayers = Array.isArray(rawJob.layers) ? (rawJob.layers as JobConfig['layers']) : undefined;
   const layers = syncLayersWithContours(rawLayers, contours);
   const heightmap = deserializeHeightmap(rawJob.heightmap);
@@ -460,28 +718,24 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
       ? (rawJob.cleanupDirection as CleanupPassDirection)
       : undefined;
 
-  let invertRaised: InvertRaisedParams | undefined;
-  if (rawJob.invertRaised && typeof rawJob.invertRaised === 'object') {
-    const ir = rawJob.invertRaised as Record<string, unknown>;
-    invertRaised = {
-      enabled: Boolean(ir.enabled),
-      frameShape:
-        typeof ir.frameShape === 'string' &&
-        VALID_INVERT_SHAPES.has(ir.frameShape as InvertFrameShape)
-          ? (ir.frameShape as InvertFrameShape)
-          : 'rounded_box',
-      marginMm:
-        typeof ir.marginMm === 'number' && Number.isFinite(ir.marginMm) && ir.marginMm >= 0.5
-          ? ir.marginMm
-          : 8.0,
-      cornerRadiusMm:
-        typeof ir.cornerRadiusMm === 'number' &&
-        Number.isFinite(ir.cornerRadiusMm) &&
-        ir.cornerRadiusMm >= 0
-          ? ir.cornerRadiusMm
-          : 4.0,
-    };
-  }
+  const invertRaised = sanitizeInvertRaised(rawJob.invertRaised);
+  const inlay = sanitizeInlay(rawJob.inlay);
+  const profileTabs = sanitizeProfileTabs(rawJob.profileTabs);
+  const clearanceTool = isValidTool(rawJob.clearanceTool)
+    ? sanitizeTool(rawJob.clearanceTool)
+    : undefined;
+  const relief = sanitizeRelief(rawJob.relief);
+  const operations = sanitizeOperationSteps(rawJob.operations, jobTool, validContourIds);
+  const multiToolOutputMode: MultiToolOutputMode =
+    rawJob.multiToolOutputMode === 'separate' ? 'separate' : 'combined';
+  const targetContourIds = Array.isArray(rawJob.targetContourIds)
+    ? rawJob.targetContourIds.filter(
+        (id): id is string => typeof id === 'string' && validContourIds.has(id)
+      )
+    : undefined;
+  const arcFitting = sanitizeArcFitting(rawJob.arcFitting);
+  const helicalEntry =
+    typeof rawJob.helicalEntry === 'boolean' ? rawJob.helicalEntry : undefined;
 
   const twoSidedFlip: TwoSidedFlipParams | undefined =
     rawJob.twoSidedFlip && typeof rawJob.twoSidedFlip === 'object'
@@ -493,8 +747,8 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
       ? resolveJobTilingParams(rawJob.tiling as Partial<JobTilingParams>)
       : undefined;
 
+  // Construct clean allowlisted JobConfig (prevents prototype pollution and preserves legacy .ocf defaults)
   const job: JobConfig = {
-    ...(rawJob as unknown as JobConfig),
     stockWidthMm,
     stockHeightMm,
     stockThicknessMm,
@@ -503,14 +757,24 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
     origin,
     tool: jobTool,
     mode,
-    contours,
-    layers,
-    heightmap,
-    postProcessor,
+    inlay,
+    profileTabs,
+    clearanceTool,
     cleanupDirection,
     invertRaised,
+    heightmap,
+    relief,
+    operations,
+    multiToolOutputMode,
+    layers,
+    targetContourIds:
+      targetContourIds && targetContourIds.length > 0 ? targetContourIds : undefined,
+    arcFitting,
+    helicalEntry,
+    postProcessor,
     twoSidedFlip,
     tiling,
+    contours,
   };
 
   const rawTemplates = Array.isArray(obj.templates)
@@ -527,7 +791,6 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
   const templates =
     rawTemplates.length > 0 ? rawTemplates : BUILTIN_TEMPLATES.map((t) => ({ ...t }));
 
-  const validContourIds = new Set(contours.map((c) => c.id));
   const selectedContourIds = Array.isArray(obj.selectedContourIds)
     ? obj.selectedContourIds.filter(
         (id): id is string => typeof id === 'string' && validContourIds.has(id)
