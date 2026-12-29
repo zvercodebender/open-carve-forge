@@ -1,8 +1,11 @@
 import { Box } from 'lucide-react';
-import { ChangeEvent, useRef, useState } from 'react';
+import { ChangeEvent, useRef } from 'react';
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { HeightmapGrid } from '../cam/types';
+import { useProjectStore } from '../store/projectStore';
+import { pushToast } from '../store/toastStore';
+import { getDocsUrl } from '../utils/docsUrl';
 
 export interface StlRasterOptions {
   targetWidthMm: number;
@@ -190,7 +193,6 @@ export function StlHeightmapLoader({
   onHeightmapLoaded,
 }: StlHeightmapLoaderProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -198,7 +200,12 @@ export function StlHeightmapLoader({
     if (!file) return;
 
     try {
-      setStatus(`Rasterizing ${file.name}...`);
+      pushToast({
+        id: 'import-stl',
+        severity: 'info',
+        title: `Rasterizing ${file.name}...`,
+        durationMs: null,
+      });
       const buffer = await file.arrayBuffer();
       const grid = rasterizeStlBufferToHeightmap(buffer, {
         targetWidthMm: Math.max(10, stockWidthMm - 10),
@@ -207,10 +214,25 @@ export function StlHeightmapLoader({
         pixelSizeMm: 0.5,
         maxResolution: 256,
       });
-      setStatus(`Loaded ${grid.width}x${grid.height} heightmap`);
+      const store = useProjectStore.getState();
+      pushToast({
+        id: 'import-stl',
+        severity: 'success',
+        title: `Loaded ${grid.width}×${grid.height} STL heightmap`,
+        description: file.name,
+        action:
+          store.activeView === '2d'
+            ? { label: '3D Preview', onClick: () => store.setActiveView('3d') }
+            : undefined,
+      });
       onHeightmapLoaded(grid, file.name);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : `Failed to load ${file.name}`);
+      pushToast({
+        id: 'import-stl',
+        severity: 'error',
+        title: err instanceof Error ? err.message : `Failed to load ${file.name}`,
+        action: { label: 'Open Docs', href: getDocsUrl('guides/relief.html') },
+      });
     }
   };
 
@@ -231,7 +253,6 @@ export function StlHeightmapLoader({
         <Box className="h-3.5 w-3.5 text-amber-400" />
         STL Mesh
       </button>
-      {status && <p className="text-xs text-slate-400 truncate">{status}</p>}
     </div>
   );
 }

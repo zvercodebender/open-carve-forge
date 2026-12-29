@@ -68,6 +68,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Full-file virtualized GRBL 1.1+ G-code viewer (smooth 60 fps scrolling on 50,000+ line 3D relief files, replacing the 250-line cap) with per-tool/per-tile `.nc` tabs, `M0`/`M3`/`G0` quick-jump filters, line-number jump, one-click Copy, and click-to-highlight synchronization on the 3D toolpath (including curved `G2`/`G3` arc highlights and per-tile offset mapping).
 - [x] **High-Contrast / Bright-Workshop Theme Toggle (`src/utils/theme.ts`, `src/index.css`, `src/App.tsx`, `Canvas2D.tsx`, `Viewport3D.tsx`)**
   - Top-bar `Bright` / `Dark` workshop theme toggle persisted in `localStorage` (`open-carve-forge:theme:v1`) via `data-theme="bright"` with high-contrast light surfaces, darkened semantic accents & syntax tokens, and dedicated light-studio 2D/3D viewport palettes tailored for bright garage or shop lighting.
+- [x] **Toast Notifications & Actionable Status Feedback (`src/store/toastStore.ts`, `src/components/ToastContainer.tsx`, `src/App.tsx`, `StlHeightmapLoader.tsx`, `TemplateLibraryModal.tsx`)**
+  - Bottom-right non-blocking stacked toast notifications (max 4 visible, pause-on-hover/focus auto-dismiss, in-place progress updates by ID, semantic `sky`/`emerald`/`amber`/`rose` styling, and `role="status"` / `role="alert"` ARIA live regions) replacing buried inline status text, with next-step actions (`Inspect G-Code`, `Toolpath Settings` / `View 2D`, `3D Preview`, `Open Docs`, `Save .ocf`).
 
 ---
 
@@ -96,5 +98,3 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Add graduated top/left rulers (`mm`/`in`), live cursor `(X, Y)` coordinate readout relative to Work Origin, toggleable grid snapping & center/edge alignment guides while dragging, and an inline `X / Y / W / H / Angle` numeric transform bar.
 - [ ] **Built-In Example Projects / Quick-Start Picker** ([#17](https://github.com/zvercodebender/open-carve-forge/issues/17))
   - Provide one-click starter demos (*Prismatic Inlay*, *Raised-Text Plaque*, *Profile with Tabs*, *Single-Line CXF Engraving*, *3D Relief*) so first-time users can explore every mode immediately.
-- [ ] **Toast Notifications & Actionable Status Feedback** ([#18](https://github.com/zvercodebender/open-carve-forge/issues/18))
-  - Surface non-blocking toasts for project saves, `.nc` exports, and import warnings with clear next-step actions.
