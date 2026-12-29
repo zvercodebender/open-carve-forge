@@ -19,6 +19,7 @@ import {
   Pin,
   RotateCcw,
   RotateCw,
+  Ruler,
   Trash2,
   Unlock,
 } from 'lucide-react';
@@ -39,8 +40,108 @@ import {
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
 import { Contour2D, ManualHoldingTab, MOVE_ARC, MOVE_RAPID, Point2D } from '../cam/types';
 import { useProjectStore } from '../store/projectStore';
+import {
+  computeRulerTicks,
+  computeSmartSnap,
+  SmartGuideLine,
+  SNAP_GRID_PRESETS_IN,
+  SNAP_GRID_PRESETS_MM,
+} from '../utils/canvasGuides';
 import { getViewportPalette, WorkshopTheme } from '../utils/theme';
 import { displayToMm, mmToDisplay, unitLabel } from '../utils/units';
+
+const RULER_TOP_H = 22;
+const RULER_LEFT_W = 28;
+
+function CommitNumericInput({
+  value,
+  step,
+  ariaLabel,
+  title,
+  onCommit,
+}: {
+  value: number;
+  step: number;
+  ariaLabel: string;
+  title?: string;
+  onCommit: (raw: string) => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(String(value));
+  const dirtyRef = useRef(false);
+  const skipNextBlurRef = useRef(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+      dirtyRef.current = false;
+    }
+  }, [value, focused]);
+
+  const commitIfDirty = (raw: string) => {
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
+    const trimmed = raw.trim();
+    if (trimmed !== '' && Number.isFinite(Number(trimmed))) {
+      onCommit(trimmed);
+    } else {
+      setDraft(String(value));
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      title={title}
+      value={focused ? draft : String(value)}
+      onFocus={(e) => {
+        setFocused(true);
+        setDraft(String(value));
+        dirtyRef.current = false;
+        skipNextBlurRef.current = false;
+        e.currentTarget.select();
+      }}
+      onChange={(e) => {
+        dirtyRef.current = true;
+        setDraft(e.target.value);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        if (skipNextBlurRef.current) {
+          skipNextBlurRef.current = false;
+          return;
+        }
+        commitIfDirty(draft);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          skipNextBlurRef.current = true;
+          commitIfDirty(draft);
+          setFocused(false);
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          skipNextBlurRef.current = true;
+          dirtyRef.current = false;
+          setDraft(String(value));
+          setFocused(false);
+          e.currentTarget.blur();
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const cur = Number.isFinite(Number(draft)) ? Number(draft) : value;
+          const next = Math.round((cur + (e.key === 'ArrowUp' ? step : -step)) * 10000) / 10000;
+          dirtyRef.current = false;
+          setDraft(String(next));
+          onCommit(String(next));
+        }
+      }}
+      className="w-14 rounded border border-slate-700 bg-slate-800 px-1 py-0.5 text-right font-mono tabular-nums text-slate-100 focus:border-sky-500 focus:outline-none"
+    />
+  );
+}
 
 export interface Canvas2DProps {
   vertexBuffer: Float32Array | null;
@@ -54,7 +155,14 @@ type ScaleHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 type DragState =
   | { kind: 'pan'; startScreenX: number; startScreenY: number; startPanX: number; startPanY: number }
   | { kind: 'marquee'; startWorld: Point2D; currentWorld: Point2D; additive: boolean }
-  | { kind: 'translate'; startWorld: Point2D; dxMm: number; dyMm: number; ids: string[] }
+  | {
+      kind: 'translate';
+      startWorld: Point2D;
+      dxMm: number;
+      dyMm: number;
+      ids: string[];
+      guides?: SmartGuideLine[];
+    }
   | {
       kind: 'scale';
       handle: ScaleHandle;
@@ -162,10 +270,15 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
   } | null>(null);
 
   const [snapEnabled, setSnapEnabled] = useState(true);
+  const [snapPresetIdx, setSnapPresetIdx] = useState(1); // default 1 mm / 1/8"
+  const [showRulers, setShowRulers] = useState(true);
   const [showToolpath, setShowToolpath] = useState(true);
   const [alignRef, setAlignRef] = useState<AlignReference>('auto');
   const [aspectLocked, setAspectLocked] = useState(true);
   const [rotateInput, setRotateInput] = useState('15');
+
+  const snapPresets = displayUnit === 'in' ? SNAP_GRID_PRESETS_IN : SNAP_GRID_PRESETS_MM;
+  const activeSnapPreset = snapPresets[Math.min(snapPresetIdx, snapPresets.length - 1)] ?? snapPresets[1];
 
   // Fit stock to viewport helper
   const fitStockToView = useCallback(
@@ -775,36 +888,56 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
     }
 
     if (dragState.kind === 'translate') {
-      let dx = worldPt.x - dragState.startWorld.x;
-      let dy = worldPt.y - dragState.startWorld.y;
+      let rawDx = worldPt.x - dragState.startWorld.x;
+      let rawDy = worldPt.y - dragState.startWorld.y;
 
-      if (snapEnabled && !e.altKey) {
-        const snapStepMm = displayUnit === 'in' ? 2.54 : 1.0;
-        dx = Math.round(dx / snapStepMm) * snapStepMm;
-        dy = Math.round(dy / snapStepMm) * snapStepMm;
+      if (e.shiftKey) {
+        if (Math.abs(rawDx) >= Math.abs(rawDy)) rawDy = 0;
+        else rawDx = 0;
+      }
 
-        // Magnetic snap of selection center to stock center
-        const origSelected = visibleContours.filter((c) => dragState.ids.includes(c.id));
-        const origBounds = getContoursBounds(origSelected);
-        if (origBounds) {
-          const snapTol = 5 / camera.zoom;
-          const nextCx = origBounds.cx + dx;
-          const nextCy = origBounds.cy + dy;
-          if (Math.abs(nextCx - job.stockWidthMm / 2) < snapTol) {
-            dx = job.stockWidthMm / 2 - origBounds.cx;
-          }
-          if (Math.abs(nextCy - job.stockHeightMm / 2) < snapTol) {
-            dy = job.stockHeightMm / 2 - origBounds.cy;
-          }
+      const draggedSet = new Set(dragState.ids);
+      const origSelected = visibleContours.filter((c) => draggedSet.has(c.id));
+      const origBounds = getContoursBounds(origSelected);
+      let dx = rawDx;
+      let dy = rawDy;
+      let guides: SmartGuideLine[] = [];
+
+      if (origBounds) {
+        const siblingBounds: Bounds2D[] = [];
+        for (const c of visibleContours) {
+          if (draggedSet.has(c.id)) continue;
+          const b = getContourBounds(c);
+          if (b) siblingBounds.push(b);
         }
+        const snapRes = computeSmartSnap({
+          origBounds,
+          rawDx,
+          rawDy,
+          stockWidthMm: job.stockWidthMm,
+          stockHeightMm: job.stockHeightMm,
+          originOffset: { x: originOffset.offsetX, y: originOffset.offsetY },
+          siblingBounds,
+          snapToleranceMm: 6 / camera.zoom,
+          gridStepMm: activeSnapPreset.stepMm,
+          snapEnabled: snapEnabled && !e.altKey,
+        });
+        dx = snapRes.dx;
+        dy = snapRes.dy;
+        guides = snapRes.guides;
       }
 
       if (e.shiftKey) {
-        if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
-        else dx = 0;
+        if (Math.abs(rawDx) >= Math.abs(rawDy)) {
+          dy = 0;
+          guides = guides.filter((g) => g.axis === 'x');
+        } else {
+          dx = 0;
+          guides = guides.filter((g) => g.axis === 'y');
+        }
       }
 
-      setDragState({ ...dragState, dxMm: dx, dyMm: dy });
+      setDragState({ ...dragState, dxMm: dx, dyMm: dy, guides });
       return;
     }
 
@@ -1026,19 +1159,53 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
   );
   const originScreen = worldToScreen({ x: originOffset.offsetX, y: originOffset.offsetY });
 
+  const xRulerTicks = useMemo(
+    () =>
+      showRulers
+        ? computeRulerTicks({
+            viewLengthPx: viewportSize.width,
+            panPx: camera.panX,
+            zoomPxPerMm: camera.zoom,
+            originOffsetMm: originOffset.offsetX,
+            axis: 'x',
+            unit: displayUnit,
+          })
+        : [],
+    [showRulers, viewportSize.width, camera.panX, camera.zoom, originOffset.offsetX, displayUnit]
+  );
+
+  const yRulerTicks = useMemo(
+    () =>
+      showRulers
+        ? computeRulerTicks({
+            viewLengthPx: viewportSize.height,
+            panPx: camera.panY,
+            zoomPxPerMm: camera.zoom,
+            originOffsetMm: originOffset.offsetY,
+            axis: 'y',
+            unit: displayUnit,
+          })
+        : [],
+    [showRulers, viewportSize.height, camera.panY, camera.zoom, originOffset.offsetY, displayUnit]
+  );
+
+  const cursorScreen = cursorWorld ? worldToScreen(cursorWorld) : null;
+
   const uLabel = unitLabel(displayUnit);
   const hasSelection = selectedContourIds.length > 0 && selectionBounds !== null;
   const canDistribute = selectedContourIds.length >= 3;
 
-  // Numeric inspector handlers
+  // Numeric inspector handlers (X/Y entered relative to active Work Origin, converted to stock mm)
   const handleNumericPosition = (axis: 'x' | 'y', valueStr: string) => {
     if (!selectionBounds) return;
-    const targetMm = displayToMm(Number(valueStr), displayUnit);
-    if (!Number.isFinite(targetMm)) return;
+    const targetRelMm = displayToMm(Number(valueStr), displayUnit);
+    if (!Number.isFinite(targetRelMm)) return;
     if (axis === 'x') {
-      translateSelected(targetMm - selectionBounds.cx, 0);
+      const targetStockX = originOffset.offsetX + targetRelMm;
+      translateSelected(targetStockX - selectionBounds.cx, 0);
     } else {
-      translateSelected(0, targetMm - selectionBounds.cy);
+      const targetStockY = originOffset.offsetY + targetRelMm;
+      translateSelected(0, targetStockY - selectionBounds.cy);
     }
   };
 
@@ -1258,6 +1425,19 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
         <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
+            onClick={() => setShowRulers((v) => !v)}
+            aria-pressed={showRulers}
+            className={`rounded border p-1 transition ${
+              showRulers
+                ? 'border-sky-500/60 bg-sky-600/20 text-sky-300'
+                : 'border-slate-700 bg-slate-800 text-slate-400'
+            }`}
+            title="Toggle Graduated Top & Left Rulers (zeroed to active Work Origin)"
+          >
+            <Ruler className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => setShowToolpath((v) => !v)}
             className={`rounded border px-1.5 py-1 text-[11px] font-medium transition ${
               showToolpath
@@ -1271,15 +1451,30 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
           <button
             type="button"
             onClick={() => setSnapEnabled((v) => !v)}
+            aria-pressed={snapEnabled}
             className={`rounded border p-1 transition ${
               snapEnabled
                 ? 'border-amber-500/60 bg-amber-600/20 text-amber-300'
                 : 'border-slate-700 bg-slate-800 text-slate-400'
             }`}
-            title="Toggle Grid & Stock Center Snap (hold Alt while dragging to bypass)"
+            title="Toggle Smart Alignment Guides & Grid Snap (hold Alt while dragging to bypass)"
           >
             <Magnet className="h-3.5 w-3.5" />
           </button>
+          <select
+            aria-label="Grid snap pitch"
+            title={`Grid snap pitch: ${activeSnapPreset.label} (applies when no smart guide matches; hold Alt while dragging to bypass)`}
+            value={snapPresetIdx}
+            disabled={!snapEnabled}
+            onChange={(e) => setSnapPresetIdx(Number(e.target.value))}
+            className="rounded border border-slate-700 bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-200 disabled:opacity-40 focus:border-sky-500 focus:outline-none"
+          >
+            {snapPresets.map((preset, idx) => (
+              <option key={preset.label} value={idx}>
+                {preset.label}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             onClick={() => fitStockToView()}
@@ -1316,8 +1511,121 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
         </div>
       )}
 
-      {/* Main Interactive SVG Canvas */}
-      <div ref={containerRef} className="relative flex-1 overflow-hidden">
+      {/* Main Interactive SVG Canvas with Optional Graduated Top & Left Rulers */}
+      <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
+        {showRulers && (
+          <div
+            className="flex shrink-0 select-none"
+            style={{
+              height: RULER_TOP_H,
+              backgroundColor: palette.rulerBg,
+              borderBottom: `1px solid ${palette.rulerBorder}`,
+            }}
+          >
+            {/* Corner unit indicator */}
+            <div
+              className="flex shrink-0 items-center justify-center font-mono text-[9px] font-semibold uppercase"
+              style={{
+                width: RULER_LEFT_W,
+                color: palette.rulerLabel,
+                borderRight: `1px solid ${palette.rulerBorder}`,
+              }}
+              title={`Ruler units (${uLabel}) zeroed to Work Origin: ${job.origin ?? 'center'}`}
+            >
+              {uLabel}
+            </div>
+            {/* Top Horizontal Ruler */}
+            <svg
+              className="flex-1 block h-full overflow-hidden"
+              aria-hidden="true"
+            >
+              {xRulerTicks.map((t, i) => (
+                <g key={`rx-${i}`}>
+                  <line
+                    x1={t.screenPx}
+                    y1={t.isMajor ? 6 : 13}
+                    x2={t.screenPx}
+                    y2={RULER_TOP_H}
+                    stroke={t.isMajor ? palette.rulerTickMajor : palette.rulerTickMinor}
+                    strokeWidth={t.isMajor ? 1 : 0.75}
+                  />
+                  {t.isMajor && (
+                    <text
+                      x={t.screenPx + 3}
+                      y={11}
+                      fill={palette.rulerLabel}
+                      fontSize={9}
+                      fontFamily="monospace"
+                    >
+                      {t.label}
+                    </text>
+                  )}
+                </g>
+              ))}
+              {cursorScreen && (
+                <line
+                  x1={cursorScreen.x}
+                  y1={0}
+                  x2={cursorScreen.x}
+                  y2={RULER_TOP_H}
+                  stroke={palette.rulerCursorLine}
+                  strokeWidth={1.5}
+                />
+              )}
+            </svg>
+          </div>
+        )}
+
+        <div className="relative flex-1 flex min-h-0 overflow-hidden">
+          {showRulers && (
+            <svg
+              className="shrink-0 block h-full overflow-hidden select-none"
+              style={{
+                width: RULER_LEFT_W,
+                backgroundColor: palette.rulerBg,
+                borderRight: `1px solid ${palette.rulerBorder}`,
+              }}
+              aria-hidden="true"
+            >
+              {yRulerTicks.map((t, i) => (
+                <g key={`ry-${i}`}>
+                  <line
+                    x1={t.isMajor ? 10 : 18}
+                    y1={t.screenPx}
+                    x2={RULER_LEFT_W}
+                    y2={t.screenPx}
+                    stroke={t.isMajor ? palette.rulerTickMajor : palette.rulerTickMinor}
+                    strokeWidth={t.isMajor ? 1 : 0.75}
+                  />
+                  {t.isMajor && (
+                    <text
+                      x={10}
+                      y={t.screenPx - 3}
+                      fill={palette.rulerLabel}
+                      fontSize={9}
+                      fontFamily="monospace"
+                      textAnchor="middle"
+                      transform={`rotate(-90 10 ${t.screenPx - 3})`}
+                    >
+                      {t.label}
+                    </text>
+                  )}
+                </g>
+              ))}
+              {cursorScreen && (
+                <line
+                  x1={0}
+                  y1={cursorScreen.y}
+                  x2={RULER_LEFT_W}
+                  y2={cursorScreen.y}
+                  stroke={palette.rulerCursorLine}
+                  strokeWidth={1.5}
+                />
+              )}
+            </svg>
+          )}
+
+          <div ref={containerRef} className="relative flex-1 overflow-hidden">
         <svg
           width="100%"
           height="100%"
@@ -1700,6 +2008,45 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
             </text>
           </g>
 
+          {/* Smart Alignment Guides during Drag */}
+          {dragState?.kind === 'translate' &&
+            dragState.guides &&
+            dragState.guides.length > 0 && (
+              <g pointerEvents="none">
+                {dragState.guides.map((g, idx) => {
+                  const color =
+                    g.source === 'origin'
+                      ? palette.guideOrigin
+                      : g.source === 'contour'
+                        ? palette.guideContour
+                        : palette.guideStock;
+                  const p1 =
+                    g.axis === 'x'
+                      ? worldToScreen({ x: g.coordMm, y: g.spanStartMm })
+                      : worldToScreen({ x: g.spanStartMm, y: g.coordMm });
+                  const p2 =
+                    g.axis === 'x'
+                      ? worldToScreen({ x: g.coordMm, y: g.spanEndMm })
+                      : worldToScreen({ x: g.spanEndMm, y: g.coordMm });
+                  return (
+                    <g key={`sg-${g.axis}-${idx}`}>
+                      <line
+                        x1={p1.x}
+                        y1={p1.y}
+                        x2={p2.x}
+                        y2={p2.y}
+                        stroke={color}
+                        strokeWidth={1.25}
+                        strokeDasharray="4 3"
+                      />
+                      <circle cx={p1.x} cy={p1.y} r={2.5} fill={color} />
+                      <circle cx={p2.x} cy={p2.y} r={2.5} fill={color} />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+
           {/* Marquee Selection Box */}
           {dragState?.kind === 'marquee' && (() => {
             const p1 = worldToScreen(dragState.startWorld);
@@ -1748,43 +2095,51 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
             )}
           </div>
         )}
+          </div>
+        </div>
       </div>
 
       {/* Bottom Numeric Transform Inspector & Status Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/95 px-2.5 py-1.5 text-[11px] text-slate-300">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-slate-800 bg-slate-900/95 px-2 py-1.5 text-[11px] text-slate-300">
         {hasSelection && selectionBounds ? (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold text-sky-300">
               {selectedContourIds.length} sel
             </span>
-            <label className="flex items-center gap-1">
+            <label
+              className="flex items-center gap-1"
+              title={`Selection center X relative to Work Origin (${job.origin ?? 'center'})`}
+            >
               <span className="text-slate-400">X</span>
-              <input
-                type="number"
+              <CommitNumericInput
+                ariaLabel="Selection center X relative to work origin"
+                title={`Center X relative to Work Origin (${job.origin ?? 'center'}) — press Enter to apply`}
                 step={displayUnit === 'in' ? 0.05 : 1}
-                value={mmToDisplay(selectionBounds.cx, displayUnit)}
-                onChange={(e) => handleNumericPosition('x', e.target.value)}
-                className="w-16 rounded border border-slate-700 bg-slate-800 px-1 py-0.5 text-right font-mono text-slate-100"
+                value={mmToDisplay(selectionBounds.cx - originOffset.offsetX, displayUnit)}
+                onCommit={(v) => handleNumericPosition('x', v)}
               />
             </label>
-            <label className="flex items-center gap-1">
+            <label
+              className="flex items-center gap-1"
+              title={`Selection center Y relative to Work Origin (${job.origin ?? 'center'})`}
+            >
               <span className="text-slate-400">Y</span>
-              <input
-                type="number"
+              <CommitNumericInput
+                ariaLabel="Selection center Y relative to work origin"
+                title={`Center Y relative to Work Origin (${job.origin ?? 'center'}) — press Enter to apply`}
                 step={displayUnit === 'in' ? 0.05 : 1}
-                value={mmToDisplay(selectionBounds.cy, displayUnit)}
-                onChange={(e) => handleNumericPosition('y', e.target.value)}
-                className="w-16 rounded border border-slate-700 bg-slate-800 px-1 py-0.5 text-right font-mono text-slate-100"
+                value={mmToDisplay(selectionBounds.cy - originOffset.offsetY, displayUnit)}
+                onCommit={(v) => handleNumericPosition('y', v)}
               />
             </label>
             <label className="flex items-center gap-1">
               <span className="text-slate-400">W</span>
-              <input
-                type="number"
+              <CommitNumericInput
+                ariaLabel="Selection width"
+                title="Selection width — press Enter to apply"
                 step={displayUnit === 'in' ? 0.05 : 1}
                 value={mmToDisplay(selectionBounds.width, displayUnit)}
-                onChange={(e) => handleNumericSize('w', e.target.value)}
-                className="w-16 rounded border border-slate-700 bg-slate-800 px-1 py-0.5 text-right font-mono text-slate-100"
+                onCommit={(v) => handleNumericSize('w', v)}
               />
             </label>
             <button
@@ -1801,12 +2156,12 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
             </button>
             <label className="flex items-center gap-1">
               <span className="text-slate-400">H</span>
-              <input
-                type="number"
+              <CommitNumericInput
+                ariaLabel="Selection height"
+                title="Selection height — press Enter to apply"
                 step={displayUnit === 'in' ? 0.05 : 1}
                 value={mmToDisplay(selectionBounds.height, displayUnit)}
-                onChange={(e) => handleNumericSize('h', e.target.value)}
-                className="w-16 rounded border border-slate-700 bg-slate-800 px-1 py-0.5 text-right font-mono text-slate-100"
+                onCommit={(v) => handleNumericSize('h', v)}
               />
             </label>
             <div className="flex items-center gap-1">
@@ -1815,8 +2170,15 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
                 step={5}
                 value={rotateInput}
                 onChange={(e) => setRotateInput(e.target.value)}
-                className="w-12 rounded border border-slate-700 bg-slate-800 px-1 py-0.5 text-right font-mono text-slate-100"
-                title="Angle in degrees"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    rotateSelected(Number(rotateInput) || 0);
+                  }
+                }}
+                aria-label="Rotation angle in degrees"
+                className="w-12 rounded border border-slate-700 bg-slate-800 px-1 py-0.5 text-right font-mono tabular-nums text-slate-100 focus:border-sky-500 focus:outline-none"
+                title="Rotation angle in degrees (press Enter to rotate CCW)"
               />
               <button
                 type="button"
@@ -1837,13 +2199,15 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
           </div>
         )}
 
-        <div className="ml-auto flex items-center gap-3 font-mono text-slate-400">
-          {cursorWorld && (
-            <span>
-              X {mmToDisplay(cursorWorld.x, displayUnit)} · Y{' '}
-              {mmToDisplay(cursorWorld.y, displayUnit)} {uLabel}
-            </span>
-          )}
+        <div className="ml-auto flex shrink-0 items-center gap-2 font-mono tabular-nums text-slate-400">
+          <span
+            className="whitespace-nowrap"
+            title={`Cursor position relative to active Work Origin (${job.origin ?? 'center'})`}
+          >
+            {cursorWorld
+              ? `X ${mmToDisplay(cursorWorld.x - originOffset.offsetX, displayUnit)} · Y ${mmToDisplay(cursorWorld.y - originOffset.offsetY, displayUnit)} ${uLabel}`
+              : `X — · Y — ${uLabel}`}
+          </span>
           <span>{Math.round(camera.zoom * 25)}%</span>
         </div>
       </div>

@@ -1,6 +1,6 @@
 export type DisplayUnit = 'mm' | 'in';
 
-const MM_PER_INCH = 25.4;
+export const MM_PER_INCH = 25.4;
 
 export function mmToDisplay(mm: number, unit: DisplayUnit): number {
   const val = unit === 'in' ? mm / MM_PER_INCH : mm;
