@@ -7,25 +7,75 @@
 import { Path64, Paths64 } from 'clipper2-ts';
 import { MOVE_RAPID, Point2D, ToolpathSegment } from './types';
 
+/**
+ * Result entry returned by {@link orderOpenChainsNearestNeighbor} pairing an open path item
+ * with whether traversal should start from its original `end` instead of `start`.
+ */
 export interface OrderedOpenChain<T> {
+  /** Original open polyline, medial-axis chain, or scanline span item. */
   item: T;
+  /** When `true`, emit the chain from `end -> start` to shorten the preceding `G0` rapid move. */
   reversed: boolean;
 }
 
+/**
+ * Result entry returned by {@link orderClosedLoopsNearestNeighbor} pairing a closed loop item
+ * with the vertex index closest to the tool's prior `(x, y)` position.
+ */
 export interface OrderedClosedLoop<T> {
+  /** Original closed polygon or toolpath ring item. */
   item: T;
-  /** Index into the loop's point array closest to the prior tool position. */
+  /** Zero-based index into the loop's vertex array closest to the prior tool position (`mm`). */
   entryIndex: number;
 }
 
+/**
+ * Result entry returned by {@link orderProfileLoopsInnerBeforeOuter} extending
+ * {@link OrderedClosedLoop} with the polygon's topological containment nesting depth.
+ */
 export interface OrderedNestedLoop<T> extends OrderedClosedLoop<T> {
   /** Containment nesting depth (`0` = outermost contour, `>= 1` = interior cutout/hole). */
   depth: number;
 }
 
+/**
+ * Mutable 2D XY tool position tracked in **stock-space millimeters (`mm`)** (`Z = 0.0` at
+ * top-of-stock) across sequential rapid-travel optimization calls.
+ *
+ * ### How `MutableCursor2D` Affects Ordering
+ * - **Seeding:** Pass a cursor initialized to the work origin `(offsetX, offsetY)` or the exit
+ *   point of a prior machining stage so the nearest-neighbor search picks the closest chain,
+ *   closed loop, or loop entry vertex to where the spindle *actually sits* — rather than jumping
+ *   back to `(0, 0)` or `items[0]`.
+ * - **In-Place Mutation:** Every ordering function mutates `cursor.x` and `cursor.y` in place
+ *   upon return to the exact `(x, y)` exit coordinate of the final ordered path (no-op when
+ *   `items` is empty). Threading the same `MutableCursor2D` instance through multi-stage solvers
+ *   (e.g., flat clearing rings -> serpentine scanlines -> perimeter cleanup -> V-carve medial
+ *   chains) keeps transitions locally continuous across stage boundaries.
+ * - **Omitted or Non-Finite Cursor Fallback:** When `cursor` is omitted — or if `cursor.x` /
+ *   `cursor.y` is non-finite (`NaN` / `Infinity`) — each optimizer falls back to a deterministic
+ *   geometry-derived seed (first chain's `start`, first non-empty loop's vertex `0`, or deepest
+ *   nesting tier's first non-empty loop) so toolpaths are never dropped. If a non-finite `cursor`
+ *   object was supplied, it is healed in place to the final valid finite exit coordinate.
+ *
+ * @example
+ * ```ts
+ * // Seed at work origin and thread across disconnected pockets then outer profile
+ * const cursor: MutableCursor2D = { x: offsetX, y: offsetY };
+ * const orderedChains = orderOpenChainsNearestNeighbor(chains, getEnds, cursor);
+ * // `cursor` now holds the exit (x, y) of the final open chain in mm:
+ * const orderedLoops = orderClosedLoopsNearestNeighbor(loops, getPts, cursor);
+ * ```
+ */
 export interface MutableCursor2D {
+  /** Current stock-space X coordinate of the tool in millimeters (`mm`). */
   x: number;
+  /** Current stock-space Y coordinate of the tool in millimeters (`mm`). */
   y: number;
+}
+
+function isFinitePoint2D(pt: { x: number; y: number } | null | undefined): pt is Point2D {
+  return Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y));
 }
 
 /**
@@ -45,15 +95,16 @@ export function computeLateralRapidDistanceMm(segments: ToolpathSegment[]): numb
 
 /**
  * Finds the vertex index on a closed loop closest to `target` in 2D Euclidean distance (`mm`).
+ * Returns `0` when `pts` is empty or `target` contains non-finite coordinates.
  * @param pts Closed loop vertices in millimeters (`mm`).
  * @param target Reference point in millimeters (`mm`).
- * @returns Nearest vertex index (`0` if `pts` is empty).
+ * @returns Nearest zero-based vertex index (`0` if `pts` is empty or `target` is non-finite).
  */
 export function findNearestLoopVertexIndex(
   pts: ReadonlyArray<{ x: number; y: number }>,
   target: Point2D
 ): number {
-  if (pts.length === 0) return 0;
+  if (pts.length === 0 || !isFinitePoint2D(target)) return 0;
   let bestIdx = 0;
   let bestDistSq = Infinity;
   for (let i = 0; i < pts.length; i++) {
@@ -69,10 +120,12 @@ export function findNearestLoopVertexIndex(
 }
 
 /**
- * Rotates a closed loop array so cutting starts at `entryIndex` while preserving exact winding order.
+ * Rotates a closed loop array so cutting starts at `entryIndex` while preserving exact winding
+ * order (climb vs. conventional milling direction is unchanged). Negative or out-of-range
+ * indices wrap cleanly modulo `pts.length`.
  * @param pts Closed loop vertices (millimeters or scaled integer coordinates).
- * @param entryIndex Starting vertex index.
- * @returns Rotated copy of `pts` (or shallow copy if `entryIndex === 0`).
+ * @param entryIndex Starting vertex index (wrapped modulo `pts.length`).
+ * @returns Rotated copy of `pts` (or shallow copy if `pts.length <= 1` or wrapped index is `0`).
  */
 export function rotateClosedLoop<P>(pts: ReadonlyArray<P>, entryIndex: number): P[] {
   if (pts.length <= 1) return pts.slice();
@@ -84,12 +137,32 @@ export function rotateClosedLoop<P>(pts: ReadonlyArray<P>, entryIndex: number): 
 /**
  * Orders disconnected open polylines, medial-axis chains, or scanline spans using a greedy
  * nearest-neighbor heuristic to minimize lateral `G0` air-travel distance (`mm`).
- * Optionally updates `cursor` in place to the exit point of the final ordered chain.
+ *
+ * ### Cursor Semantics
+ * - When a finite `cursor` (`MutableCursor2D`) is supplied, the search begins from
+ *   `(cursor.x, cursor.y)` and updates `cursor` in place to the exit point (`start` if reversed,
+ *   else `end`) of the final ordered chain.
+ * - When `cursor` is omitted or contains non-finite coordinates (`NaN` / `Infinity`), the search
+ *   seeds from `endpoints[0].start` (falling back to `(0, 0)` if non-finite) so paths are never
+ *   dropped, and updates any supplied `cursor` object to the final finite exit point.
+ * - Zero-length chains (`start === end`) are preserved with `reversed: false`.
+ *
  * @param items Disconnected open path items to order.
  * @param getEndpoints Accessor returning `{ start, end }` coordinates in millimeters (`mm`).
- * @param cursor Optional mutable starting `(x, y)` tool position in millimeters (`mm`); updated on exit.
- * @param allowReverse When `true` (default), reverses a chain if its `end` is closer than its `start`.
+ * @param cursor Optional mutable starting `(x, y)` tool position in millimeters (`mm`); updated in place on exit.
+ * @param allowReverse When `true` (default), reverses a chain if its `end` is closer than its `start`; set `false` for strictly directional cuts.
  * @returns Ordered items with per-item `reversed` direction flag.
+ *
+ * @example
+ * ```ts
+ * const cursor: MutableCursor2D = { x: 0, y: 0 };
+ * const ordered = orderOpenChainsNearestNeighbor(
+ *   strokes,
+ *   (s) => ({ start: s.points[0], end: s.points[s.points.length - 1] }),
+ *   cursor
+ * );
+ * // `cursor` now points to the end of the last stroke in mm
+ * ```
  */
 export function orderOpenChainsNearestNeighbor<T>(
   items: ReadonlyArray<T>,
@@ -104,8 +177,13 @@ export function orderOpenChainsNearestNeighbor<T>(
   const used = new Uint8Array(n);
   const ordered: OrderedOpenChain<T>[] = [];
 
-  let curX = cursor ? cursor.x : endpoints[0].start.x;
-  let curY = cursor ? cursor.y : endpoints[0].start.y;
+  const hasValidCursor = isFinitePoint2D(cursor);
+  let curX = hasValidCursor ? cursor!.x : endpoints[0].start.x;
+  let curY = hasValidCursor ? cursor!.y : endpoints[0].start.y;
+  if (!Number.isFinite(curX) || !Number.isFinite(curY)) {
+    curX = 0;
+    curY = 0;
+  }
 
   for (let step = 0; step < n; step++) {
     let bestIdx = -1;
@@ -138,8 +216,10 @@ export function orderOpenChainsNearestNeighbor<T>(
     ordered.push({ item: items[bestIdx], reversed: bestRev });
 
     const exitPt = bestRev ? endpoints[bestIdx].start : endpoints[bestIdx].end;
-    curX = exitPt.x;
-    curY = exitPt.y;
+    if (isFinitePoint2D(exitPt)) {
+      curX = exitPt.x;
+      curY = exitPt.y;
+    }
   }
 
   if (cursor) {
@@ -153,10 +233,20 @@ export function orderOpenChainsNearestNeighbor<T>(
  * Orders disconnected closed loops (e.g., pocket rings, letters, flat-clearing loops) using a
  * greedy nearest-neighbor heuristic and selects each loop's nearest entry vertex (`mm`).
  * Preserves polygon winding order (climb vs. conventional milling direction is unchanged).
+ *
+ * ### Cursor Semantics
+ * - When a finite `cursor` (`MutableCursor2D`) is supplied, both the next loop selection and its
+ *   `entryIndex` are chosen relative to `(cursor.x, cursor.y)`. Since a closed loop starts and
+ *   ends at its entry vertex, `cursor` advances to `pts[entryIndex]` after each loop and holds
+ *   the final loop's entry/exit vertex on return.
+ * - When `cursor` is omitted or non-finite (`NaN` / `Infinity`), seeds from vertex `0` of the
+ *   first non-empty loop (or `(0, 0)` if all loops are empty).
+ * - Empty loops (`pts.length === 0`) are emitted with `entryIndex: 0` without corrupting `cursor`.
+ *
  * @param items Closed loop items to order.
  * @param getPoints Accessor returning closed loop vertices in millimeters (`mm`).
- * @param cursor Optional mutable starting `(x, y)` tool position in millimeters (`mm`); updated on exit.
- * @param rotateEntryVertex When `true` (default), chooses the loop vertex closest to the current tool position.
+ * @param cursor Optional mutable starting `(x, y)` tool position in millimeters (`mm`); updated in place on exit.
+ * @param rotateEntryVertex When `true` (default), chooses the loop vertex closest to the current tool position; set `false` to preserve vertex `0` as the entry seam.
  * @returns Ordered closed loops with their selected `entryIndex`.
  */
 export function orderClosedLoopsNearestNeighbor<T>(
@@ -172,11 +262,12 @@ export function orderClosedLoopsNearestNeighbor<T>(
   const used = new Uint8Array(n);
   const ordered: OrderedClosedLoop<T>[] = [];
 
-  // Default starting position if no cursor supplied: first vertex of first non-empty loop
-  let curX = cursor ? cursor.x : 0;
-  let curY = cursor ? cursor.y : 0;
-  if (!cursor) {
-    const firstNonEmpty = loopPts.find((pts) => pts.length > 0);
+  // Default starting position if no valid cursor supplied: first vertex of first non-empty loop
+  const hasValidCursor = isFinitePoint2D(cursor);
+  let curX = hasValidCursor ? cursor!.x : 0;
+  let curY = hasValidCursor ? cursor!.y : 0;
+  if (!hasValidCursor) {
+    const firstNonEmpty = loopPts.find((pts) => pts.length > 0 && isFinitePoint2D(pts[0]));
     if (firstNonEmpty) {
       curX = firstNonEmpty[0].x;
       curY = firstNonEmpty[0].y;
@@ -286,9 +377,18 @@ function signedAreaAbs(poly: ReadonlyArray<Point2D>): number {
  * Orders profile cutout loops so **interior holes/islands (`depth > 0`) are strictly machined
  * before enclosing outer profiles (`depth === 0`)**, preserving stock hold-down stability,
  * while applying nearest-neighbor ordering within every nesting tier to minimize `G0` rapids (`mm`).
+ *
+ * ### Cursor Semantics
+ * - A shared internal `MutableCursor2D` (seeded from `cursor` when finite, or from the first
+ *   non-empty loop in the **deepest** nesting tier when omitted/non-finite) is threaded from the
+ *   deepest tier outward to `depth === 0`, so the first outer perimeter cut enters at the vertex
+ *   closest to the final interior hole cut.
+ * - Mutates `cursor` in place to the exit coordinate of the final outermost loop.
+ * - Degenerate loops with fewer than 3 vertices are assigned `depth = 0` and preserved safely.
+ *
  * @param items Profile loop items.
  * @param getPoints Accessor returning closed loop vertices in millimeters (`mm`).
- * @param cursor Optional mutable starting `(x, y)` tool position in millimeters (`mm`); updated on exit.
+ * @param cursor Optional mutable starting `(x, y)` tool position in millimeters (`mm`); updated in place on exit.
  * @param rotateEntryVertex When `true` (default), selects each loop's nearest entry vertex.
  * @returns Loops ordered from deepest nesting tier down to outermost perimeter.
  */
@@ -335,15 +435,18 @@ export function orderProfileLoopsInnerBeforeOuter<T>(
   }
   const sortedTiers = Array.from(tierMap.keys()).sort((a, b) => b - a);
 
-  const activeCursor: MutableCursor2D = cursor ? { x: cursor.x, y: cursor.y } : { x: 0, y: 0 };
-  let cursorInitialized = Boolean(cursor);
+  const hasValidCursor = isFinitePoint2D(cursor);
+  const activeCursor: MutableCursor2D = hasValidCursor
+    ? { x: cursor!.x, y: cursor!.y }
+    : { x: 0, y: 0 };
+  let cursorInitialized = hasValidCursor;
 
   const result: OrderedNestedLoop<T>[] = [];
   for (const depth of sortedTiers) {
     const tierIndices = tierMap.get(depth)!;
     const tierItems = tierIndices.map((idx) => ({ idx, item: items[idx], pts: polys[idx] }));
     if (!cursorInitialized) {
-      const firstNonEmpty = tierItems.find((t) => t.pts.length > 0);
+      const firstNonEmpty = tierItems.find((t) => t.pts.length > 0 && isFinitePoint2D(t.pts[0]));
       if (firstNonEmpty) {
         activeCursor.x = firstNonEmpty.pts[0].x;
         activeCursor.y = firstNonEmpty.pts[0].y;
