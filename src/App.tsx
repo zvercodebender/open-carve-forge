@@ -65,6 +65,7 @@ import {
 import { BitmapTracePanel } from './components/BitmapTracePanel';
 import { Canvas2D } from './components/Canvas2D';
 import { CollapsibleSection } from './components/CollapsibleSection';
+import { GCodeInspectorPanel } from './components/GCodeInspectorPanel';
 import {
   HeightmapLoaderPanel,
   HeightmapMetadata,
@@ -87,6 +88,7 @@ import {
 } from './utils/fileDialog';
 import { displayToMm, feedUnitLabel, mmToDisplay, unitLabel } from './utils/units';
 import { getDocsUrl, MODE_DOCS_PATH } from './utils/docsUrl';
+import { GCodeHighlightMove } from './utils/gcodeInspector';
 import {
   computeSplitRatioFromPointer,
   DEFAULT_SPLIT_RATIO,
@@ -176,6 +178,7 @@ export function App() {
   const [showHeightmapLoader, setShowHeightmapLoader] = useState(false);
   const [lastHeightmapMeta, setLastHeightmapMeta] = useState<HeightmapMetadata | null>(null);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
+  const [highlightedGcodeMove, setHighlightedGcodeMove] = useState<GCodeHighlightMove | null>(null);
   const [showInlayDiagramModal, setShowInlayDiagramModal] = useState(false);
   const [layoutPrefs, setLayoutPrefs] = useState(() => loadWorkspaceLayoutPrefs());
   const [isResizingSplit, setIsResizingSplit] = useState(false);
@@ -310,6 +313,7 @@ export function App() {
         setEstSeconds(data.estimatedSeconds);
         setStepFiles(data.stepFiles ?? []);
         setPreflight(data.preflight ?? null);
+        setHighlightedGcodeMove(null);
         if (data.simHeights && data.simWidth && data.simHeight) {
           setSimWidth(data.simWidth);
           setSimHeight(data.simHeight);
@@ -329,6 +333,7 @@ export function App() {
         const saved = await loadProjectFromIndexedDb();
         if (!cancelled && saved) {
           loadProjectSnapshot(saved);
+          setHighlightedGcodeMove(null);
           setAutosaveMeta('saved', saved.savedAt);
         }
       } finally {
@@ -569,6 +574,7 @@ export function App() {
     try {
       const json = await file.text();
       const snapshot = importProjectJson(json);
+      setHighlightedGcodeMove(null);
       if (!snapshot.job.heightmap) {
         setLastHeightmapMeta(null);
       }
@@ -584,6 +590,7 @@ export function App() {
 
   const handleResetProject = () => {
     resetProject();
+    setHighlightedGcodeMove(null);
     setLastHeightmapMeta(null);
     setShowSaveToolForm(false);
     void clearProjectFromIndexedDb();
@@ -2963,6 +2970,7 @@ export function App() {
                 simHeights={simHeights}
                 tool={job.tool}
                 displayUnit={displayUnit}
+                highlightedMove={highlightedGcodeMove}
               />
               {isResizingSplit && <div className="absolute inset-0 z-20 cursor-col-resize" />}
             </div>
@@ -2983,24 +2991,20 @@ export function App() {
         )}
 
         {showGcodeModal && (
-          <div className="absolute bottom-14 left-4 right-4 max-h-72 flex flex-col rounded-lg border border-slate-700 bg-slate-950/95 backdrop-blur shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5 text-xs text-slate-300">
-              <span className="font-semibold">
-                GRBL 1.1 Preview ({gcodeLineCount} lines · Origin: {job.origin ?? 'center'})
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowGcodeModal(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                Close
-              </button>
-            </div>
-            <pre className="p-3 text-[11px] font-mono text-emerald-300 overflow-auto whitespace-pre">
-              {gcode.split('\n').slice(0, 250).join('\n')}
-              {gcodeLineCount > 250 ? `\n... (${gcodeLineCount - 250} more lines)` : ''}
-            </pre>
-          </div>
+          <GCodeInspectorPanel
+            combinedGcode={gcode}
+            stepFiles={stepFiles}
+            multiToolOutputMode={job.multiToolOutputMode ?? 'combined'}
+            stockWidthMm={job.stockWidthMm}
+            stockHeightMm={job.stockHeightMm}
+            safeZMm={job.safeZMm}
+            origin={job.origin ?? 'center'}
+            onSelectMove={setHighlightedGcodeMove}
+            onClose={() => {
+              setShowGcodeModal(false);
+              setHighlightedGcodeMove(null);
+            }}
+          />
         )}
       </main>
     </div>

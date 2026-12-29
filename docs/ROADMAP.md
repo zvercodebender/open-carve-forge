@@ -64,6 +64,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Provides stable parameter anchors (`#safe-z`, `#work-origin`, `#stepover`, `#cleanup-direction`, `#glue-gap`, `#top-air-gap`, `#ramp-entry`, `#holding-tabs`), a context-aware top-bar **Docs** button, and the shared `getDocsUrl()` helper ready for inline `?` tooltips (`#16`).
 - [x] **Inline Parameter Tooltips & Visual Hints (`src/components/ParamTooltip.tsx`, `src/utils/paramTooltips.ts`)**
   - Contextual hover/focus/click `?` popovers rendered via React Portal (`position: fixed` with viewport clamping so nothing clips inside the scrollable sidebar) featuring custom dark-workshop mini SVG diagrams, plain-English explanations, shop tips, and `"Learn more →"` deep links to `/docs/guides/parameters.html#*` for *Safe Z*, *Work Origin*, *Stepover %*, *Cleanup Direction*, *Glue Gap*, *Top Air Gap*, *Ramp / Helical Entry*, and *Holding Tabs*.
+- [x] **Upgraded G-Code Inspector (`src/components/GCodeInspectorPanel.tsx`, `src/utils/gcodeInspector.ts`, `src/components/Viewport3D.tsx`)**
+  - Full-file virtualized GRBL 1.1+ G-code viewer (smooth 60 fps scrolling on 50,000+ line 3D relief files, replacing the 250-line cap) with per-tool/per-tile `.nc` tabs, `M0`/`M3`/`G0` quick-jump filters, line-number jump, one-click Copy, and click-to-highlight synchronization on the 3D toolpath (including curved `G2`/`G3` arc highlights and per-tile offset mapping).
 
 ---
 
@@ -90,8 +92,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Support global shortcuts: `Cmd/Ctrl+S` (save `.ocf`), `Delete`/`Backspace` (remove selected contours), Arrow / `Shift+Arrow` nudging (`1 mm` / `0.1 mm`), `F` (fit stock to view), `1`/`2`/`3` (2D / Split / 3D views), `Esc` (deselect / close modals), and `?` for an interactive shortcut overlay.
 - [ ] **2D Canvas Rulers, Snap-to-Grid, Smart Guides & Numeric Transform Bar** ([#14](https://github.com/zvercodebender/open-carve-forge/issues/14))
   - Add graduated top/left rulers (`mm`/`in`), live cursor `(X, Y)` coordinate readout relative to Work Origin, toggleable grid snapping & center/edge alignment guides while dragging, and an inline `X / Y / W / H / Angle` numeric transform bar.
-- [ ] **Upgraded G-Code Inspector (Full-File, Per-Tool Tabs & 3D Line Highlight)** ([#15](https://github.com/zvercodebender/open-carve-forge/issues/15))
-  - Replace the 250-line preview cap with a virtualized full-file viewer, per-tool `.nc` tabs for multi-file jobs, quick-jump filters (`M0`, `M3`, `G0`), one-click Copy, and 3D toolpath highlighting for the clicked G-code line.
 - [ ] **Built-In Example Projects / Quick-Start Picker** ([#17](https://github.com/zvercodebender/open-carve-forge/issues/17))
   - Provide one-click starter demos (*Prismatic Inlay*, *Raised-Text Plaque*, *Profile with Tabs*, *Single-Line CXF Engraving*, *3D Relief*) so first-time users can explore every mode immediately.
 - [ ] **Toast Notifications & Actionable Status Feedback** ([#18](https://github.com/zvercodebender/open-carve-forge/issues/18))

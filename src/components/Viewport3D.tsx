@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
 import { Contour2D, MOVE_ARC, MOVE_RAPID, ToolBit, WorkOrigin } from '../cam/types';
+import { GCodeHighlightMove } from '../utils/gcodeInspector';
 import {
   buildPlaybackIndex,
   CameraPreset,
@@ -33,6 +34,8 @@ export interface Viewport3DProps {
   tool?: ToolBit;
   /** Optional display unit (`mm` or `in`) for playback Z readout (defaults to `'mm'`). */
   displayUnit?: DisplayUnit;
+  /** Optional G-code line move selected in the G-Code Inspector to highlight in 3D. */
+  highlightedMove?: GCodeHighlightMove | null;
 }
 
 /**
@@ -550,6 +553,70 @@ const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> 
   { id: 'fit', label: 'Fit Stock', title: 'Reset camera to fit full stock' },
 ];
 
+function HighlightedGCodeMove({ move }: { move: GCodeHighlightMove | null | undefined }) {
+  const lineObj = useMemo(() => {
+    if (!move) return null;
+    const pts =
+      move.arcPoints && move.arcPoints.length >= 6
+        ? move.arcPoints
+        : [move.x1, move.y1, move.z1, move.x2, move.y2, move.z2];
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: move.kind === 'rapid' ? '#fb923c' : '#fde047',
+      depthTest: false,
+      transparent: true,
+      opacity: 0.98,
+    });
+    const line = new THREE.Line(geom, mat);
+    line.renderOrder = 15;
+    return line;
+  }, [move]);
+
+  useEffect(() => {
+    return () => {
+      if (lineObj) {
+        lineObj.geometry.dispose();
+        (lineObj.material as THREE.Material).dispose();
+      }
+    };
+  }, [lineObj]);
+
+  if (!move) return null;
+
+  const hasSpan =
+    Math.hypot(move.x2 - move.x1, move.y2 - move.y1, move.z2 - move.z1) > 1e-4;
+
+  return (
+    <group>
+      {lineObj && hasSpan && <primitive object={lineObj} />}
+      {hasSpan && (
+        <mesh position={[move.x1, move.y1, move.z1]} renderOrder={16}>
+          <sphereGeometry args={[0.9, 12, 12]} />
+          <meshBasicMaterial color="#34d399" depthTest={false} />
+        </mesh>
+      )}
+      <mesh position={[move.x2, move.y2, move.z2]} renderOrder={17}>
+        <sphereGeometry args={[1.35, 16, 16]} />
+        <meshBasicMaterial
+          color={move.kind === 'rapid' ? '#fb923c' : '#fde047'}
+          depthTest={false}
+        />
+      </mesh>
+      {/* Vertical beacon pin above the selected endpoint for instant visibility */}
+      <mesh position={[move.x2, move.y2, move.z2 + 6]} rotation={[Math.PI / 2, 0, 0]} renderOrder={16}>
+        <cylinderGeometry args={[0.25, 0.25, 12, 8]} />
+        <meshBasicMaterial
+          color={move.kind === 'rapid' ? '#fb923c' : '#fde047'}
+          depthTest={false}
+          transparent
+          opacity={0.85}
+        />
+      </mesh>
+    </group>
+  );
+}
+
 export function Viewport3D({
   stockWidthMm,
   stockHeightMm,
@@ -564,6 +631,7 @@ export function Viewport3D({
   simHeights,
   tool,
   displayUnit = 'mm',
+  highlightedMove = null,
 }: Viewport3DProps) {
   const [showCarved, setShowCarved] = useState(true);
   const [showCuts, setShowCuts] = useState(true);
@@ -676,6 +744,8 @@ export function Viewport3D({
           showRapids={showRapids}
         />
 
+        <HighlightedGCodeMove move={highlightedMove} />
+
         <AnimatedCncBit
           pose={currentPose}
           tool={tool}
@@ -730,6 +800,19 @@ export function Viewport3D({
           </button>
         ))}
       </div>
+
+      {highlightedMove && (
+        <div className="absolute top-14 left-3 flex items-center gap-2 rounded-lg border border-amber-400/50 bg-slate-950/90 backdrop-blur px-2.5 py-1 text-[11px] font-mono tabular-nums text-amber-200 shadow-lg">
+          <span className="font-semibold text-amber-300">Line {highlightedMove.lineNumber}</span>
+          <span className="text-slate-400">·</span>
+          <span className="uppercase">{highlightedMove.kind}</span>
+          <span className="text-slate-400">·</span>
+          <span>
+            Z {mmToDisplay(highlightedMove.z2, displayUnit).toFixed(displayUnit === 'in' ? 3 : 2)}{' '}
+            {uLabel}
+          </span>
+        </div>
+      )}
 
       {/* Floating 3D Layer Controls */}
       <div className="absolute top-3 right-3 flex flex-wrap gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-2.5 py-2 text-xs shadow-lg">
