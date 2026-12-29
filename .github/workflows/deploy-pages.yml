@@ -55,6 +55,11 @@ jobs:
           VITE_APP_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: npm run build
 
+      - name: Build VitePress user docs (/docs/)
+        env:
+          VITE_BASE: ${{ steps.pages.outputs.base_path }}/
+        run: npm run docs:build
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
