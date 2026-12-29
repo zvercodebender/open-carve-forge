@@ -1463,7 +1463,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
           </button>
           <select
             aria-label="Grid snap pitch"
-            title="Grid snap pitch (applies when no smart alignment guide is active)"
+            title={`Grid snap pitch: ${activeSnapPreset.label} (applies when no smart guide matches; hold Alt while dragging to bypass)`}
             value={snapPresetIdx}
             disabled={!snapEnabled}
             onChange={(e) => setSnapPresetIdx(Number(e.target.value))}

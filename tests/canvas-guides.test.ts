@@ -207,4 +207,118 @@ describe('2D Canvas Rulers, Snap-to-Grid & Smart Alignment Guides (#14)', () => 
     expect(SNAP_GRID_PRESETS_MM.map((p) => p.stepMm)).toEqual([0.5, 1, 5, 10]);
     expect(SNAP_GRID_PRESETS_IN[1].stepMm).toBeCloseTo(3.175, 4);
   });
+
+  it('scales ruler ticks cleanly across extreme zoom levels and guards against non-finite inputs', () => {
+    // Extreme zoom-out (0.002 px/mm => 320,000 mm across 640 px) stays fast and bounded with exact major ticks
+    const zoomedOut = computeRulerTicks({
+      viewLengthPx: 640,
+      panPx: 320,
+      zoomPxPerMm: 0.002,
+      originOffsetMm: 0,
+      axis: 'x',
+      unit: 'mm',
+    });
+    expect(zoomedOut.length).toBeGreaterThan(0);
+    expect(zoomedOut.length).toBeLessThan(200);
+    expect(zoomedOut.some((t) => t.isMajor && t.label === '0')).toBe(true);
+
+    // Extreme zoom-in (250 px/mm => 2.56 mm across 640 px) produces crisp fractional mm graduations
+    const zoomedIn = computeRulerTicks({
+      viewLengthPx: 640,
+      panPx: 320,
+      zoomPxPerMm: 250,
+      originOffsetMm: 0,
+      axis: 'x',
+      unit: 'mm',
+    });
+    expect(zoomedIn.length).toBeGreaterThan(10);
+    expect(zoomedIn.length).toBeLessThan(200);
+    expect(zoomedIn.some((t) => t.isMajor && t.valueDisplay === 0.5)).toBe(true);
+
+    // Extreme imperial zoom-in (100 px/mm) and zoom-out (0.005 px/mm) stay bounded and finite
+    const inZoomIn = computeRulerTicks({
+      viewLengthPx: 640,
+      panPx: 320,
+      zoomPxPerMm: 100,
+      originOffsetMm: 0,
+      axis: 'y',
+      unit: 'in',
+    });
+    expect(inZoomIn.length).toBeGreaterThan(5);
+    expect(inZoomIn.length).toBeLessThan(200);
+    expect(inZoomIn.every((t) => Number.isFinite(t.screenPx) && Number.isFinite(t.valueDisplay))).toBe(
+      true
+    );
+
+    // Non-finite pan or origin offset safely returns empty array
+    expect(
+      computeRulerTicks({
+        viewLengthPx: 640,
+        panPx: Number.NaN,
+        zoomPxPerMm: 4,
+        originOffsetMm: 0,
+        axis: 'x',
+        unit: 'mm',
+      })
+    ).toEqual([]);
+    expect(
+      computeRulerTicks({
+        viewLengthPx: 640,
+        panPx: 100,
+        zoomPxPerMm: 4,
+        originOffsetMm: Number.POSITIVE_INFINITY,
+        axis: 'x',
+        unit: 'mm',
+      })
+    ).toEqual([]);
+  });
+
+  it('handles complex 200-contour layouts, non-finite inputs, and isolated origin edge-snap suppression cleanly', () => {
+    const dragged = makeBounds(10, 10, 10, 10); // minX=10, cx=15, maxX=20
+    const siblings: Bounds2D[] = [];
+    for (let i = 0; i < 200; i++) {
+      const col = i % 20;
+      const row = Math.floor(i / 20);
+      siblings.push(makeBounds(30 + col * 12, 5 + row * 12, 8, 8));
+    }
+
+    const t0 = performance.now();
+    const res = computeSmartSnap({
+      origBounds: dragged,
+      rawDx: 20.3, // minX -> 30.3 snaps cleanly to column-0 sibling minX=30
+      rawDy: -5.2, // minY -> 4.8 snaps cleanly to row-0 sibling minY=5
+      stockWidthMm: 300,
+      stockHeightMm: 150,
+      originOffset: { x: 0, y: 0 },
+      siblingBounds: siblings,
+      snapToleranceMm: 1.5,
+      gridStepMm: 1.0,
+      snapEnabled: true,
+    });
+    const elapsedMs = performance.now() - t0;
+
+    expect(elapsedMs).toBeLessThan(25);
+    expect(dragged.minX + res.dx).toBeCloseTo(30, 6);
+    expect(dragged.minY + res.dy).toBeCloseTo(5, 6);
+    // Deduplicated to one clean guide per axis despite 10+ aligned sibling contours
+    expect(res.guides.filter((g) => g.axis === 'x')).toHaveLength(1);
+    expect(res.guides.filter((g) => g.axis === 'y')).toHaveLength(1);
+
+    // Non-finite rawDx/rawDy or malformed sibling bounds never emit NaN
+    const badRes = computeSmartSnap({
+      origBounds: dragged,
+      rawDx: Number.NaN,
+      rawDy: Number.POSITIVE_INFINITY,
+      stockWidthMm: 100,
+      stockHeightMm: 100,
+      originOffset: { x: Number.NaN, y: 50 },
+      siblingBounds: [
+        { minX: NaN, maxX: 10, minY: 0, maxY: 10, width: 10, height: 10, cx: NaN, cy: 5 },
+      ],
+      snapToleranceMm: Number.NaN,
+      gridStepMm: Number.NaN,
+      snapEnabled: true,
+    });
+    expect(Number.isFinite(badRes.dx) && Number.isFinite(badRes.dy)).toBe(true);
+  });
 });

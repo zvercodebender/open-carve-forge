@@ -60,38 +60,58 @@ export interface ComputeRulerTicksOptions {
   minMajorSpacingPx?: number;
 }
 
-const METRIC_MAJOR_STEPS: ReadonlyArray<{ step: number; subdiv: number }> = [
-  { step: 0.5, subdiv: 5 },
-  { step: 1, subdiv: 5 },
-  { step: 2, subdiv: 4 },
-  { step: 5, subdiv: 5 },
-  { step: 10, subdiv: 5 },
-  { step: 20, subdiv: 4 },
-  { step: 25, subdiv: 5 },
-  { step: 50, subdiv: 5 },
-  { step: 100, subdiv: 5 },
-  { step: 200, subdiv: 4 },
-  { step: 500, subdiv: 5 },
-  { step: 1000, subdiv: 5 },
+const METRIC_BASES: ReadonlyArray<{ mantissa: number; subdiv: number }> = [
+  { mantissa: 1, subdiv: 5 },
+  { mantissa: 2, subdiv: 4 },
+  { mantissa: 5, subdiv: 5 },
 ];
 
-const IMPERIAL_MAJOR_STEPS: ReadonlyArray<{ step: number; subdiv: number }> = [
-  { step: 0.0625, subdiv: 2 },
-  { step: 0.125, subdiv: 2 },
-  { step: 0.25, subdiv: 4 },
-  { step: 0.5, subdiv: 4 },
-  { step: 1, subdiv: 4 },
-  { step: 2, subdiv: 4 },
-  { step: 5, subdiv: 5 },
-  { step: 10, subdiv: 5 },
-  { step: 20, subdiv: 4 },
-  { step: 50, subdiv: 5 },
+const IMPERIAL_SUB_UNIT_STEPS: ReadonlyArray<{ step: number; subdiv: number }> = [
+  { step: 0.015625, subdiv: 2 }, // 1/64"
+  { step: 0.03125, subdiv: 2 },  // 1/32"
+  { step: 0.0625, subdiv: 2 },   // 1/16"
+  { step: 0.125, subdiv: 2 },    // 1/8"
+  { step: 0.25, subdiv: 4 },     // 1/4"
+  { step: 0.5, subdiv: 4 },      // 1/2"
 ];
 
-/** Formats a ruler tick value cleanly without `-0` or floating-point noise. */
+/**
+ * Selects a clean major ruler step and minor subdivision count for any positive zoom level,
+ * scaling smoothly across arbitrary orders of magnitude (sub-millimeter zoom-in to 100,000+ mm zoom-out).
+ */
+function pickRulerStep(
+  pxPerUnit: number,
+  unit: DisplayUnit,
+  minMajorSpacingPx: number
+): { step: number; subdiv: number } {
+  const minUnits = minMajorSpacingPx / pxPerUnit;
+
+  if (unit === 'in' && minUnits < 1) {
+    for (const c of IMPERIAL_SUB_UNIT_STEPS) {
+      if (c.step >= minUnits) return c;
+    }
+    return { step: 1, subdiv: 4 };
+  }
+
+  const exp = Math.floor(Math.log10(Math.max(1e-6, minUnits)));
+  const scale = Math.pow(10, exp);
+  for (const base of METRIC_BASES) {
+    const candidate = base.mantissa * scale;
+    if (candidate >= minUnits - 1e-12) {
+      return { step: candidate, subdiv: base.subdiv };
+    }
+  }
+  return { step: 10 * scale, subdiv: 5 };
+}
+
+/** Formats a ruler tick value cleanly without `-0`, trailing noise, or scientific notation clutter. */
 export function formatRulerLabel(value: number): string {
+  if (!Number.isFinite(value)) return '0';
   const clean = Math.abs(value) < 1e-9 ? 0 : value;
   const rounded = Math.round(clean * 10000) / 10000;
+  if (Math.abs(rounded) >= 1_000_000) {
+    return `${(rounded / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
   if (Number.isInteger(rounded)) return String(rounded);
   return String(rounded);
 }
@@ -99,6 +119,8 @@ export function formatRulerLabel(value: number): string {
 /**
  * Generates graduated major and minor ruler ticks zeroed to the active Work Origin
  * (`0` on the ruler aligns exactly with the Work Origin gizmo on the 2D canvas).
+ * Handles arbitrary zoom levels (extreme zoom-in or zoom-out) in bounded O(ticks) time
+ * and safely returns `[]` on invalid/non-finite inputs.
  */
 export function computeRulerTicks(opts: ComputeRulerTicksOptions): RulerTick[] {
   const {
@@ -114,26 +136,23 @@ export function computeRulerTicks(opts: ComputeRulerTicksOptions): RulerTick[] {
   if (
     !Number.isFinite(viewLengthPx) ||
     viewLengthPx <= 0 ||
+    !Number.isFinite(panPx) ||
+    !Number.isFinite(originOffsetMm) ||
     !Number.isFinite(zoomPxPerMm) ||
-    zoomPxPerMm <= 1e-6
+    zoomPxPerMm <= 1e-6 ||
+    !Number.isFinite(minMajorSpacingPx) ||
+    minMajorSpacingPx <= 0
   ) {
     return [];
   }
 
   const unitToMm = unit === 'in' ? MM_PER_INCH : 1;
   const pxPerUnit = zoomPxPerMm * unitToMm;
-  const candidates = unit === 'in' ? IMPERIAL_MAJOR_STEPS : METRIC_MAJOR_STEPS;
-
-  let chosen = candidates[candidates.length - 1];
-  for (const c of candidates) {
-    if (c.step * pxPerUnit >= minMajorSpacingPx) {
-      chosen = c;
-      break;
-    }
-  }
+  const chosen = pickRulerStep(pxPerUnit, unit, minMajorSpacingPx);
 
   const minorStepDisplay = chosen.step / chosen.subdiv;
   const minorStepMm = minorStepDisplay * unitToMm;
+  if (!Number.isFinite(minorStepMm) || minorStepMm <= 0) return [];
 
   // Visible world coordinate range along this axis (mm)
   const worldA = axis === 'x' ? (0 - panPx) / zoomPxPerMm : (panPx - viewLengthPx) / zoomPxPerMm;
@@ -143,12 +162,18 @@ export function computeRulerTicks(opts: ComputeRulerTicksOptions): RulerTick[] {
 
   const minIdx = Math.floor(relMinMm / minorStepMm) - 1;
   const maxIdx = Math.ceil(relMaxMm / minorStepMm) + 1;
-  const totalCount = maxIdx - minIdx;
-  // Cap pathological zoom-out tick counts
-  const stride = totalCount > 800 ? Math.ceil(totalCount / 400) : 1;
+  if (!Number.isFinite(minIdx) || !Number.isFinite(maxIdx) || maxIdx < minIdx) {
+    return [];
+  }
+
+  // Hard upper bound for safety even on extreme synthetic viewports (keeping major alignment exact)
+  const rawSpan = maxIdx - minIdx;
+  const stepIdx = rawSpan > 600 ? chosen.subdiv * Math.ceil(rawSpan / (600 * chosen.subdiv)) : 1;
+  const firstIdx =
+    stepIdx > 1 ? Math.ceil(minIdx / chosen.subdiv) * chosen.subdiv : minIdx;
 
   const ticks: RulerTick[] = [];
-  for (let idx = minIdx; idx <= maxIdx; idx += stride) {
+  for (let idx = firstIdx; idx <= maxIdx; idx += stepIdx) {
     const isMajor = idx % chosen.subdiv === 0;
     const relMm = idx * minorStepMm;
     const worldMm = originOffsetMm + relMm;
@@ -223,9 +248,23 @@ interface AxisTarget {
   source: SmartGuideSource;
 }
 
+function isFiniteBounds(b: Bounds2D | null | undefined): b is Bounds2D {
+  return Boolean(
+    b &&
+      Number.isFinite(b.minX) &&
+      Number.isFinite(b.maxX) &&
+      Number.isFinite(b.minY) &&
+      Number.isFinite(b.maxY) &&
+      Number.isFinite(b.cx) &&
+      Number.isFinite(b.cy)
+  );
+}
+
 /**
  * Computes smart alignment guide snapping (stock edges/center, Work Origin, and sibling contour
  * edges/centers) with Work-Origin-aligned grid-pitch fallback while dragging contours.
+ * Guards against non-finite inputs, prefers center-to-center / nearest-neighbor alignment on
+ * distance ties, and deduplicates guides cleanly on complex multi-contour designs.
  * All inputs and outputs are strictly in stock-space millimeters (`mm`).
  */
 export function computeSmartSnap(input: ComputeSmartSnapInput): SmartSnapResult {
@@ -242,26 +281,40 @@ export function computeSmartSnap(input: ComputeSmartSnapInput): SmartSnapResult 
     snapEnabled,
   } = input;
 
-  if (!snapEnabled) {
-    return { dx: rawDx, dy: rawDy, guides: [] };
+  const safeRawDx = Number.isFinite(rawDx) ? rawDx : 0;
+  const safeRawDy = Number.isFinite(rawDy) ? rawDy : 0;
+
+  if (!snapEnabled || !isFiniteBounds(origBounds)) {
+    return { dx: safeRawDx, dy: safeRawDy, guides: [] };
   }
 
-  const tol = Math.max(0, snapToleranceMm);
+  const tol = Number.isFinite(snapToleranceMm) ? Math.max(0, snapToleranceMm) : 0;
+  const safeGridStep = Number.isFinite(gridStepMm) && gridStepMm > 0 ? gridStepMm : 0;
+  const safeOriginX = Number.isFinite(originOffset.x) ? originOffset.x : 0;
+  const safeOriginY = Number.isFinite(originOffset.y) ? originOffset.y : 0;
+  const safeStockW = Number.isFinite(stockWidthMm) && stockWidthMm > 0 ? stockWidthMm : 0;
+  const safeStockH = Number.isFinite(stockHeightMm) && stockHeightMm > 0 ? stockHeightMm : 0;
 
-  const xTargets: AxisTarget[] = [
-    { coord: 0, spanMin: 0, spanMax: stockHeightMm, source: 'stock' },
-    { coord: stockWidthMm / 2, spanMin: 0, spanMax: stockHeightMm, source: 'stock' },
-    { coord: stockWidthMm, spanMin: 0, spanMax: stockHeightMm, source: 'stock' },
-    { coord: originOffset.x, spanMin: 0, spanMax: stockHeightMm, source: 'origin' },
-  ];
-  const yTargets: AxisTarget[] = [
-    { coord: 0, spanMin: 0, spanMax: stockWidthMm, source: 'stock' },
-    { coord: stockHeightMm / 2, spanMin: 0, spanMax: stockWidthMm, source: 'stock' },
-    { coord: stockHeightMm, spanMin: 0, spanMax: stockWidthMm, source: 'stock' },
-    { coord: originOffset.y, spanMin: 0, spanMax: stockWidthMm, source: 'origin' },
-  ];
+  const xTargets: AxisTarget[] = [];
+  const yTargets: AxisTarget[] = [];
+
+  if (safeStockW > 0 && safeStockH > 0) {
+    xTargets.push(
+      { coord: 0, spanMin: 0, spanMax: safeStockH, source: 'stock' },
+      { coord: safeStockW / 2, spanMin: 0, spanMax: safeStockH, source: 'stock' },
+      { coord: safeStockW, spanMin: 0, spanMax: safeStockH, source: 'stock' }
+    );
+    yTargets.push(
+      { coord: 0, spanMin: 0, spanMax: safeStockW, source: 'stock' },
+      { coord: safeStockH / 2, spanMin: 0, spanMax: safeStockW, source: 'stock' },
+      { coord: safeStockH, spanMin: 0, spanMax: safeStockW, source: 'stock' }
+    );
+  }
+  xTargets.push({ coord: safeOriginX, spanMin: 0, spanMax: safeStockH, source: 'origin' });
+  yTargets.push({ coord: safeOriginY, spanMin: 0, spanMax: safeStockW, source: 'origin' });
 
   for (const sb of siblingBounds) {
+    if (!isFiniteBounds(sb)) continue;
     xTargets.push(
       { coord: sb.minX, spanMin: sb.minY, spanMax: sb.maxY, source: 'contour' },
       { coord: sb.cx, spanMin: sb.minY, spanMax: sb.maxY, source: 'contour' },
@@ -274,33 +327,85 @@ export function computeSmartSnap(input: ComputeSmartSnapInput): SmartSnapResult 
     );
   }
 
-  const xAnchors = [origBounds.minX, origBounds.cx, origBounds.maxX];
-  const yAnchors = [origBounds.minY, origBounds.cy, origBounds.maxY];
+  // Anchor priority: center (idx 1) breaks ties over outer edges when equidistant
+  const xAnchors: Array<{ val: number; isCenter: boolean }> = [
+    { val: origBounds.cx, isCenter: true },
+    { val: origBounds.minX, isCenter: false },
+    { val: origBounds.maxX, isCenter: false },
+  ];
+  const yAnchors: Array<{ val: number; isCenter: boolean }> = [
+    { val: origBounds.cy, isCenter: true },
+    { val: origBounds.minY, isCenter: false },
+    { val: origBounds.maxY, isCenter: false },
+  ];
 
-  // Find closest X smart guide
+  // Find closest X smart guide (on distance ties within 1e-4 mm, prefer center anchor & closer perpendicular span)
   let bestXDist = tol + 1e-9;
+  let bestXPerp = Infinity;
   let bestDx: number | null = null;
+  const rawCy = origBounds.cy + safeRawDy;
   for (const anchor of xAnchors) {
-    const pos = anchor + rawDx;
+    const pos = anchor.val + safeRawDx;
     for (const target of xTargets) {
+      // Avoid noisy snapping of non-center edges to an isolated Work Origin that isn't a stock edge/center
+      if (
+        target.source === 'origin' &&
+        !anchor.isCenter &&
+        Math.abs(target.coord) > 1e-4 &&
+        Math.abs(target.coord - safeStockW / 2) > 1e-4 &&
+        Math.abs(target.coord - safeStockW) > 1e-4
+      ) {
+        continue;
+      }
       const dist = Math.abs(pos - target.coord);
-      if (dist < bestXDist) {
+      const perp =
+        rawCy < target.spanMin
+          ? target.spanMin - rawCy
+          : rawCy > target.spanMax
+            ? rawCy - target.spanMax
+            : 0;
+      if (
+        dist < bestXDist - 1e-4 ||
+        (Math.abs(dist - bestXDist) <= 1e-4 && perp < bestXPerp)
+      ) {
         bestXDist = dist;
-        bestDx = target.coord - anchor;
+        bestXPerp = perp;
+        bestDx = target.coord - anchor.val;
       }
     }
   }
 
   // Find closest Y smart guide
   let bestYDist = tol + 1e-9;
+  let bestYPerp = Infinity;
   let bestDy: number | null = null;
+  const rawCx = origBounds.cx + safeRawDx;
   for (const anchor of yAnchors) {
-    const pos = anchor + rawDy;
+    const pos = anchor.val + safeRawDy;
     for (const target of yTargets) {
+      if (
+        target.source === 'origin' &&
+        !anchor.isCenter &&
+        Math.abs(target.coord) > 1e-4 &&
+        Math.abs(target.coord - safeStockH / 2) > 1e-4 &&
+        Math.abs(target.coord - safeStockH) > 1e-4
+      ) {
+        continue;
+      }
       const dist = Math.abs(pos - target.coord);
-      if (dist < bestYDist) {
+      const perp =
+        rawCx < target.spanMin
+          ? target.spanMin - rawCx
+          : rawCx > target.spanMax
+            ? rawCx - target.spanMax
+            : 0;
+      if (
+        dist < bestYDist - 1e-4 ||
+        (Math.abs(dist - bestYDist) <= 1e-4 && perp < bestYPerp)
+      ) {
         bestYDist = dist;
-        bestDy = target.coord - anchor;
+        bestYPerp = perp;
+        bestDy = target.coord - anchor.val;
       }
     }
   }
@@ -309,23 +414,23 @@ export function computeSmartSnap(input: ComputeSmartSnapInput): SmartSnapResult 
   let finalDx: number;
   if (bestDx !== null) {
     finalDx = bestDx;
-  } else if (gridStepMm > 0) {
-    const relCx = origBounds.cx + rawDx - originOffset.x;
-    const snappedRelCx = Math.round(relCx / gridStepMm) * gridStepMm;
-    finalDx = originOffset.x + snappedRelCx - origBounds.cx;
+  } else if (safeGridStep > 0) {
+    const relCx = origBounds.cx + safeRawDx - safeOriginX;
+    const snappedRelCx = Math.round(relCx / safeGridStep) * safeGridStep;
+    finalDx = safeOriginX + snappedRelCx - origBounds.cx;
   } else {
-    finalDx = rawDx;
+    finalDx = safeRawDx;
   }
 
   let finalDy: number;
   if (bestDy !== null) {
     finalDy = bestDy;
-  } else if (gridStepMm > 0) {
-    const relCy = origBounds.cy + rawDy - originOffset.y;
-    const snappedRelCy = Math.round(relCy / gridStepMm) * gridStepMm;
-    finalDy = originOffset.y + snappedRelCy - origBounds.cy;
+  } else if (safeGridStep > 0) {
+    const relCy = origBounds.cy + safeRawDy - safeOriginY;
+    const snappedRelCy = Math.round(relCy / safeGridStep) * safeGridStep;
+    finalDy = safeOriginY + snappedRelCy - origBounds.cy;
   } else {
-    finalDy = rawDy;
+    finalDy = safeRawDy;
   }
 
   // Collect deduplicated active guide lines matching the final snapped selection bounds
