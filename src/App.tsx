@@ -77,6 +77,7 @@ import { LayersPanel, OperationsStackPanel } from './components/LayersAndOperati
 import { ParamTooltip } from './components/ParamTooltip';
 import { PreFlightSummaryCard } from './components/PreFlightSummaryCard';
 import { StlHeightmapLoader } from './components/StlHeightmapLoader';
+import { ToastContainer } from './components/ToastContainer';
 import { Viewport3D } from './components/Viewport3D';
 import {
   clearProjectFromIndexedDb,
@@ -84,6 +85,7 @@ import {
   saveProjectToIndexedDb,
 } from './store/indexedDb';
 import { useProjectStore } from './store/projectStore';
+import { dismissToast, pushToast } from './store/toastStore';
 import {
   saveMultipleTextFilesWithDialog,
   saveTextFileWithDialog,
@@ -178,7 +180,6 @@ export function App() {
   const [stepFiles, setStepFiles] = useState<Array<Omit<PerStepToolpathFile, 'segments'>>>([]);
   const [preflight, setPreflight] = useState<PreFlightSummary | null>(null);
   const [estSeconds, setEstSeconds] = useState<number>(0);
-  const [importStatus, setImportStatus] = useState<string | null>(null);
   const [appendImports, setAppendImports] = useState(false);
   const [showTextEditor, setShowTextEditor] = useState(false);
   const [isSingleLineFont, setIsSingleLineFont] = useState(false);
@@ -197,6 +198,7 @@ export function App() {
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const appendImportsRef = useRef(appendImports);
   appendImportsRef.current = appendImports;
+  const handleExportProjectRef = useRef<() => Promise<void>>(async () => {});
   const lastHeightmapFilenameRef = useRef('heightmap');
   const hasHydratedRef = useRef(false);
 
@@ -214,6 +216,21 @@ export function App() {
   const fontReqIdRef = useRef(0);
 
   useEffect(() => {
+    const openToolpathTab = () =>
+      setLayoutPrefs((prev) => ({
+        ...prev,
+        sidebarCollapsed: false,
+        sidebarTab: 'toolpath',
+      }));
+
+    const buildVectorImportAction = () => {
+      const store = useProjectStore.getState();
+      if (store.activeView === '3d') {
+        return { label: 'View 2D', onClick: () => store.setActiveView('2d') };
+      }
+      return { label: 'Toolpath Settings', onClick: openToolpathTab };
+    };
+
     const worker = new Worker(new URL('./workers/cam.worker.ts', import.meta.url), {
       type: 'module',
     });
@@ -222,10 +239,20 @@ export function App() {
       if (data.type === 'svg_imported') {
         if (data.requestId !== svgReqIdRef.current) return;
         if (data.error || data.contours.length === 0) {
-          setImportStatus(data.error ?? 'No supported SVG geometry found.');
+          pushToast({
+            id: 'import-svg',
+            severity: 'warning',
+            title: data.error ?? 'No supported SVG geometry found.',
+            action: { label: 'Open Docs', href: getDocsUrl('guides/vcarve.html') },
+          });
           return;
         }
-        setImportStatus(`Loaded ${data.contours.length} contour(s)`);
+        pushToast({
+          id: 'import-svg',
+          severity: 'success',
+          title: `Loaded ${data.contours.length} SVG contour(s)`,
+          action: buildVectorImportAction(),
+        });
         setContours(data.contours, { append: appendImportsRef.current });
         return;
       }
@@ -233,14 +260,22 @@ export function App() {
       if (data.type === 'dxf_imported') {
         if (data.requestId !== dxfReqIdRef.current) return;
         if (data.error || data.contours.length === 0) {
-          setImportStatus(data.error ?? 'No supported DXF geometry found.');
+          pushToast({
+            id: 'import-dxf',
+            severity: 'warning',
+            title: data.error ?? 'No supported DXF geometry found.',
+            action: { label: 'Open Docs', href: getDocsUrl('guides/vcarve.html') },
+          });
           return;
         }
         const layerInfo =
           data.layers && data.layers.length > 0 ? ` · ${data.layers.length} layer(s)` : '';
-        setImportStatus(
-          `DXF (${data.unitName ?? 'mm'}): ${data.contours.length} contour(s)${layerInfo}`
-        );
+        pushToast({
+          id: 'import-dxf',
+          severity: 'success',
+          title: `DXF (${data.unitName ?? 'mm'}): ${data.contours.length} contour(s)${layerInfo}`,
+          action: buildVectorImportAction(),
+        });
         setContours(data.contours, { append: appendImportsRef.current });
         return;
       }
@@ -248,10 +283,20 @@ export function App() {
       if (data.type === 'bitmap_traced') {
         if (data.requestId !== bitmapReqIdRef.current) return;
         if (data.error || data.contours.length === 0) {
-          setImportStatus(data.error ?? 'No closed contours found in image.');
+          pushToast({
+            id: 'import-bitmap',
+            severity: 'warning',
+            title: data.error ?? 'No closed contours found in image.',
+            action: { label: 'Open Docs', href: getDocsUrl('guides/vcarve.html') },
+          });
           return;
         }
-        setImportStatus(`Traced ${data.contours.length} contour(s) from image`);
+        pushToast({
+          id: 'import-bitmap',
+          severity: 'success',
+          title: `Traced ${data.contours.length} contour(s) from image`,
+          action: buildVectorImportAction(),
+        });
         setContours(data.contours, { append: appendImportsRef.current });
         return;
       }
@@ -259,13 +304,25 @@ export function App() {
       if (data.type === 'heightmap_imported') {
         if (data.requestId !== heightmapReqIdRef.current) return;
         if (data.error || !data.grid) {
-          setImportStatus(data.error ?? 'Failed to decode heightmap.');
+          pushToast({
+            id: 'import-heightmap',
+            severity: 'error',
+            title: data.error ?? 'Failed to decode heightmap.',
+            action: { label: 'Open Docs', href: getDocsUrl('guides/relief.html') },
+          });
           return;
         }
         const fmt = (data.format ?? 'png').toUpperCase();
-        setImportStatus(
-          `Loaded ${data.bitDepth ?? 16}-bit ${fmt} (${data.grid.width}×${data.grid.height})`
-        );
+        const store = useProjectStore.getState();
+        pushToast({
+          id: 'import-heightmap',
+          severity: 'success',
+          title: `Loaded ${data.bitDepth ?? 16}-bit ${fmt} (${data.grid.width}×${data.grid.height})`,
+          action:
+            store.activeView === '2d'
+              ? { label: '3D Preview', onClick: () => store.setActiveView('3d') }
+              : undefined,
+        });
         setLastHeightmapMeta({
           filename: lastHeightmapFilenameRef.current,
           format: data.format ?? 'png',
@@ -284,9 +341,17 @@ export function App() {
         setFontFamily(data.fontFamily);
         setIsSingleLineFont(Boolean(data.isSingleLine));
         if (data.error) {
-          setImportStatus(`Font error: ${data.error}`);
+          pushToast({
+            id: 'load-font',
+            severity: 'error',
+            title: `Font error: ${data.error}`,
+          });
         } else {
-          setImportStatus(`Font ready: ${data.fontFamily}`);
+          pushToast({
+            id: 'load-font',
+            severity: 'success',
+            title: `Font ready: ${data.fontFamily}`,
+          });
           // Re-render active text with the newly loaded font
           textReqIdRef.current += 1;
           const current = useProjectStore.getState();
@@ -306,11 +371,21 @@ export function App() {
         setFontFamily(data.fontFamily);
         setIsSingleLineFont(Boolean(data.isSingleLine));
         if (data.error || data.contours.length === 0) {
-          setImportStatus(data.error ?? 'No renderable glyphs.');
+          pushToast({
+            id: 'render-text',
+            severity: 'warning',
+            title: data.error ?? 'No renderable glyphs found.',
+            action: { label: 'Open Docs', href: getDocsUrl('guides/vcarve.html') },
+          });
           return;
         }
         const label = data.isSingleLine ? 'stroke(s)' : 'contour(s)';
-        setImportStatus(`Text (${data.fontFamily}): ${data.contours.length} ${label}`);
+        pushToast({
+          id: 'render-text',
+          severity: 'success',
+          title: `Text (${data.fontFamily}): ${data.contours.length} ${label}`,
+          action: buildVectorImportAction(),
+        });
         setContours(data.contours, { append: appendImportsRef.current });
         return;
       }
@@ -370,6 +445,20 @@ export function App() {
       const snap = useProjectStore.getState().getProjectSnapshot();
       void saveProjectToIndexedDb(snap).then((ok) => {
         setAutosaveMeta(ok ? 'saved' : 'error', ok ? snap.savedAt : undefined);
+        if (ok) {
+          dismissToast('autosave-error');
+        } else {
+          pushToast({
+            id: 'autosave-error',
+            severity: 'error',
+            title: 'Browser autosave failed',
+            description: 'Local storage may be full or restricted. Export a .ocf backup to avoid losing changes.',
+            action: {
+              label: 'Save .ocf',
+              onClick: () => void handleExportProjectRef.current(),
+            },
+          });
+        }
       });
     }, 500);
     return () => window.clearTimeout(timer);
@@ -428,7 +517,12 @@ export function App() {
     try {
       const svgText = await file.text();
       svgReqIdRef.current += 1;
-      setImportStatus(`Importing ${file.name}...`);
+      pushToast({
+        id: 'import-svg',
+        severity: 'info',
+        title: `Importing ${file.name}...`,
+        durationMs: null,
+      });
       const msg: WorkerRequest = {
         type: 'import_svg',
         requestId: svgReqIdRef.current,
@@ -440,7 +534,11 @@ export function App() {
       };
       workerRef.current.postMessage(msg);
     } catch {
-      setImportStatus(`Failed to read ${file.name}`);
+      pushToast({
+        id: 'import-svg',
+        severity: 'error',
+        title: `Failed to read ${file.name}`,
+      });
     }
   };
 
@@ -452,7 +550,12 @@ export function App() {
     try {
       const dxfText = await file.text();
       dxfReqIdRef.current += 1;
-      setImportStatus(`Importing ${file.name}...`);
+      pushToast({
+        id: 'import-dxf',
+        severity: 'info',
+        title: `Importing ${file.name}...`,
+        durationMs: null,
+      });
       const msg: WorkerRequest = {
         type: 'import_dxf',
         requestId: dxfReqIdRef.current,
@@ -465,7 +568,11 @@ export function App() {
       };
       workerRef.current.postMessage(msg);
     } catch {
-      setImportStatus(`Failed to read ${file.name}`);
+      pushToast({
+        id: 'import-dxf',
+        severity: 'error',
+        title: `Failed to read ${file.name}`,
+      });
     }
   };
 
@@ -478,7 +585,12 @@ export function App() {
   ) => {
     if (!workerRef.current) return;
     bitmapReqIdRef.current += 1;
-    setImportStatus(`Tracing ${filename}...`);
+    pushToast({
+      id: 'import-bitmap',
+      severity: 'info',
+      title: `Tracing ${filename}...`,
+      durationMs: null,
+    });
     const msg: WorkerRequest = {
       type: 'trace_bitmap',
       requestId: bitmapReqIdRef.current,
@@ -500,7 +612,12 @@ export function App() {
     if (!workerRef.current) return;
     heightmapReqIdRef.current += 1;
     lastHeightmapFilenameRef.current = filename;
-    setImportStatus(`Decoding ${filename}...`);
+    pushToast({
+      id: 'import-heightmap',
+      severity: 'info',
+      title: `Decoding ${filename}...`,
+      durationMs: null,
+    });
     const msg: WorkerRequest = {
       type: 'import_heightmap',
       requestId: heightmapReqIdRef.current,
@@ -517,7 +634,12 @@ export function App() {
 
     try {
       fontReqIdRef.current += 1;
-      setImportStatus(`Loading font ${file.name}...`);
+      pushToast({
+        id: 'load-font',
+        severity: 'info',
+        title: `Loading font ${file.name}...`,
+        durationMs: null,
+      });
       if (file.name.toLowerCase().endsWith('.cxf')) {
         const cxfText = await file.text();
         const msg: WorkerRequest = {
@@ -537,7 +659,11 @@ export function App() {
         workerRef.current.postMessage(msg, [fontBuffer]);
       }
     } catch {
-      setImportStatus(`Failed to load ${file.name}`);
+      pushToast({
+        id: 'load-font',
+        severity: 'error',
+        title: `Failed to load ${file.name}`,
+      });
     }
   };
 
@@ -576,11 +702,12 @@ export function App() {
       extensions: [PROJECT_FILE_EXTENSION],
     });
     if (result.status === 'cancelled') {
-      setImportStatus('Save cancelled');
+      pushToast({ severity: 'info', title: 'Project save cancelled' });
       return;
     }
-    setImportStatus(`Saved ${result.filename}`);
+    pushToast({ severity: 'success', title: `Saved ${result.filename}` });
   };
+  handleExportProjectRef.current = handleExportProject;
 
   const handleImportProjectFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -593,13 +720,24 @@ export function App() {
       if (!snapshot.job.heightmap) {
         setLastHeightmapMeta(null);
       }
-      setImportStatus(`Opened project: ${snapshot.name}`);
+      pushToast({ severity: 'success', title: `Opened project: ${snapshot.name}` });
       const ok = await saveProjectToIndexedDb(useProjectStore.getState().getProjectSnapshot());
       setAutosaveMeta(ok ? 'saved' : 'error', ok ? snapshot.savedAt : undefined);
+      if (!ok) {
+        pushToast({
+          id: 'autosave-error',
+          severity: 'error',
+          title: 'Browser autosave failed',
+          description: 'Project opened, but IndexedDB autosave could not persist it.',
+          action: { label: 'Save .ocf', onClick: () => void handleExportProjectRef.current() },
+        });
+      }
     } catch (err) {
-      setImportStatus(
-        err instanceof Error ? `Project import failed: ${err.message}` : 'Invalid .ocf project file'
-      );
+      pushToast({
+        severity: 'error',
+        title: err instanceof Error ? `Project import failed: ${err.message}` : 'Invalid .ocf project file',
+        description: 'Verify that the selected file is a valid OpenCarveForge (.ocf) JSON file.',
+      });
     }
   };
 
@@ -609,7 +747,7 @@ export function App() {
     setLastHeightmapMeta(null);
     setShowSaveToolForm(false);
     void clearProjectFromIndexedDb();
-    setImportStatus('Started new project');
+    pushToast({ severity: 'info', title: 'Started new project' });
   };
 
   const handleSaveCustomTool = () => {
@@ -622,7 +760,7 @@ export function App() {
     upsertTool(newTool);
     setShowSaveToolForm(false);
     setCustomToolName('');
-    setImportStatus(`Saved custom tool: ${cleanName}`);
+    pushToast({ severity: 'success', title: `Saved custom tool: ${cleanName}` });
   };
 
   const handleSaveSingleNc = async (suggestedName: string, content: string) => {
@@ -634,10 +772,14 @@ export function App() {
       extensions: ['.nc'],
     });
     if (result.status === 'cancelled') {
-      setImportStatus('G-code export cancelled');
+      pushToast({ severity: 'info', title: 'G-code export cancelled' });
       return;
     }
-    setImportStatus(`Saved ${result.filename}`);
+    pushToast({
+      severity: 'success',
+      title: `Saved ${result.filename}`,
+      action: { label: 'Inspect G-Code', onClick: () => setShowGcodeModal(true) },
+    });
   };
 
   const handleDownloadNc = async () => {
@@ -652,14 +794,16 @@ export function App() {
         extensions: ['.nc'],
       });
       if (result.status === 'cancelled') {
-        setImportStatus('G-code export cancelled');
+        pushToast({ severity: 'info', title: 'G-code export cancelled' });
         return;
       }
-      setImportStatus(
-        result.directoryName
+      pushToast({
+        severity: 'success',
+        title: result.directoryName
           ? `Saved ${result.savedCount} .nc file(s) to ${result.directoryName}`
-          : `Saved ${result.savedCount} .nc file(s)`
-      );
+          : `Saved ${result.savedCount} .nc file(s)`,
+        action: { label: 'Inspect G-Code', onClick: () => setShowGcodeModal(true) },
+      });
       return;
     }
     await handleSaveSingleNc(
@@ -1143,7 +1287,6 @@ export function App() {
               />
             </div>
           </div>
-          {importStatus && <p className="text-xs text-slate-400 truncate">{importStatus}</p>}
 
           {showBitmapTracer && (
             <BitmapTracePanel
@@ -1964,7 +2107,10 @@ export function App() {
                             type="button"
                             onClick={() => {
                               upsertTool(job.tool);
-                              setImportStatus(`Updated custom tool: ${job.tool.name}`);
+                              pushToast({
+                                severity: 'success',
+                                title: `Updated custom tool: ${job.tool.name}`,
+                              });
                             }}
                             className="flex-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] font-medium text-sky-300 transition"
                           >
@@ -1987,7 +2133,10 @@ export function App() {
                             onClick={() => {
                               const removedName = job.tool.name;
                               deleteTool(job.tool.id);
-                              setImportStatus(`Deleted custom tool: ${removedName}`);
+                              pushToast({
+                                severity: 'info',
+                                title: `Deleted custom tool: ${removedName}`,
+                              });
                             }}
                             className="rounded bg-slate-800 hover:bg-red-950/60 border border-slate-700 hover:border-red-800/70 p-1 text-slate-400 hover:text-red-300 transition"
                             title="Delete selected custom tool preset"
@@ -3058,6 +3207,7 @@ export function App() {
           />
         )}
       </main>
+      <ToastContainer />
     </div>
   );
 }

@@ -33,6 +33,7 @@ import {
   ToolpathTemplate,
 } from '../cam/types';
 import { useProjectStore } from '../store/projectStore';
+import { pushToast } from '../store/toastStore';
 import { saveTextFileWithDialog } from '../utils/fileDialog';
 import { displayToMm, mmToDisplay, unitLabel } from '../utils/units';
 
@@ -252,6 +253,7 @@ export function TemplateLibraryModal({
       setIsNewDraft(false);
     }
     setStatusMsg({ kind: 'ok', text: `Deleted template "${tpl.name}".` });
+    pushToast({ severity: 'info', title: `Deleted template "${tpl.name}"` });
   };
 
   const handleExport = async (tpl: ToolpathTemplate) => {
@@ -270,6 +272,7 @@ export function TemplateLibraryModal({
       });
       if (res.status === 'saved') {
         setStatusMsg({ kind: 'ok', text: `Exported "${res.filename}".` });
+        pushToast({ severity: 'success', title: `Exported template "${res.filename}"` });
       }
     } catch (err) {
       setStatusMsg({
@@ -297,6 +300,7 @@ export function TemplateLibraryModal({
       setDraft(deepCopyTemplate(imported));
       setIsNewDraft(false);
       setStatusMsg({ kind: 'ok', text: `Imported template "${imported.name}".` });
+      pushToast({ severity: 'success', title: `Imported template "${imported.name}"` });
     } catch (err) {
       setStatusMsg({
         kind: 'err',
@@ -410,9 +414,11 @@ export function TemplateLibraryModal({
       setSelectedId(normalized.id);
       if (applyAfterSave) {
         applyTemplate(normalized.id);
+        pushToast({ severity: 'success', title: `Saved & applied template "${normalized.name}"` });
         onClose();
       } else {
         setStatusMsg({ kind: 'ok', text: `Saved template "${normalized.name}".` });
+        pushToast({ severity: 'success', title: `Saved template "${normalized.name}"` });
       }
     } catch (err) {
       setStatusMsg({
