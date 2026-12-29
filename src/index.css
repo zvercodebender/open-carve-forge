@@ -7,3 +7,359 @@ html, body, #root {
   margin: 0;
   overflow: hidden;
 }
+
+/* ============================================================================
+ * High-Contrast / Bright-Workshop Theme (`data-theme="bright"`)
+ * Remaps the Dark-Workshop slate/accent tokens for glare-free, AAA-contrast
+ * legibility on laptops and tablets in bright garage or shop lighting.
+ * ============================================================================ */
+html[data-theme="bright"] {
+  color-scheme: light;
+}
+
+/* Primary neutral surfaces */
+html[data-theme="bright"] .bg-slate-950 {
+  background-color: #f1f5f9 !important;
+}
+html[data-theme="bright"] .bg-slate-950\/95 {
+  background-color: rgba(255, 255, 255, 0.97) !important;
+}
+html[data-theme="bright"] .bg-slate-950\/90 {
+  background-color: rgba(255, 255, 255, 0.95) !important;
+}
+html[data-theme="bright"] .bg-slate-950\/80 {
+  background-color: rgba(248, 250, 252, 0.96) !important;
+}
+html[data-theme="bright"] .bg-slate-950\/70 {
+  background-color: #f8fafc !important;
+}
+html[data-theme="bright"] .bg-slate-950\/60 {
+  background-color: #f8fafc !important;
+}
+/* Modal scrim overlays stay translucent dark so elevated dialogs stand out */
+html[data-theme="bright"] .inset-0.bg-slate-950\/70,
+html[data-theme="bright"] .inset-0.bg-slate-950\/80 {
+  background-color: rgba(15, 23, 42, 0.45) !important;
+}
+
+html[data-theme="bright"] .bg-slate-900 {
+  background-color: #ffffff !important;
+}
+html[data-theme="bright"] .bg-slate-900\/95 {
+  background-color: rgba(255, 255, 255, 0.97) !important;
+}
+html[data-theme="bright"] .bg-slate-900\/90 {
+  background-color: rgba(255, 255, 255, 0.95) !important;
+}
+html[data-theme="bright"] .bg-slate-900\/80 {
+  background-color: rgba(248, 250, 252, 0.94) !important;
+}
+html[data-theme="bright"] .bg-slate-900\/70,
+html[data-theme="bright"] .bg-slate-900\/60,
+html[data-theme="bright"] .bg-slate-900\/50 {
+  background-color: #f8fafc !important;
+}
+
+html[data-theme="bright"] .bg-slate-800,
+html[data-theme="bright"] .bg-slate-800\/80 {
+  background-color: #f1f5f9 !important;
+}
+html[data-theme="bright"] .bg-slate-700 {
+  background-color: #e2e8f0 !important;
+}
+
+/* Preserve dark technical blueprint framing for inline mini SVG diagrams */
+html[data-theme="bright"] .ocf-blueprint-surface {
+  background-color: #0f172a !important;
+  border-color: #64748b !important;
+}
+
+/* Neutral borders */
+html[data-theme="bright"] .border-slate-800,
+html[data-theme="bright"] .border-slate-800\/90,
+html[data-theme="bright"] .border-slate-800\/80 {
+  border-color: #cbd5e1 !important;
+}
+html[data-theme="bright"] .border-slate-700,
+html[data-theme="bright"] .border-slate-700\/80 {
+  border-color: #94a3b8 !important;
+}
+html[data-theme="bright"] .border-white\/20 {
+  border-color: rgba(15, 23, 42, 0.2) !important;
+}
+
+/* Neutral hover states */
+html[data-theme="bright"] .hover\:bg-slate-900:hover,
+html[data-theme="bright"] .hover\:bg-slate-800:hover,
+html[data-theme="bright"] .hover\:bg-slate-800\/70:hover {
+  background-color: #e2e8f0 !important;
+}
+html[data-theme="bright"] .hover\:bg-slate-700:hover {
+  background-color: #cbd5e1 !important;
+}
+html[data-theme="bright"] .hover\:border-slate-700:hover {
+  border-color: #64748b !important;
+}
+
+/* Primary neutral typography (high-contrast charcoal ink) */
+html[data-theme="bright"] .text-slate-100 {
+  color: #0f172a !important;
+}
+html[data-theme="bright"] .text-slate-200 {
+  color: #1e293b !important;
+}
+html[data-theme="bright"] .text-slate-300 {
+  color: #334155 !important;
+}
+html[data-theme="bright"] .text-slate-400 {
+  color: #475569 !important;
+}
+html[data-theme="bright"] .text-slate-500 {
+  color: #475569 !important;
+}
+html[data-theme="bright"] .text-slate-600 {
+  color: #64748b !important;
+}
+html[data-theme="bright"] .placeholder\:text-slate-500::placeholder {
+  color: #64748b !important;
+}
+html[data-theme="bright"] .hover\:text-slate-100:hover,
+html[data-theme="bright"] .hover\:text-slate-200:hover,
+html[data-theme="bright"] .hover\:text-slate-300:hover {
+  color: #0f172a !important;
+}
+/* Keep hover:text-white dark on neutral light buttons, white on solid colored buttons */
+html[data-theme="bright"] .bg-slate-800.hover\:text-white:hover,
+html[data-theme="bright"] .bg-slate-900.hover\:text-white:hover,
+html[data-theme="bright"] .text-slate-300.hover\:text-white:hover,
+html[data-theme="bright"] .text-slate-400.hover\:text-white:hover {
+  color: #0f172a !important;
+}
+
+/* Sky semantic surfaces, borders, and darkened accents */
+html[data-theme="bright"] .bg-sky-950\/30,
+html[data-theme="bright"] .bg-sky-950\/40,
+html[data-theme="bright"] .bg-sky-950\/60,
+html[data-theme="bright"] .bg-sky-900\/30,
+html[data-theme="bright"] .bg-sky-900\/40,
+html[data-theme="bright"] .bg-sky-900\/60,
+html[data-theme="bright"] .bg-sky-800\/70,
+html[data-theme="bright"] .bg-sky-600\/20,
+html[data-theme="bright"] .bg-sky-600\/30,
+html[data-theme="bright"] .bg-sky-500\/20 {
+  background-color: #e0f2fe !important;
+}
+html[data-theme="bright"] .bg-sky-500\/20.text-white {
+  color: #0c4a6e !important;
+}
+html[data-theme="bright"] .bg-sky-700\/70 {
+  background-color: #0284c7 !important;
+}
+html[data-theme="bright"] .hover\:bg-sky-900\/40:hover,
+html[data-theme="bright"] .hover\:bg-sky-900\/60:hover,
+html[data-theme="bright"] .hover\:bg-sky-800\/50:hover,
+html[data-theme="bright"] .hover\:bg-sky-800\/60:hover {
+  background-color: #bae6fd !important;
+}
+html[data-theme="bright"] .text-sky-100,
+html[data-theme="bright"] .text-sky-200,
+html[data-theme="bright"] .text-sky-300,
+html[data-theme="bright"] .text-sky-400,
+html[data-theme="bright"] .hover\:text-sky-100:hover,
+html[data-theme="bright"] .hover\:text-sky-300:hover {
+  color: #0369a1 !important;
+}
+html[data-theme="bright"] .border-sky-400,
+html[data-theme="bright"] .border-sky-500,
+html[data-theme="bright"] .border-sky-500\/40,
+html[data-theme="bright"] .border-sky-500\/50,
+html[data-theme="bright"] .border-sky-500\/60,
+html[data-theme="bright"] .border-sky-500\/70,
+html[data-theme="bright"] .border-sky-600\/60,
+html[data-theme="bright"] .border-sky-600\/70,
+html[data-theme="bright"] .border-sky-600\/80,
+html[data-theme="bright"] .border-sky-700\/60,
+html[data-theme="bright"] .border-sky-700\/70,
+html[data-theme="bright"] .border-sky-900\/60 {
+  border-color: #0284c7 !important;
+}
+
+/* Emerald semantic surfaces, borders, and darkened accents */
+html[data-theme="bright"] .bg-emerald-950\/30,
+html[data-theme="bright"] .bg-emerald-950\/50,
+html[data-theme="bright"] .bg-emerald-950\/60,
+html[data-theme="bright"] .bg-emerald-950\/80,
+html[data-theme="bright"] .bg-emerald-900\/40,
+html[data-theme="bright"] .bg-emerald-900\/60,
+html[data-theme="bright"] .bg-emerald-600\/30,
+html[data-theme="bright"] .bg-emerald-500\/20 {
+  background-color: #d1fae5 !important;
+}
+html[data-theme="bright"] .bg-emerald-700\/70,
+html[data-theme="bright"] .bg-emerald-700\/80 {
+  background-color: #059669 !important;
+}
+html[data-theme="bright"] .hover\:bg-emerald-800\/60:hover,
+html[data-theme="bright"] .hover\:bg-emerald-800\/70:hover {
+  background-color: #a7f3d0 !important;
+}
+html[data-theme="bright"] .text-emerald-200,
+html[data-theme="bright"] .text-emerald-300,
+html[data-theme="bright"] .text-emerald-300\/80,
+html[data-theme="bright"] .text-emerald-300\/90,
+html[data-theme="bright"] .text-emerald-400,
+html[data-theme="bright"] .hover\:text-emerald-300:hover {
+  color: #047857 !important;
+}
+html[data-theme="bright"] .border-emerald-500,
+html[data-theme="bright"] .border-emerald-500\/50,
+html[data-theme="bright"] .border-emerald-500\/60,
+html[data-theme="bright"] .border-emerald-600\/50,
+html[data-theme="bright"] .border-emerald-700,
+html[data-theme="bright"] .border-emerald-700\/60,
+html[data-theme="bright"] .border-emerald-700\/70,
+html[data-theme="bright"] .border-emerald-800\/60,
+html[data-theme="bright"] .border-emerald-900\/60,
+html[data-theme="bright"] .border-emerald-900\/70 {
+  border-color: #059669 !important;
+}
+
+/* Amber & orange semantic warning surfaces, borders, and darkened accents */
+html[data-theme="bright"] .bg-amber-950\/15,
+html[data-theme="bright"] .bg-amber-950\/30,
+html[data-theme="bright"] .bg-amber-950\/40,
+html[data-theme="bright"] .bg-amber-950\/50,
+html[data-theme="bright"] .bg-amber-950\/70,
+html[data-theme="bright"] .bg-amber-900\/50,
+html[data-theme="bright"] .bg-amber-900\/60,
+html[data-theme="bright"] .bg-amber-600\/20,
+html[data-theme="bright"] .bg-amber-600\/30 {
+  background-color: #fef3c7 !important;
+}
+html[data-theme="bright"] .bg-amber-700\/70 {
+  background-color: #d97706 !important;
+}
+html[data-theme="bright"] .bg-orange-950\/60,
+html[data-theme="bright"] .bg-orange-500\/20 {
+  background-color: #ffedd5 !important;
+}
+html[data-theme="bright"] .hover\:bg-amber-800\/60:hover,
+html[data-theme="bright"] .hover\:bg-amber-900\/50:hover {
+  background-color: #fde68a !important;
+}
+html[data-theme="bright"] .text-amber-100,
+html[data-theme="bright"] .text-amber-200,
+html[data-theme="bright"] .text-amber-300,
+html[data-theme="bright"] .text-amber-300\/80,
+html[data-theme="bright"] .text-amber-300\/90,
+html[data-theme="bright"] .text-amber-400,
+html[data-theme="bright"] .hover\:text-amber-300:hover {
+  color: #92400e !important;
+}
+html[data-theme="bright"] .text-orange-300 {
+  color: #c2410c !important;
+}
+html[data-theme="bright"] .border-amber-400\/50,
+html[data-theme="bright"] .border-amber-500,
+html[data-theme="bright"] .border-amber-500\/50,
+html[data-theme="bright"] .border-amber-500\/60,
+html[data-theme="bright"] .border-amber-600\/60,
+html[data-theme="bright"] .border-amber-600\/70,
+html[data-theme="bright"] .border-amber-700\/60,
+html[data-theme="bright"] .border-amber-800\/60,
+html[data-theme="bright"] .border-amber-800\/70,
+html[data-theme="bright"] .border-amber-900\/60 {
+  border-color: #d97706 !important;
+}
+html[data-theme="bright"] .border-orange-500,
+html[data-theme="bright"] .border-orange-500\/50,
+html[data-theme="bright"] .border-orange-700\/70 {
+  border-color: #ea580c !important;
+}
+
+/* Rose & red semantic error/destructive surfaces, borders, and darkened accents */
+html[data-theme="bright"] .bg-rose-950\/20,
+html[data-theme="bright"] .bg-rose-950\/60,
+html[data-theme="bright"] .bg-rose-950\/70,
+html[data-theme="bright"] .bg-rose-900\/60 {
+  background-color: #ffe4e6 !important;
+}
+html[data-theme="bright"] .hover\:bg-rose-900\/60:hover,
+html[data-theme="bright"] .hover\:bg-rose-950\/60:hover,
+html[data-theme="bright"] .hover\:bg-red-950\/60:hover {
+  background-color: #fecdd3 !important;
+}
+html[data-theme="bright"] .text-rose-200,
+html[data-theme="bright"] .text-rose-300,
+html[data-theme="bright"] .text-rose-400,
+html[data-theme="bright"] .hover\:text-rose-400:hover,
+html[data-theme="bright"] .hover\:text-red-300:hover {
+  color: #be123c !important;
+}
+html[data-theme="bright"] .border-rose-500\/60,
+html[data-theme="bright"] .border-rose-600\/60,
+html[data-theme="bright"] .border-rose-700\/60,
+html[data-theme="bright"] .border-rose-700\/70,
+html[data-theme="bright"] .border-rose-900\/70,
+html[data-theme="bright"] .hover\:border-red-800\/70:hover {
+  border-color: #e11d48 !important;
+}
+
+/* Yellow semantic surfaces, borders, and darkened accents (2D Vectors pill, Inlay Plug badge, Contours swatch) */
+html[data-theme="bright"] .bg-yellow-500\/20,
+html[data-theme="bright"] .bg-yellow-950\/30 {
+  background-color: #fef3c7 !important;
+}
+html[data-theme="bright"] .text-yellow-200,
+html[data-theme="bright"] .text-yellow-300 {
+  color: #92400e !important;
+}
+html[data-theme="bright"] .border-yellow-400,
+html[data-theme="bright"] .border-yellow-500\/50,
+html[data-theme="bright"] .border-yellow-700\/60 {
+  border-color: #b45309 !important;
+}
+
+/* Indigo, violet & purple semantic badges and G-code spindle syntax */
+html[data-theme="bright"] .bg-indigo-950\/80,
+html[data-theme="bright"] .bg-indigo-900\/60 {
+  background-color: #e0e7ff !important;
+}
+html[data-theme="bright"] .text-indigo-300 {
+  color: #4338ca !important;
+}
+html[data-theme="bright"] .border-indigo-700\/60,
+html[data-theme="bright"] .border-indigo-700\/70 {
+  border-color: #4f46e5 !important;
+}
+html[data-theme="bright"] .bg-purple-900\/60 {
+  background-color: #f3e8ff !important;
+}
+html[data-theme="bright"] .text-purple-300 {
+  color: #6b21a8 !important;
+}
+html[data-theme="bright"] .border-purple-700\/60 {
+  border-color: #7e22ce !important;
+}
+html[data-theme="bright"] .text-violet-300 {
+  color: #6d28d9 !important;
+}
+
+/* Crisp field boundaries for numeric/text inputs without explicit border classes */
+html[data-theme="bright"] input.bg-slate-800,
+html[data-theme="bright"] select.bg-slate-800,
+html[data-theme="bright"] textarea.bg-slate-800 {
+  box-shadow: inset 0 0 0 1px #cbd5e1;
+}
+
+/* Solid primary action buttons keep white text */
+html[data-theme="bright"] .bg-sky-600,
+html[data-theme="bright"] .bg-emerald-600,
+html[data-theme="bright"] .bg-amber-600,
+html[data-theme="bright"] .bg-sky-700\/70,
+html[data-theme="bright"] .bg-emerald-700\/70,
+html[data-theme="bright"] .bg-emerald-700\/80,
+html[data-theme="bright"] .bg-amber-700\/70,
+html[data-theme="bright"] .bg-sky-500\/80 {
+  color: #ffffff !important;
+}

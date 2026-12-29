@@ -163,7 +163,7 @@ export function InlayCrossSectionDiagram({
       </div>
 
       {/* Interactive 2D SVG Cross-Section */}
-      <div className="rounded border border-slate-800/90 bg-slate-900/90 overflow-hidden">
+      <div className="rounded border border-slate-800/90 bg-slate-900/90 ocf-blueprint-surface overflow-hidden">
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
           className="w-full h-auto block select-none"
