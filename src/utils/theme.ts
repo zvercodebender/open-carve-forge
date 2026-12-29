@@ -1,0 +1,220 @@
+/**
+ * Workspace UI & viewport theme mode.
+ * - `'dark'`: Default Dark-Workshop engineering palette.
+ * - `'bright'`: High-Contrast Bright-Workshop light palette for sunlit garages/shops.
+ */
+export type WorkshopTheme = 'dark' | 'bright';
+
+/** LocalStorage key persisting the user's preferred workshop theme. */
+export const THEME_STORAGE_KEY = 'open-carve-forge:theme:v1';
+
+/** Programmatic hex/opacity tokens for 2D SVG canvas and 3D Three.js viewport rendering. */
+export interface ViewportThemePalette {
+  // 2D Canvas tokens
+  canvasBg: string;
+  gridMajor: string;
+  gridMinor: string;
+  stockFill: string;
+  stockFillOpacity: number;
+  stockStroke: string;
+  crosshair: string;
+  dimLabel: string;
+  rapidStroke: string;
+  rapidOpacity: number;
+  cutStroke: string;
+  cutOpacity: number;
+  arcStroke: string;
+  arcOpacity: number;
+  selectionAccent: string;
+  defaultContour: string;
+  handleFill: string;
+  originRing: string;
+  originX: string;
+  originY: string;
+
+  // 3D Viewport tokens
+  sceneBg: string;
+  gridCell: string;
+  gridSection: string;
+  rapid3D: string;
+  contour3D: string;
+  originRing3D: string;
+  highlightRapid: string;
+  highlightCut: string;
+  highlightStart: string;
+}
+
+const DARK_VIEWPORT_PALETTE: ViewportThemePalette = {
+  canvasBg: '#0b101b',
+  gridMajor: '#1e293b',
+  gridMinor: '#131c2e',
+  stockFill: '#3d291a',
+  stockFillOpacity: 0.35,
+  stockStroke: '#94a3b8',
+  crosshair: '#475569',
+  dimLabel: '#94a3b8',
+  rapidStroke: '#f97316',
+  rapidOpacity: 0.35,
+  cutStroke: '#38bdf8',
+  cutOpacity: 0.45,
+  arcStroke: '#34d399',
+  arcOpacity: 0.6,
+  selectionAccent: '#38bdf8',
+  defaultContour: '#facc15',
+  handleFill: '#0f172a',
+  originRing: '#f8fafc',
+  originX: '#ef4444',
+  originY: '#22c55e',
+
+  sceneBg: '#090d16',
+  gridCell: '#1e293b',
+  gridSection: '#334155',
+  rapid3D: '#f97316',
+  contour3D: '#facc15',
+  originRing3D: '#f8fafc',
+  highlightRapid: '#fb923c',
+  highlightCut: '#fde047',
+  highlightStart: '#34d399',
+};
+
+const BRIGHT_VIEWPORT_PALETTE: ViewportThemePalette = {
+  canvasBg: '#f1f5f9',
+  gridMajor: '#cbd5e1',
+  gridMinor: '#e2e8f0',
+  stockFill: '#ffffff',
+  stockFillOpacity: 0.96,
+  stockStroke: '#334155',
+  crosshair: '#94a3b8',
+  dimLabel: '#1e293b',
+  rapidStroke: '#c2410c',
+  rapidOpacity: 0.65,
+  cutStroke: '#0369a1',
+  cutOpacity: 0.78,
+  arcStroke: '#7e22ce',
+  arcOpacity: 0.85,
+  selectionAccent: '#0284c7',
+  defaultContour: '#b45309',
+  handleFill: '#ffffff',
+  originRing: '#0f172a',
+  originX: '#dc2626',
+  originY: '#15803d',
+
+  sceneBg: '#e2e8f0',
+  gridCell: '#94a3b8',
+  gridSection: '#64748b',
+  rapid3D: '#ea580c',
+  contour3D: '#b45309',
+  originRing3D: '#0f172a',
+  highlightRapid: '#c2410c',
+  highlightCut: '#dc2626',
+  highlightStart: '#047857',
+};
+
+/**
+ * Parses a persisted theme string safely, defaulting to `'dark'` on missing or invalid input.
+ */
+export function parseWorkshopTheme(raw: string | null | undefined): WorkshopTheme {
+  if (typeof raw === 'string' && raw.trim().toLowerCase() === 'bright') {
+    return 'bright';
+  }
+  return 'dark';
+}
+
+/**
+ * Loads the persisted workshop theme from `localStorage` (Node/Vitest-safe).
+ */
+export function loadWorkshopTheme(): WorkshopTheme {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') return 'dark';
+    return parseWorkshopTheme(globalThis.localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return 'dark';
+  }
+}
+
+/**
+ * Persists the active workshop theme to `localStorage` (Node/Vitest-safe).
+ */
+export function saveWorkshopTheme(theme: WorkshopTheme): void {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') return;
+    globalThis.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore storage quota or restricted-context errors
+  }
+}
+
+/**
+ * Applies `data-theme` and native `color-scheme` attributes to the root document element.
+ */
+export function applyWorkshopTheme(
+  theme: WorkshopTheme,
+  rootEl?: Pick<HTMLElement, 'setAttribute' | 'removeAttribute' | 'style'> | null
+): void {
+  const target =
+    rootEl !== undefined
+      ? rootEl
+      : typeof globalThis.document !== 'undefined'
+        ? globalThis.document.documentElement
+        : null;
+  if (!target) return;
+
+  if (theme === 'bright') {
+    target.setAttribute('data-theme', 'bright');
+    target.style.colorScheme = 'light';
+  } else {
+    target.removeAttribute('data-theme');
+    target.style.colorScheme = 'dark';
+  }
+}
+
+/**
+ * Returns the programmatic hex/opacity color palette for `Canvas2D` and `Viewport3D`.
+ */
+export function getViewportPalette(theme: WorkshopTheme): ViewportThemePalette {
+  return theme === 'bright' ? BRIGHT_VIEWPORT_PALETTE : DARK_VIEWPORT_PALETTE;
+}
+
+/**
+ * Maps normalized cutting depth `t` in `[0, 1]` (`0` = top of stock, `1` = `maxCutDepthMm`)
+ * to an RGB triplet `[r, g, b]` in `[0, 1]` tuned for high contrast in the active theme.
+ */
+export function depthToThemeRgb(
+  t: number,
+  theme: WorkshopTheme = 'dark'
+): [number, number, number] {
+  const c = Math.max(0, Math.min(1, t));
+  if (theme === 'bright') {
+    // Deep sky (#026aa1) -> rich cobalt (#1d4ed8) -> deep purple (#93159e)
+    if (c < 0.5) {
+      const k = c * 2;
+      return [
+        0.01 + (0.11 - 0.01) * k,
+        0.42 + (0.31 - 0.42) * k,
+        0.63 + (0.85 - 0.63) * k,
+      ];
+    }
+    const k = (c - 0.5) * 2;
+    return [
+      0.11 + (0.58 - 0.11) * k,
+      0.31 + (0.08 - 0.31) * k,
+      0.85 + (0.62 - 0.85) * k,
+    ];
+  }
+
+  // Dark workshop: bright cyan/emerald -> sky-blue -> vivid magenta
+  if (c < 0.5) {
+    const k = c * 2;
+    return [
+      0.13 + (0.22 - 0.13) * k,
+      0.88 + (0.74 - 0.88) * k,
+      0.72 + (0.98 - 0.72) * k,
+    ];
+  }
+  const k = (c - 0.5) * 2;
+  return [
+    0.22 + (0.85 - 0.22) * k,
+    0.74 + (0.27 - 0.74) * k,
+    0.98 + (0.94 - 0.98) * k,
+  ];
+}

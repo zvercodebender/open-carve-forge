@@ -66,6 +66,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Contextual hover/focus/click `?` popovers rendered via React Portal (`position: fixed` with viewport clamping so nothing clips inside the scrollable sidebar) featuring custom dark-workshop mini SVG diagrams, plain-English explanations, shop tips, and `"Learn more →"` deep links to `/docs/guides/parameters.html#*` for *Safe Z*, *Work Origin*, *Stepover %*, *Cleanup Direction*, *Glue Gap*, *Top Air Gap*, *Ramp / Helical Entry*, and *Holding Tabs*.
 - [x] **Upgraded G-Code Inspector (`src/components/GCodeInspectorPanel.tsx`, `src/utils/gcodeInspector.ts`, `src/components/Viewport3D.tsx`)**
   - Full-file virtualized GRBL 1.1+ G-code viewer (smooth 60 fps scrolling on 50,000+ line 3D relief files, replacing the 250-line cap) with per-tool/per-tile `.nc` tabs, `M0`/`M3`/`G0` quick-jump filters, line-number jump, one-click Copy, and click-to-highlight synchronization on the 3D toolpath (including curved `G2`/`G3` arc highlights and per-tile offset mapping).
+- [x] **High-Contrast / Bright-Workshop Theme Toggle (`src/utils/theme.ts`, `src/index.css`, `src/App.tsx`, `Canvas2D.tsx`, `Viewport3D.tsx`)**
+  - Top-bar `Bright` / `Dark` workshop theme toggle persisted in `localStorage` (`open-carve-forge:theme:v1`) via `data-theme="bright"` with high-contrast light surfaces, darkened semantic accents & syntax tokens, and dedicated light-studio 2D/3D viewport palettes tailored for bright garage or shop lighting.
 
 ---
 
@@ -96,5 +98,3 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Provide one-click starter demos (*Prismatic Inlay*, *Raised-Text Plaque*, *Profile with Tabs*, *Single-Line CXF Engraving*, *3D Relief*) so first-time users can explore every mode immediately.
 - [ ] **Toast Notifications & Actionable Status Feedback** ([#18](https://github.com/zvercodebender/open-carve-forge/issues/18))
   - Surface non-blocking toasts for project saves, `.nc` exports, and import warnings with clear next-step actions.
-- [ ] **High-Contrast / Bright-Workshop Theme Toggle** ([#19](https://github.com/zvercodebender/open-carve-forge/issues/19))
-  - Add an optional light / high-contrast theme toggle tailored for laptops and tablets used in bright garage or shop lighting.

@@ -11,6 +11,7 @@ import {
   GripVertical,
   Image as ImageIcon,
   Layers,
+  Moon,
   Mountain,
   PanelLeftClose,
   PanelLeftOpen,
@@ -21,6 +22,7 @@ import {
   Save,
   Sliders,
   Sparkles,
+  Sun,
   Trash2,
   Type,
   Upload,
@@ -89,6 +91,12 @@ import {
 import { displayToMm, feedUnitLabel, mmToDisplay, unitLabel } from './utils/units';
 import { getDocsUrl, MODE_DOCS_PATH } from './utils/docsUrl';
 import { GCodeHighlightMove } from './utils/gcodeInspector';
+import {
+  applyWorkshopTheme,
+  loadWorkshopTheme,
+  saveWorkshopTheme,
+  WorkshopTheme,
+} from './utils/theme';
 import {
   computeSplitRatioFromPointer,
   DEFAULT_SPLIT_RATIO,
@@ -181,6 +189,7 @@ export function App() {
   const [highlightedGcodeMove, setHighlightedGcodeMove] = useState<GCodeHighlightMove | null>(null);
   const [showInlayDiagramModal, setShowInlayDiagramModal] = useState(false);
   const [layoutPrefs, setLayoutPrefs] = useState(() => loadWorkspaceLayoutPrefs());
+  const [workshopTheme, setWorkshopTheme] = useState<WorkshopTheme>(() => loadWorkshopTheme());
   const [isResizingSplit, setIsResizingSplit] = useState(false);
   const [showSaveToolForm, setShowSaveToolForm] = useState(false);
   const [customToolName, setCustomToolName] = useState('');
@@ -324,6 +333,12 @@ export function App() {
     workerRef.current = worker;
     return () => worker.terminate();
   }, [setContours, setFontFamily, setHeightmap]);
+
+  // Sync workshop theme (`dark` vs `bright`) to `<html data-theme>` and localStorage
+  useEffect(() => {
+    applyWorkshopTheme(workshopTheme);
+    saveWorkshopTheme(workshopTheme);
+  }, [workshopTheme]);
 
   // Hydrate autosaved project from IndexedDB once on mount
   useEffect(() => {
@@ -2891,6 +2906,40 @@ export function App() {
                 ? `${job.operations!.filter((o) => o.enabled !== false).length} active op(s)`
                 : job.mode.replace(/_/g, ' ')}
             </span>
+            <button
+              type="button"
+              aria-pressed={workshopTheme === 'bright'}
+              aria-label={
+                workshopTheme === 'bright'
+                  ? 'Switch to Dark Workshop theme'
+                  : 'Switch to High-Contrast Bright-Workshop theme'
+              }
+              title={
+                workshopTheme === 'bright'
+                  ? 'Bright-Workshop theme active — click for Dark Workshop'
+                  : 'Switch to High-Contrast Bright-Workshop theme for sunlit shops'
+              }
+              onClick={() =>
+                setWorkshopTheme((prev) => (prev === 'bright' ? 'dark' : 'bright'))
+              }
+              className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition shrink-0 ${
+                workshopTheme === 'bright'
+                  ? 'border-amber-500/60 bg-amber-950/50 text-amber-200 hover:bg-amber-900/50'
+                  : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-amber-300'
+              }`}
+            >
+              {workshopTheme === 'bright' ? (
+                <>
+                  <Moon className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Dark</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Bright</span>
+                </>
+              )}
+            </button>
             <a
               href={getDocsUrl(MODE_DOCS_PATH[job.mode])}
               target="_blank"
@@ -2917,6 +2966,7 @@ export function App() {
               <Canvas2D
                 vertexBuffer={vertexBuffer}
                 moveTypeBuffer={moveTypeBuffer}
+                theme={workshopTheme}
               />
               {isResizingSplit && <div className="absolute inset-0 z-20 cursor-col-resize" />}
             </div>
@@ -2971,6 +3021,7 @@ export function App() {
                 tool={job.tool}
                 displayUnit={displayUnit}
                 highlightedMove={highlightedGcodeMove}
+                theme={workshopTheme}
               />
               {isResizingSplit && <div className="absolute inset-0 z-20 cursor-col-resize" />}
             </div>

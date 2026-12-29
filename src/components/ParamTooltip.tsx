@@ -21,7 +21,7 @@ function MiniParamDiagram({ param }: { param: ParamTooltipKey }) {
   switch (param) {
     case 'safeZ':
       return (
-        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800" aria-hidden="true">
+        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800 ocf-blueprint-surface" aria-hidden="true">
           {/* Stock block */}
           <rect x="8" y="46" width="204" height="22" fill="#334155" />
           <line x1="8" y1="46" x2="212" y2="46" stroke="#94a3b8" strokeWidth="1" />
@@ -43,7 +43,7 @@ function MiniParamDiagram({ param }: { param: ParamTooltipKey }) {
 
     case 'workOrigin':
       return (
-        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800" aria-hidden="true">
+        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800 ocf-blueprint-surface" aria-hidden="true">
           <rect x="44" y="12" width="132" height="48" rx="2" fill="#1e293b" stroke="#475569" strokeWidth="1.2" />
           {/* 5 origin dots */}
           <circle cx="44" cy="12" r="2.5" fill="#64748b" />
@@ -63,7 +63,7 @@ function MiniParamDiagram({ param }: { param: ParamTooltipKey }) {
 
     case 'stepover':
       return (
-        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800" aria-hidden="true">
+        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800 ocf-blueprint-surface" aria-hidden="true">
           {/* Overlapping tool passes */}
           <rect x="24" y="14" width="172" height="40" rx="4" fill="#0f172a" stroke="#334155" strokeWidth="1" />
           <circle cx="62" cy="34" r="18" fill="#38bdf8" fillOpacity="0.18" stroke="#38bdf8" strokeWidth="1.4" />
@@ -83,7 +83,7 @@ function MiniParamDiagram({ param }: { param: ParamTooltipKey }) {
 
     case 'cleanupDirection':
       return (
-        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800" aria-hidden="true">
+        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800 ocf-blueprint-surface" aria-hidden="true">
           {/* Concentric */}
           <rect x="10" y="10" width="58" height="42" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.2" />
           <rect x="18" y="17" width="42" height="28" rx="2" fill="none" stroke="#38bdf8" strokeWidth="1.1" opacity="0.8" />
@@ -103,7 +103,7 @@ function MiniParamDiagram({ param }: { param: ParamTooltipKey }) {
 
     case 'glueGap':
       return (
-        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800" aria-hidden="true">
+        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800 ocf-blueprint-surface" aria-hidden="true">
           {/* Base female board with V-pocket */}
           <path d="M 12 24 H 64 L 84 62 H 136 L 156 24 H 208 V 68 H 12 Z" fill="#334155" stroke="#64748b" strokeWidth="1" />
           {/* Seated male plug */}
@@ -117,7 +117,7 @@ function MiniParamDiagram({ param }: { param: ParamTooltipKey }) {
 
     case 'topAirGap':
       return (
-        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800" aria-hidden="true">
+        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800 ocf-blueprint-surface" aria-hidden="true">
           {/* Base female board */}
           <path d="M 12 34 H 66 L 84 64 H 136 L 154 34 H 208 V 68 H 12 Z" fill="#334155" stroke="#64748b" strokeWidth="1" />
           {/* Male plug + backing board */}
@@ -132,7 +132,7 @@ function MiniParamDiagram({ param }: { param: ParamTooltipKey }) {
 
     case 'rampEntry':
       return (
-        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800" aria-hidden="true">
+        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800 ocf-blueprint-surface" aria-hidden="true">
           {/* Stock cross-section */}
           <rect x="8" y="22" width="204" height="44" fill="#1e293b" />
           <line x1="8" y1="22" x2="212" y2="22" stroke="#94a3b8" strokeWidth="1" />
@@ -150,7 +150,7 @@ function MiniParamDiagram({ param }: { param: ParamTooltipKey }) {
 
     case 'holdingTabs':
       return (
-        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800" aria-hidden="true">
+        <svg viewBox="0 0 220 72" className="w-full h-[68px] rounded bg-slate-950 border border-slate-800 ocf-blueprint-surface" aria-hidden="true">
           {/* Stock + uncut tab bridge */}
           <rect x="10" y="16" width="200" height="44" fill="#1e293b" stroke="#475569" strokeWidth="1" />
           {/* Uncut tab highlighted in emerald */}

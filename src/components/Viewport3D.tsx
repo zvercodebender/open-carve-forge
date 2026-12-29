@@ -7,6 +7,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
 import { Contour2D, MOVE_ARC, MOVE_RAPID, ToolBit, WorkOrigin } from '../cam/types';
 import { GCodeHighlightMove } from '../utils/gcodeInspector';
+import { depthToThemeRgb, getViewportPalette, WorkshopTheme } from '../utils/theme';
 import {
   buildPlaybackIndex,
   CameraPreset,
@@ -36,28 +37,8 @@ export interface Viewport3DProps {
   displayUnit?: DisplayUnit;
   /** Optional G-code line move selected in the G-Code Inspector to highlight in 3D. */
   highlightedMove?: GCodeHighlightMove | null;
-}
-
-/**
- * Maps cutting depth ratio t in [0, 1] (0 = surface, 1 = maxCutDepth) to an RGB color:
- * shallow cyan/emerald -> mid sky-blue -> deep indigo/magenta.
- */
-function depthToRgb(t: number): [number, number, number] {
-  const c = Math.max(0, Math.min(1, t));
-  if (c < 0.5) {
-    const k = c * 2;
-    return [
-      0.13 + (0.22 - 0.13) * k,
-      0.88 + (0.74 - 0.88) * k,
-      0.72 + (0.98 - 0.72) * k,
-    ];
-  }
-  const k = (c - 0.5) * 2;
-  return [
-    0.22 + (0.85 - 0.22) * k,
-    0.74 + (0.27 - 0.74) * k,
-    0.98 + (0.94 - 0.98) * k,
-  ];
+  /** Active workspace theme (`'dark'` default or `'bright'` high-contrast workshop mode). */
+  theme?: WorkshopTheme;
 }
 
 function CarvedWoodStock({
@@ -195,13 +176,16 @@ function ToolpathLayers({
   maxCutDepthMm,
   showCuts,
   showRapids,
+  theme,
 }: {
   vertexBuffer: Float32Array | null;
   moveTypeBuffer: Uint8Array | null;
   maxCutDepthMm: number;
   showCuts: boolean;
   showRapids: boolean;
+  theme: WorkshopTheme;
 }) {
+  const palette = getViewportPalette(theme);
   const { cutGeometry, rapidGeometry } = useMemo(() => {
     if (!vertexBuffer || vertexBuffer.length === 0) {
       return { cutGeometry: null, rapidGeometry: null };
@@ -228,8 +212,8 @@ function ToolpathLayers({
         rapidPos.push(x1, y1, z1, x2, y2, z2);
       } else {
         cutPos.push(x1, y1, z1, x2, y2, z2);
-        const [r1, g1, b1] = depthToRgb(Math.max(0, -z1) / depthDenom);
-        const [r2, g2, b2] = depthToRgb(Math.max(0, -z2) / depthDenom);
+        const [r1, g1, b1] = depthToThemeRgb(Math.max(0, -z1) / depthDenom, theme);
+        const [r2, g2, b2] = depthToThemeRgb(Math.max(0, -z2) / depthDenom, theme);
         cutCol.push(r1, g1, b1, r2, g2, b2);
       }
     }
@@ -261,7 +245,7 @@ function ToolpathLayers({
     }
 
     return { cutGeometry: cGeom, rapidGeometry: rGeom };
-  }, [vertexBuffer, moveTypeBuffer, maxCutDepthMm]);
+  }, [vertexBuffer, moveTypeBuffer, maxCutDepthMm, theme]);
 
   useEffect(() => {
     return () => {
@@ -280,11 +264,11 @@ function ToolpathLayers({
       {showRapids && rapidGeometry && (
         <lineSegments geometry={rapidGeometry}>
           <lineDashedMaterial
-            color="#f97316"
+            color={palette.rapid3D}
             dashSize={2.5}
             gapSize={1.5}
             transparent
-            opacity={0.85}
+            opacity={theme === 'bright' ? 0.92 : 0.85}
           />
         </lineSegments>
       )}
@@ -295,9 +279,11 @@ function ToolpathLayers({
 function ContourOverlay({
   contours,
   visible,
+  color,
 }: {
   contours: Contour2D[];
   visible: boolean;
+  color: string;
 }) {
   const geometry = useMemo(() => {
     if (!visible || contours.length === 0) return null;
@@ -333,7 +319,7 @@ function ContourOverlay({
 
   return (
     <lineSegments geometry={geometry}>
-      <lineBasicMaterial color="#facc15" transparent opacity={0.9} />
+      <lineBasicMaterial color={color} transparent opacity={0.9} />
     </lineSegments>
   );
 }
@@ -343,11 +329,13 @@ function WorkOriginGizmo({
   stockHeightMm,
   origin,
   visible,
+  ringColor,
 }: {
   stockWidthMm: number;
   stockHeightMm: number;
   origin: WorkOrigin;
   visible: boolean;
+  ringColor: string;
 }) {
   const { offsetX, offsetY } = getWorkOriginOffsetMm(stockWidthMm, stockHeightMm, origin);
   const axisLen = Math.max(8, Math.min(20, Math.min(stockWidthMm, stockHeightMm) * 0.16));
@@ -388,7 +376,7 @@ function WorkOriginGizmo({
       </lineSegments>
       <mesh position={[0, 0, 0.15]}>
         <ringGeometry args={[1.2, 2.0, 24]} />
-        <meshBasicMaterial color="#f8fafc" side={THREE.DoubleSide} />
+        <meshBasicMaterial color={ringColor} side={THREE.DoubleSide} />
       </mesh>
     </group>
   );
@@ -553,7 +541,17 @@ const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> 
   { id: 'fit', label: 'Fit Stock', title: 'Reset camera to fit full stock' },
 ];
 
-function HighlightedGCodeMove({ move }: { move: GCodeHighlightMove | null | undefined }) {
+function HighlightedGCodeMove({
+  move,
+  theme,
+}: {
+  move: GCodeHighlightMove | null | undefined;
+  theme: WorkshopTheme;
+}) {
+  const palette = getViewportPalette(theme);
+  const accentColor =
+    move?.kind === 'rapid' ? palette.highlightRapid : palette.highlightCut;
+
   const lineObj = useMemo(() => {
     if (!move) return null;
     const pts =
@@ -563,7 +561,7 @@ function HighlightedGCodeMove({ move }: { move: GCodeHighlightMove | null | unde
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     const mat = new THREE.LineBasicMaterial({
-      color: move.kind === 'rapid' ? '#fb923c' : '#fde047',
+      color: accentColor,
       depthTest: false,
       transparent: true,
       opacity: 0.98,
@@ -571,7 +569,7 @@ function HighlightedGCodeMove({ move }: { move: GCodeHighlightMove | null | unde
     const line = new THREE.Line(geom, mat);
     line.renderOrder = 15;
     return line;
-  }, [move]);
+  }, [move, accentColor]);
 
   useEffect(() => {
     return () => {
@@ -593,21 +591,18 @@ function HighlightedGCodeMove({ move }: { move: GCodeHighlightMove | null | unde
       {hasSpan && (
         <mesh position={[move.x1, move.y1, move.z1]} renderOrder={16}>
           <sphereGeometry args={[0.9, 12, 12]} />
-          <meshBasicMaterial color="#34d399" depthTest={false} />
+          <meshBasicMaterial color={palette.highlightStart} depthTest={false} />
         </mesh>
       )}
       <mesh position={[move.x2, move.y2, move.z2]} renderOrder={17}>
         <sphereGeometry args={[1.35, 16, 16]} />
-        <meshBasicMaterial
-          color={move.kind === 'rapid' ? '#fb923c' : '#fde047'}
-          depthTest={false}
-        />
+        <meshBasicMaterial color={accentColor} depthTest={false} />
       </mesh>
       {/* Vertical beacon pin above the selected endpoint for instant visibility */}
       <mesh position={[move.x2, move.y2, move.z2 + 6]} rotation={[Math.PI / 2, 0, 0]} renderOrder={16}>
         <cylinderGeometry args={[0.25, 0.25, 12, 8]} />
         <meshBasicMaterial
-          color={move.kind === 'rapid' ? '#fb923c' : '#fde047'}
+          color={accentColor}
           depthTest={false}
           transparent
           opacity={0.85}
@@ -632,7 +627,9 @@ export function Viewport3D({
   tool,
   displayUnit = 'mm',
   highlightedMove = null,
+  theme = 'dark',
 }: Viewport3DProps) {
+  const palette = getViewportPalette(theme);
   const [showCarved, setShowCarved] = useState(true);
   const [showCuts, setShowCuts] = useState(true);
   const [showRapids, setShowRapids] = useState(true);
@@ -710,8 +707,8 @@ export function Viewport3D({
           far: 5000,
         }}
       >
-        <color attach="background" args={['#090d16']} />
-        <ambientLight intensity={0.65} />
+        <color attach="background" args={[palette.sceneBg]} />
+        <ambientLight intensity={theme === 'bright' ? 0.8 : 0.65} />
         <directionalLight position={[120, -120, 220]} intensity={1.15} />
         <directionalLight position={[-100, 120, 120]} intensity={0.4} />
 
@@ -734,7 +731,7 @@ export function Viewport3D({
           showCarvedSurface={showCarved}
         />
 
-        <ContourOverlay contours={contours} visible={showVectors} />
+        <ContourOverlay contours={contours} visible={showVectors} color={palette.contour3D} />
 
         <ToolpathLayers
           vertexBuffer={vertexBuffer}
@@ -742,9 +739,10 @@ export function Viewport3D({
           maxCutDepthMm={maxCutDepthMm}
           showCuts={showCuts}
           showRapids={showRapids}
+          theme={theme}
         />
 
-        <HighlightedGCodeMove move={highlightedMove} />
+        <HighlightedGCodeMove move={highlightedMove} theme={theme} />
 
         <AnimatedCncBit
           pose={currentPose}
@@ -760,6 +758,7 @@ export function Viewport3D({
           stockHeightMm={stockHeightMm}
           origin={origin}
           visible={showOrigin}
+          ringColor={palette.originRing3D}
         />
 
         <Grid
@@ -768,8 +767,8 @@ export function Viewport3D({
           args={[400, 400]}
           cellSize={10}
           sectionSize={50}
-          cellColor="#1e293b"
-          sectionColor="#334155"
+          cellColor={palette.gridCell}
+          sectionColor={palette.gridSection}
         />
         <OrbitControls
           ref={controlsRef}

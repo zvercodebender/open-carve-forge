@@ -39,11 +39,14 @@ import {
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
 import { Contour2D, ManualHoldingTab, MOVE_ARC, MOVE_RAPID, Point2D } from '../cam/types';
 import { useProjectStore } from '../store/projectStore';
+import { getViewportPalette, WorkshopTheme } from '../utils/theme';
 import { displayToMm, mmToDisplay, unitLabel } from '../utils/units';
 
 export interface Canvas2DProps {
   vertexBuffer: Float32Array | null;
   moveTypeBuffer: Uint8Array | null;
+  /** Active workspace theme (`'dark'` default or `'bright'` high-contrast workshop mode). */
+  theme?: WorkshopTheme;
 }
 
 type ScaleHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -118,7 +121,8 @@ function applyDragPreviewToPoint(p: Point2D, drag: DragState | null): Point2D {
   return p;
 }
 
-export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
+export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canvas2DProps) {
+  const palette = getViewportPalette(theme);
   const {
     job,
     displayUnit,
@@ -1054,7 +1058,10 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
   const tabWidthMm = activeProfileTabContext.tabsConfig?.tabWidthMm ?? 8.0;
 
   return (
-    <div className="relative flex h-full w-full flex-col bg-[#0b101b] select-none overflow-hidden">
+    <div
+      style={{ backgroundColor: palette.canvasBg }}
+      className="relative flex h-full w-full flex-col select-none overflow-hidden"
+    >
       {/* Top 2D CAD Toolbar */}
       <div className="z-10 flex flex-wrap items-center gap-1 border-b border-slate-800 bg-slate-900/95 px-2.5 py-1.5 text-xs">
         {/* Tool Mode Switch */}
@@ -1340,7 +1347,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                 y1={0}
                 x2={g.sx}
                 y2={viewportSize.height}
-                stroke={g.major ? '#1e293b' : '#131c2e'}
+                stroke={g.major ? palette.gridMajor : palette.gridMinor}
                 strokeWidth={g.major ? 1 : 0.75}
               />
             ))}
@@ -1351,7 +1358,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                 y1={g.sy}
                 x2={viewportSize.width}
                 y2={g.sy}
-                stroke={g.major ? '#1e293b' : '#131c2e'}
+                stroke={g.major ? palette.gridMajor : palette.gridMinor}
                 strokeWidth={g.major ? 1 : 0.75}
               />
             ))}
@@ -1364,9 +1371,9 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
               y={stockTopLeft.y}
               width={Math.max(1, stockScreenW)}
               height={Math.max(1, stockScreenH)}
-              fill="#3d291a"
-              fillOpacity={0.35}
-              stroke="#94a3b8"
+              fill={palette.stockFill}
+              fillOpacity={palette.stockFillOpacity}
+              stroke={palette.stockStroke}
               strokeWidth={1.5}
               rx={1}
             />
@@ -1376,7 +1383,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
               y1={stockTopLeft.y}
               x2={stockCenterScreen.x}
               y2={stockBottomRight.y}
-              stroke="#475569"
+              stroke={palette.crosshair}
               strokeWidth={1}
               strokeDasharray="4 4"
             />
@@ -1385,7 +1392,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
               y1={stockCenterScreen.y}
               x2={stockBottomRight.x}
               y2={stockCenterScreen.y}
-              stroke="#475569"
+              stroke={palette.crosshair}
               strokeWidth={1}
               strokeDasharray="4 4"
             />
@@ -1394,7 +1401,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
               x={stockTopLeft.x + stockScreenW / 2}
               y={stockTopLeft.y - 8}
               textAnchor="middle"
-              fill="#94a3b8"
+              fill={palette.dimLabel}
               fontSize={11}
               fontFamily="monospace"
             >
@@ -1404,7 +1411,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
               x={stockTopLeft.x - 10}
               y={stockTopLeft.y + stockScreenH / 2}
               textAnchor="middle"
-              fill="#94a3b8"
+              fill={palette.dimLabel}
               fontSize={11}
               fontFamily="monospace"
               transform={`rotate(-90 ${stockTopLeft.x - 10} ${stockTopLeft.y + stockScreenH / 2})`}
@@ -1420,8 +1427,8 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                 <path
                   d={toolpathPaths.rapids}
                   fill="none"
-                  stroke="#f97316"
-                  strokeOpacity={0.35}
+                  stroke={palette.rapidStroke}
+                  strokeOpacity={palette.rapidOpacity}
                   strokeWidth={1}
                   strokeDasharray="3 3"
                 />
@@ -1430,8 +1437,8 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                 <path
                   d={toolpathPaths.cuts}
                   fill="none"
-                  stroke="#38bdf8"
-                  strokeOpacity={0.45}
+                  stroke={palette.cutStroke}
+                  strokeOpacity={palette.cutOpacity}
                   strokeWidth={1.25}
                 />
               )}
@@ -1439,8 +1446,8 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                 <path
                   d={toolpathPaths.arcs}
                   fill="none"
-                  stroke="#34d399"
-                  strokeOpacity={0.6}
+                  stroke={palette.arcStroke}
+                  strokeOpacity={palette.arcOpacity}
                   strokeWidth={1.35}
                 />
               )}
@@ -1451,7 +1458,11 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
           <g>
             {previewContours.map((contour) => {
               const layerInfo = layerMap.get(contour.layerId ?? DEFAULT_LAYER_ID);
-              const color = layerInfo?.color ?? '#facc15';
+              const rawColor = layerInfo?.color ?? palette.defaultContour;
+              const color =
+                theme === 'bright' && rawColor.toLowerCase() === '#facc15'
+                  ? palette.defaultContour
+                  : rawColor;
               const isSelected = selectedIdSet.has(contour.id);
               const isOpTarget = activeOpContourIdSet
                 ? activeOpContourIdSet.has(contour.id)
@@ -1466,7 +1477,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                     <path
                       d={d}
                       fill="none"
-                      stroke="#38bdf8"
+                      stroke={palette.selectionAccent}
                       strokeOpacity={0.28}
                       strokeWidth={6}
                       strokeLinejoin="round"
@@ -1477,14 +1488,14 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                     fill={
                       contour.closed
                         ? isSelected
-                          ? '#38bdf8'
+                          ? palette.selectionAccent
                           : color
                         : 'none'
                     }
                     fillOpacity={
                       contour.closed ? (isSelected ? 0.16 : 0.05) : 0
                     }
-                    stroke={isSelected ? '#38bdf8' : color}
+                    stroke={isSelected ? palette.selectionAccent : color}
                     strokeOpacity={isOpTarget ? 0.95 : 0.45}
                     strokeWidth={isSelected ? 2.2 : 1.6}
                     strokeDasharray={layerInfo?.locked ? '5 3' : undefined}
@@ -1628,7 +1639,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                   width={bw}
                   height={bh}
                   fill="none"
-                  stroke="#38bdf8"
+                  stroke={palette.selectionAccent}
                   strokeWidth={1.25}
                   strokeDasharray="4 3"
                   pointerEvents="none"
@@ -1639,7 +1650,7 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                   y1={tl.y}
                   x2={midX}
                   y2={tl.y - 22}
-                  stroke="#38bdf8"
+                  stroke={palette.selectionAccent}
                   strokeWidth={1.25}
                   pointerEvents="none"
                 />
@@ -1647,8 +1658,8 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                   cx={midX}
                   cy={tl.y - 24}
                   r={5.5}
-                  fill="#0f172a"
-                  stroke="#38bdf8"
+                  fill={palette.handleFill}
+                  stroke={palette.selectionAccent}
                   strokeWidth={1.8}
                   className="cursor-grab active:cursor-grabbing"
                   onPointerDown={handleRotatePointerDown}
@@ -1665,8 +1676,8 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                     width={9}
                     height={9}
                     rx={1.5}
-                    fill="#0f172a"
-                    stroke="#38bdf8"
+                    fill={palette.handleFill}
+                    stroke={palette.selectionAccent}
                     strokeWidth={1.5}
                     style={{ cursor: h.cursor }}
                     onPointerDown={(e) => handleScalePointerDown(e, h.id)}
@@ -1678,13 +1689,13 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
 
           {/* Work Origin Gizmo */}
           <g pointerEvents="none" transform={`translate(${originScreen.x} ${originScreen.y})`}>
-            <line x1={0} y1={0} x2={20} y2={0} stroke="#ef4444" strokeWidth={2} />
-            <line x1={0} y1={0} x2={0} y2={-20} stroke="#22c55e" strokeWidth={2} />
-            <circle cx={0} cy={0} r={4} fill="none" stroke="#f8fafc" strokeWidth={1.5} />
-            <text x={22} y={3} fill="#ef4444" fontSize={9} fontFamily="monospace">
+            <line x1={0} y1={0} x2={20} y2={0} stroke={palette.originX} strokeWidth={2} />
+            <line x1={0} y1={0} x2={0} y2={-20} stroke={palette.originY} strokeWidth={2} />
+            <circle cx={0} cy={0} r={4} fill="none" stroke={palette.originRing} strokeWidth={1.5} />
+            <text x={22} y={3} fill={palette.originX} fontSize={9} fontFamily="monospace">
               X
             </text>
-            <text x={-3} y={-23} fill="#22c55e" fontSize={9} fontFamily="monospace">
+            <text x={-3} y={-23} fill={palette.originY} fontSize={9} fontFamily="monospace">
               Y
             </text>
           </g>
@@ -1699,9 +1710,9 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer }: Canvas2DProps) {
                 y={Math.min(p1.y, p2.y)}
                 width={Math.abs(p2.x - p1.x)}
                 height={Math.abs(p2.y - p1.y)}
-                fill="#38bdf8"
+                fill={palette.selectionAccent}
                 fillOpacity={0.14}
-                stroke="#38bdf8"
+                stroke={palette.selectionAccent}
                 strokeWidth={1.2}
                 strokeDasharray="4 2"
                 pointerEvents="none"
