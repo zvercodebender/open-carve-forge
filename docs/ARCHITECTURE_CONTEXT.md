@@ -68,7 +68,7 @@ All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock
 ## Milestone Summary
 - **Milestones 1–3 (Complete):** Medial-axis V-carve & prismatic inlay solvers, `clipper2-ts` pocketing/rest/tabs, `G2`/`G3` arc fitting & helical entries, 16-bit PNG/TIFF & STL 3D relief carving, and GRBL post-processor customization.
 - **Milestone 4 / `v1.0.0` (Complete):** SVG/DXF/TTF/CXF/Bitmap importers, 2D CAD canvas, layers & per-op contour assignment, inlay cross-section diagram, X/Y/crosshatch cleanup, Invert/Raised Text mode, V-carve/clearing vertical retract optimization, visual Multi-Op Template Library Editor, Two-Sided Job Flip & XY Job Tiling, 3D animated spinning-bit toolpath playback & camera presets, Pre-Flight Safety Checklist, and IndexedDB autosave & `.ocf` persistence.
-- **Milestone 5 / `v1.1.0` (Active):** Searchable VitePress `/docs/` manual (`#30`) and inline `?` parameter tooltips with mini SVG diagrams (`#16`) are complete; remaining UI enhancements (drag-and-drop import, keyboard shortcuts, 2D rulers/snap/guides, full-file G-code inspector, quick-start demos, toasts, bright-workshop theme), worker progress/cancellation, and undo/redo are tracked in [docs/ROADMAP.md](./ROADMAP.md).
+- **Milestone 5 / `v1.1.0` (Active):** Searchable VitePress `/docs/` manual (`#30`), inline `?` parameter tooltips with mini SVG diagrams (`#16`), and the upgraded full-file virtualized G-Code Inspector with per-tool tabs & 3D line highlighting (`#15`) are complete; remaining UI enhancements (drag-and-drop import, keyboard shortcuts, 2D rulers/snap/guides, quick-start demos, toasts, bright-workshop theme), worker progress/cancellation, and undo/redo are tracked in [docs/ROADMAP.md](./ROADMAP.md).
 
 ## System Architecture & Data Flow
 
