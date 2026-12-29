@@ -31,6 +31,15 @@ export interface ViewportThemePalette {
   originRing: string;
   originX: string;
   originY: string;
+  rulerBg: string;
+  rulerBorder: string;
+  rulerTickMajor: string;
+  rulerTickMinor: string;
+  rulerLabel: string;
+  rulerCursorLine: string;
+  guideStock: string;
+  guideOrigin: string;
+  guideContour: string;
 
   // 3D Viewport tokens
   sceneBg: string;
@@ -65,6 +74,15 @@ const DARK_VIEWPORT_PALETTE: ViewportThemePalette = {
   originRing: '#f8fafc',
   originX: '#ef4444',
   originY: '#22c55e',
+  rulerBg: '#0f172a',
+  rulerBorder: '#1e293b',
+  rulerTickMajor: '#64748b',
+  rulerTickMinor: '#334155',
+  rulerLabel: '#94a3b8',
+  rulerCursorLine: '#38bdf8',
+  guideStock: '#f59e0b',
+  guideOrigin: '#34d399',
+  guideContour: '#e879f9',
 
   sceneBg: '#090d16',
   gridCell: '#1e293b',
@@ -98,6 +116,15 @@ const BRIGHT_VIEWPORT_PALETTE: ViewportThemePalette = {
   originRing: '#0f172a',
   originX: '#dc2626',
   originY: '#15803d',
+  rulerBg: '#f8fafc',
+  rulerBorder: '#cbd5e1',
+  rulerTickMajor: '#475569',
+  rulerTickMinor: '#94a3b8',
+  rulerLabel: '#334155',
+  rulerCursorLine: '#0284c7',
+  guideStock: '#b45309',
+  guideOrigin: '#047857',
+  guideContour: '#a21caf',
 
   sceneBg: '#e2e8f0',
   gridCell: '#94a3b8',
