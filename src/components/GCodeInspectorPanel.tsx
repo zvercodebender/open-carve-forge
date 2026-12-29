@@ -24,6 +24,7 @@ import {
 } from '../cam/types';
 import {
   computeVirtualWindow,
+  findIndexInSorted,
   GCodeFilterKind,
   GCodeHighlightMove,
   GCodeLineCategory,
@@ -157,7 +158,10 @@ export function GCodeInspectorPanel({
     }
   }, [activeTab, activeTabId]);
 
-  const doc = useMemo(() => indexGcodeDocument(activeTab?.gcode ?? ''), [activeTab?.gcode]);
+  const doc = useMemo(
+    () => indexGcodeDocument(activeTab?.gcode ?? '', safeZMm),
+    [activeTab?.gcode, safeZMm]
+  );
   const filteredIndices = useMemo(() => getFilteredLineIndices(doc, filter), [doc, filter]);
   const totalVisibleRows = filteredIndices ? filteredIndices.length : doc.lines.length;
 
@@ -212,12 +216,12 @@ export function GCodeInspectorPanel({
     (docLineIdx: number, scrollIntoView = false) => {
       if (docLineIdx < 0 || docLineIdx >= doc.lines.length) return;
       setSelectedLineIdx(docLineIdx);
-      const move = resolveGcodeLineMove(doc.lines, docLineIdx, offsetX, offsetY, safeZMm);
+      const move = resolveGcodeLineMove(doc.lines, docLineIdx, offsetX, offsetY, safeZMm, doc);
       onSelectMove(move);
 
       if (scrollIntoView && scrollRef.current) {
         const displayRow = filteredIndices
-          ? filteredIndices.indexOf(docLineIdx)
+          ? findIndexInSorted(filteredIndices, docLineIdx)
           : docLineIdx;
         if (displayRow >= 0) {
           const targetTop = Math.max(
@@ -229,13 +233,14 @@ export function GCodeInspectorPanel({
         }
       }
     },
-    [doc.lines, filteredIndices, offsetX, offsetY, onSelectMove, safeZMm, viewportHeight]
+    [doc, filteredIndices, offsetX, offsetY, onSelectMove, safeZMm, viewportHeight]
   );
 
   const handleStepMatch = (direction: 1 | -1) => {
     if (totalVisibleRows === 0) return;
     if (filteredIndices) {
-      const curPos = selectedLineIdx !== null ? filteredIndices.indexOf(selectedLineIdx) : -1;
+      const curPos =
+        selectedLineIdx !== null ? findIndexInSorted(filteredIndices, selectedLineIdx) : -1;
       const nextPos =
         curPos === -1
           ? direction > 0
@@ -260,7 +265,7 @@ export function GCodeInspectorPanel({
       setFilter('all');
     }
     setSelectedLineIdx(clampedIdx);
-    const move = resolveGcodeLineMove(doc.lines, clampedIdx, offsetX, offsetY, safeZMm);
+    const move = resolveGcodeLineMove(doc.lines, clampedIdx, offsetX, offsetY, safeZMm, doc);
     onSelectMove(move);
     if (scrollRef.current) {
       const targetTop = Math.max(

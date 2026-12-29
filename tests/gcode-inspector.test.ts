@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyGcodeLine,
   computeVirtualWindow,
+  findIndexInSorted,
   getFilteredLineIndices,
   indexGcodeDocument,
   parseTileOriginHeader,
@@ -131,5 +132,132 @@ describe('Upgraded G-Code Inspector Utilities (#15)', () => {
       offsetY: 0,
       totalHeight: 0,
     });
+  });
+
+  it('indexes 60,000-line 3D relief programs with O(1) checkpoint seeks matching full linear walks', () => {
+    const lineCount = 60000;
+    const rawLines: string[] = ['G21', 'G90', 'G0 Z5.000', 'M3 S18000', 'G0 X0.000 Y0.000'];
+    for (let i = 0; i < lineCount - 6; i++) {
+      const x = ((i % 200) * 0.5).toFixed(3);
+      const y = (Math.floor(i / 200) * 0.25).toFixed(3);
+      const z = (-1.5 - 0.5 * Math.sin(i * 0.05)).toFixed(3);
+      rawLines.push(`G1 X${x} Y${y} Z${z}`);
+    }
+    rawLines.push('M2');
+    const bigGcode = rawLines.join('\n');
+
+    const tIndex0 = performance.now();
+    const doc = indexGcodeDocument(bigGcode, 5.0);
+    const indexMs = performance.now() - tIndex0;
+    expect(doc.lines).toHaveLength(lineCount);
+    expect(doc.checkpoints.length).toBe(Math.ceil(lineCount / doc.checkpointStride));
+    expect(indexMs).toBeLessThan(1500);
+
+    // Checkpoint-accelerated lookup near the very end of the 60k-line file must be sub-50ms and exact
+    const target = lineCount - 2;
+    const tSeek0 = performance.now();
+    const fastMove = resolveGcodeLineMove(doc.lines, target, 10, 20, 5.0, doc)!;
+    const seekMs = performance.now() - tSeek0;
+    const fullMove = resolveGcodeLineMove(doc.lines, target, 10, 20, 5.0)!;
+
+    expect(seekMs).toBeLessThan(50);
+    expect(fastMove).toEqual(fullMove);
+    expect(findIndexInSorted(doc.g0Indices, 4)).toBe(1);
+    expect(findIndexInSorted(doc.g0Indices, 99999)).toBe(-1);
+  });
+
+  it('samples full 360-degree circles, 3D helical G2/G3 arcs, pinned rounded endpoints, and degenerate arcs cleanly', () => {
+    const arcLines = [
+      'G21',
+      'G90',
+      'G0 Z5.000',
+      'G0 X20.000 Y10.000',
+      'G1 Z0.000 F400',
+      // Full 360° 3D helical descent around center (10, 10), radius 10 mm, Z: 0 -> -2 mm
+      'G2 X20.000 Y10.000 Z-2.000 I-10.000 J0.000 F1000',
+      // Arc with slight 0.002 mm rounded endpoint radius mismatch -> pinned exact start & end
+      'G3 X0.002 Y10.000 Z-2.000 I-10.000 J0.000',
+      // Degenerate zero-radius arc (I0 J0) -> safe linear fallback with zero NaN
+      'G2 X5.000 Y12.000 Z-2.000 I0.000 J0.000',
+    ];
+    const doc = indexGcodeDocument(arcLines.join('\n'), 5.0);
+
+    const helix = resolveGcodeLineMove(doc.lines, 5, 0, 0, 5.0, doc)!;
+    expect(helix.kind).toBe('arc');
+    expect(helix.arcPoints).toBeDefined();
+    const hPts = helix.arcPoints!;
+    expect(hPts.length).toBeGreaterThanOrEqual(36 * 3);
+    // Start pinned at (20, 10, 0), end pinned at (20, 10, -2), midpoint at (0, 10, -1)
+    expect(hPts[0]).toBeCloseTo(20, 6);
+    expect(hPts[2]).toBeCloseTo(0, 6);
+    expect(hPts[hPts.length - 3]).toBeCloseTo(20, 6);
+    expect(hPts[hPts.length - 1]).toBeCloseTo(-2, 6);
+    // Every point lies on R=10 cylinder and interpolates Z monotonically from 0 down to -2
+    let prevZ = 1;
+    for (let k = 0; k < hPts.length; k += 3) {
+      expect(Math.hypot(hPts[k] - 10, hPts[k + 1] - 10)).toBeCloseTo(10, 4);
+      expect(hPts[k + 2]).toBeLessThanOrEqual(prevZ + 1e-9);
+      prevZ = hPts[k + 2];
+    }
+
+    const pinnedArc = resolveGcodeLineMove(doc.lines, 6, 0, 0, 5.0, doc)!;
+    const pPts = pinnedArc.arcPoints!;
+    expect(pPts[0]).toBe(20);
+    expect(pPts[pPts.length - 3]).toBe(0.002);
+    expect(pPts[pPts.length - 2]).toBe(10);
+
+    const degen = resolveGcodeLineMove(doc.lines, 7, 0, 0, 5.0, doc)!;
+    expect(degen.kind).toBe('feed');
+    expect(degen.arcPoints).toBeUndefined();
+    expect(Number.isFinite(degen.x2) && Number.isFinite(degen.y2)).toBe(true);
+  });
+
+  it('handles malformed, compact, imperial (G20), incremental (G91), and unsupported GRBL lines safely', () => {
+    const weirdGcode = [
+      '%',
+      '(Unclosed comment containing G0 X999 M0 M3',
+      'N10 G64 P0.05 ; Unsupported LinuxCNC path blending',
+      'N20 M6 T1 G43 H1 ; Unsupported tool length comp',
+      'N30 G20 G90 ; Switch to inches',
+      'N40 g0x1y.5z.25', // compact lowercase no-space with leading-dot decimals -> (25.4, 12.7, 6.35) mm
+      'N50 G21 G91 ; Switch to mm + incremental',
+      'N60 G1X+4.6Y-2.7Z-8.35F800', // incremental -> (30.0, 10.0, -2.0) mm
+      'N70 G1 XNaN Y--5 Z1..2 ; Malformed numeric tokens ignored safely',
+      'N80 G90 G1 X40.000', // modal Y=10.0, Z=-2.0 preserved cleanly
+      '%',
+    ].join('\n');
+
+    const doc = indexGcodeDocument(weirdGcode, 5.0);
+    // Unclosed comment must NOT register as M0, M3, or G0
+    expect(doc.m0Indices).toEqual([]);
+    expect(doc.m3Indices).toEqual([]);
+    expect(doc.g0Indices).toEqual([5]); // Only line 5 (`g0x1y.5z.25`)
+    expect(doc.categories[0]).toBe('comment'); // `%`
+    expect(doc.categories[1]).toBe('comment'); // unclosed paren comment
+    expect(doc.categories[2]).toBe('other'); // G64
+
+    const inchMove = resolveGcodeLineMove(doc.lines, 5, 0, 0, 5.0, doc)!;
+    expect(inchMove.kind).toBe('rapid');
+    expect(inchMove.x2).toBeCloseTo(25.4, 4);
+    expect(inchMove.y2).toBeCloseTo(12.7, 4);
+    expect(inchMove.z2).toBeCloseTo(6.35, 4);
+
+    const incMove = resolveGcodeLineMove(doc.lines, 7, 0, 0, 5.0, doc)!;
+    expect(incMove.kind).toBe('feed');
+    expect(incMove.x2).toBeCloseTo(30.0, 4);
+    expect(incMove.y2).toBeCloseTo(10.0, 4);
+    expect(incMove.z2).toBeCloseTo(-2.0, 4);
+
+    // Malformed line produces finite coordinates with zero NaN
+    const malformedMove = resolveGcodeLineMove(doc.lines, 8, 0, 0, 5.0, doc)!;
+    expect(Number.isFinite(malformedMove.x2)).toBe(true);
+    expect(Number.isFinite(malformedMove.y2)).toBe(true);
+    expect(Number.isFinite(malformedMove.z2)).toBe(true);
+
+    // Subsequent valid line continues cleanly from preserved finite state
+    const afterMalformed = resolveGcodeLineMove(doc.lines, 9, 0, 0, 5.0, doc)!;
+    expect(afterMalformed.x2).toBeCloseTo(40.0, 4);
+    expect(afterMalformed.y2).toBeCloseTo(10.0, 4);
+    expect(afterMalformed.z2).toBeCloseTo(-2.0, 4);
   });
 });
