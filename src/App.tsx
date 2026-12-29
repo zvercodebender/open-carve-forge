@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Box,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -84,6 +85,7 @@ import {
   saveTextFileWithDialog,
 } from './utils/fileDialog';
 import { displayToMm, feedUnitLabel, mmToDisplay, unitLabel } from './utils/units';
+import { getDocsUrl, MODE_DOCS_PATH } from './utils/docsUrl';
 import {
   computeSplitRatioFromPointer,
   DEFAULT_SPLIT_RATIO,
@@ -2854,6 +2856,17 @@ export function App() {
                 ? `${job.operations!.filter((o) => o.enabled !== false).length} active op(s)`
                 : job.mode.replace(/_/g, ' ')}
             </span>
+            <a
+              href={getDocsUrl(MODE_DOCS_PATH[job.mode])}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open OpenCarveForge User Manual & CAM Parameter Reference"
+              aria-label="Open documentation"
+              className="flex items-center gap-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:text-sky-300 transition shrink-0"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-sky-400" />
+              <span>Docs</span>
+            </a>
           </div>
         </div>
 

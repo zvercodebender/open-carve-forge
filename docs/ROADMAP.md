@@ -59,6 +59,9 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **Two-Sided Job Flip & XY Job Tiling (`src/cam/tiling.ts`, `src/cam/engine.ts`, `src/cam/project.ts`, `src/App.tsx`)**
   - Generates mirror-symmetric 2-, 3- (asymmetric-along-axis), or 4-pin alignment dowel hole `.nc` steps (peck-drilled for exact bit diameter or helically bored with `G2` arcs for larger dowels) and automatically mirrors bottom-side contours across the configured `X` or `Y` flip axis.
   - Splits oversized toolpaths across an indexed XY tile grid (`R1C1`, `R1C2`, ...) using exact Liang-Barsky clipping with 3D Z interpolation, configurable seam overlap, and per-tile fence-slide or global stock origins, persisted across IndexedDB & `.ocf`.
+- [x] **Searchable VitePress User Docs Site on GitHub Pages (`docs/.vitepress/`, `docs/index.md`, `docs/guides/parameters.md`, `src/utils/docsUrl.ts`)**
+  - Builds a standalone dark-workshop VitePress static HTML manual with local full-text search from the single-source-of-truth `docs/` Markdown files directly into `dist/docs/` (`/open-carve-forge/docs/` on GitHub Pages, zero impact on the main React/Three.js app bundle).
+  - Provides stable parameter anchors (`#safe-z`, `#work-origin`, `#stepover`, `#cleanup-direction`, `#glue-gap`, `#top-air-gap`, `#ramp-entry`, `#holding-tabs`), a context-aware top-bar **Docs** button, and the shared `getDocsUrl()` helper ready for inline `?` tooltips (`#16`).
 
 ---
 

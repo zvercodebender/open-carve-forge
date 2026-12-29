@@ -94,6 +94,8 @@ npm run dev
 npm run typecheck   # TypeScript strict type check (tsc --noEmit)
 npm test            # Vitest pure-Node unit & GRBL safety suite
 npm run build       # Typecheck + Vite production bundle (including cam.worker.ts)
+npm run docs:dev    # Start local VitePress user docs server on http://localhost:5174/docs/
+npm run docs:build  # Build static searchable VitePress docs into dist/docs/
 ```
 
 ### Automated Local / Cluster PR Review (Ollama + `gh`)
@@ -168,7 +170,8 @@ flowchart LR
 - `.agents/skills/work-github-issue/SKILL.md` — End-to-end workflow to pick up `status:todo` GitHub issues, implement on a branch, open a PR (`Closes #<num>`), run Ollama PR review, and mark `status:in-review`
 - `docs/ARCHITECTURE_CONTEXT.md` — Architectural decisions, default tool presets, and system data-flow diagram
 - `docs/ROADMAP.md` — Completed capabilities and remaining feature roadmap
-- `docs/guides/` — Step-by-step how-to guides & parameter references for every operation mode
+- `docs/.vitepress/` — Dark-workshop VitePress site config & theme building searchable HTML user docs into `dist/docs/` (`/open-carve-forge/docs/` on GitHub Pages)
+- `docs/guides/` — Step-by-step how-to guides & parameter references (`parameters.md`, `vcarve.md`, `inlay-*.md`, `pocket.md`, `profile.md`, `relief.md`, `operations-and-contours.md`)
 - `docs/screenshots/` — Captured workspace screenshots referenced in `README.md` and `docs/guides/`
 - `src/cam/` — Pure TypeScript geometry, importers, solvers, arc fitter, `.ocf` JSON project serializer (`project.ts`), stock simulator, and GRBL post-processor (zero React/Three/DOM imports)
 - `src/workers/cam.worker.ts` — Off-main-thread Web Worker with zero-copy `ArrayBuffer` transfers

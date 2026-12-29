@@ -63,7 +63,7 @@ All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock
 ## Build, Versioning & Deployment (`vite.config.ts`)
 - **Bundling:** Vite builds an ES module Web Worker (`worker.format = 'es'`) and splits `three`, `@react-three/fiber`, and `@react-three/drei` into a dedicated `three` vendor chunk.
 - **Version Injection (`__APP_VERSION__`):** Resolved at build time from `VITE_APP_VERSION` or Git tag (`vX.Y.Z`) during GitHub Actions tag deploys, falling back to `v<package.json version>-dev` locally. Displayed in the UI badge and GRBL `.nc` header.
-- **GitHub Pages Publishing:** `.github/workflows/deploy-pages.yml` deploys strictly on semantic version tags (`vMAJOR.MINOR.PATCH`) or manual dispatch, resolving `VITE_BASE` for repository subpath hosting (`/open-carve-forge/`).
+- **GitHub Pages Publishing:** `.github/workflows/deploy-pages.yml` deploys strictly on semantic version tags (`vMAJOR.MINOR.PATCH`) or manual dispatch, resolving `VITE_BASE` for repository subpath hosting (`/open-carve-forge/`), and builds the standalone VitePress user manual (`npm run docs:build` → `dist/docs/`, served at `/open-carve-forge/docs/`) directly from `docs/` without adding any bytes to the main React/Three.js bundle.
 
 ## Milestone Summary
 - **Milestones 1–3 (Complete):** Medial-axis V-carve & prismatic inlay solvers, `clipper2-ts` pocketing/rest/tabs, `G2`/`G3` arc fitting & helical entries, 16-bit PNG/TIFF & STL 3D relief carving, and GRBL post-processor customization.
