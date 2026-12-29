@@ -24,6 +24,16 @@ This document is the living architectural reference for **OpenCarveForge**, docu
   - `closed: true` (default) represents closed polygon loops; pockets, V-carving, and Invert/Raised Text use **EvenOdd** parity so nested islands and letter holes (`O`, `A`, `R`) are preserved.
   - `closed: false` represents open polylines (e.g., `.cxf` / Hershey single-line stick fonts) scored directly along their centerline without closing or wall inflation.
 
+## Rapid-Travel Ordering & `MutableCursor2D` Threading (`src/cam/optimize.ts`)
+To minimize non-cutting `G0` air-travel across disconnected letters, pockets, scanlines, and profile cutouts without compromising machining safety, all 2D/2.5D solvers (`clearing.ts`, `pocket.ts`, `vcarve.ts`, `inlay.ts`) share a pure-TypeScript nearest-neighbor optimization layer backed by **`MutableCursor2D`**:
+- **Shared Tool-Position Cursor (`{ x, y }` in stock-space `mm`):** Solvers seed a `MutableCursor2D` at the work origin `(offsetX, offsetY)` and pass the *same* mutable object through sequential stages (e.g., region ordering → concentric rings or X/Y serpentine scanlines → perimeter cleanup → medial-axis V-carve chains). Each optimizer updates `cursor.x` and `cursor.y` in place to the exact exit vertex of the last emitted path so the next stage chooses the nearest entry point rather than hopping back across the board.
+- **Deterministic Seeding & Non-Finite Guards:** When `cursor` is omitted—or if upstream geometry ever produces non-finite (`NaN`/`Infinity`) coordinates—each optimizer falls back cleanly to a geometry-derived seed (first chain's `start`, first non-empty loop's vertex `0`, or deepest nesting tier's first non-empty loop) and repairs the cursor to a finite exit coordinate instead of dropping toolpaths.
+- **Preserved CAM Invariants:**
+  - `orderOpenChainsNearestNeighbor()` allows bidirectional reversal (`allowReverse = true` default) for open strokes/scanlines, or preserves direction when `allowReverse = false`.
+  - `orderClosedLoopsNearestNeighbor()` + `rotateClosedLoop()` pick the closest entry vertex while strictly preserving polygon winding (climb vs. conventional milling direction is never flipped).
+  - `orderProfileLoopsInnerBeforeOuter()` groups closed profile loops by topological containment depth and threads the cursor from deepest interior holes (`depth > 0`) outward to enclosing perimeters (`depth === 0`), preventing parts from detaching before interior holes finish.
+  - `partitionPaths64IntoRegions()` groups each even-depth outer boundary with its immediate odd-depth islands so multi-pocket clearing finishes one pocket completely before hopping to the next nearest pocket.
+
 ## Web Worker Protocol & Buffer Contracts (`src/workers/cam.worker.ts`)
 All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock carving simulation, and GRBL G-code formatting execute off the main thread in an ES module Web Worker:
 - **Request Types (`WorkerRequest`):** `compute`, `import_svg`, `import_dxf`, `trace_bitmap`, `import_heightmap`, `load_font`, and `render_text`. Every request carries a monotonically increasing `requestId` so the UI ignores stale out-of-order responses.

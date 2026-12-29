@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { Path64 } from 'clipper2-ts';
 import { computeJob } from '../src/cam/engine';
 import {
   computeLateralRapidDistanceMm,
+  findNearestLoopVertexIndex,
+  MutableCursor2D,
   orderClosedLoopsNearestNeighbor,
   orderOpenChainsNearestNeighbor,
   orderProfileLoopsInnerBeforeOuter,
+  partitionPaths64IntoRegions,
   rotateClosedLoop,
 } from '../src/cam/optimize';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
@@ -266,5 +270,185 @@ describe('Rapid-Travel Optimization (src/cam/optimize.ts)', () => {
     const rapidDist = computeLateralRapidDistanceMm(result.segments);
     // Monotonic left-to-right hops across 10->140 mm (plus initial move from 0,0) stays under 130 mm
     expect(rapidDist).toBeLessThan(130);
+  });
+
+  it('mutates MutableCursor2D in place across chained stages and respects initial cursor position', () => {
+    const chains = [
+      { id: 'left', start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
+      { id: 'right', start: { x: 90, y: 0 }, end: { x: 100, y: 0 } },
+    ];
+    const loops = [
+      makeRect('near-origin', 0, 10, 10, 10),
+      makeRect('near-right', 90, 10, 10, 10),
+    ];
+
+    // Starting at X=100 picks 'right' reversed (100->90), then 'left' reversed (10->0) -> exit (0, 0)
+    const cursor: MutableCursor2D = { x: 100, y: 0 };
+    const orderedChains = orderOpenChainsNearestNeighbor(
+      chains,
+      (c) => ({ start: c.start, end: c.end }),
+      cursor,
+      true
+    );
+    expect(orderedChains.map((o) => ({ id: o.item.id, rev: o.reversed }))).toEqual([
+      { id: 'right', rev: true },
+      { id: 'left', rev: true },
+    ]);
+    expect(cursor).toEqual({ x: 0, y: 0 });
+
+    // Threading the SAME cursor into closed-loop ordering picks 'near-origin' first, then 'near-right'
+    const orderedLoops = orderClosedLoopsNearestNeighbor(loops, (c) => c.points, cursor, true);
+    expect(orderedLoops.map((o) => o.item.id)).toEqual(['near-origin', 'near-right']);
+    // Cursor now rests at the chosen entry vertex of 'near-right' (x=90, y=10 or y=20)
+    expect(cursor.x).toBe(90);
+    expect([10, 20]).toContain(cursor.y);
+  });
+
+  it('handles empty inputs, zero-length chains, sub-micron paths, and degenerate loops safely', () => {
+    const untouchedCursor: MutableCursor2D = { x: 42, y: 17 };
+    expect(
+      orderOpenChainsNearestNeighbor([], () => ({ start: { x: 0, y: 0 }, end: { x: 0, y: 0 } }), untouchedCursor)
+    ).toEqual([]);
+    expect(orderClosedLoopsNearestNeighbor([], () => [], untouchedCursor)).toEqual([]);
+    expect(orderProfileLoopsInnerBeforeOuter([], () => [], untouchedCursor)).toEqual([]);
+    expect(untouchedCursor).toEqual({ x: 42, y: 17 });
+
+    // Zero-length (start === end) and sub-micron (1e-6 mm) open chains
+    const microChains = [
+      { id: 'far-zero', start: { x: 50, y: 50 }, end: { x: 50, y: 50 } },
+      { id: 'tiny', start: { x: 1, y: 1 }, end: { x: 1 + 1e-6, y: 1 } },
+      { id: 'near-zero', start: { x: 0, y: 0 }, end: { x: 0, y: 0 } },
+    ];
+    const chainCursor: MutableCursor2D = { x: 0, y: 0 };
+    const orderedMicro = orderOpenChainsNearestNeighbor(
+      microChains,
+      (c) => ({ start: c.start, end: c.end }),
+      chainCursor,
+      true
+    );
+    expect(orderedMicro.map((o) => o.item.id)).toEqual(['near-zero', 'tiny', 'far-zero']);
+    expect(orderedMicro[0].reversed).toBe(false);
+    expect(chainCursor).toEqual({ x: 50, y: 50 });
+
+    // Degenerate 0-, 1-, and 2-vertex loops do not crash or corrupt cursor
+    const degenLoops = [
+      { id: 'empty', pts: [] as Point2D[] },
+      { id: 'single', pts: [{ x: 10, y: 10 }] },
+      { id: 'line', pts: [{ x: 20, y: 20 }, { x: 20 + 1e-6, y: 20 }] },
+    ];
+    const loopCursor: MutableCursor2D = { x: 0, y: 0 };
+    const orderedDegen = orderClosedLoopsNearestNeighbor(
+      degenLoops,
+      (l) => l.pts,
+      loopCursor,
+      true
+    );
+    expect(orderedDegen).toHaveLength(3);
+    expect(Number.isFinite(loopCursor.x) && Number.isFinite(loopCursor.y)).toBe(true);
+
+    const nestedDegen = orderProfileLoopsInnerBeforeOuter(degenLoops, (l) => l.pts);
+    expect(nestedDegen).toHaveLength(3);
+    expect(nestedDegen.every((entry) => entry.depth === 0)).toBe(true);
+
+    // Helper edge cases: empty/negative wraparound in rotateClosedLoop & findNearestLoopVertexIndex
+    expect(findNearestLoopVertexIndex([], { x: 5, y: 5 })).toBe(0);
+    expect(findNearestLoopVertexIndex([{ x: 0, y: 0 }, { x: 10, y: 0 }], { x: NaN, y: 0 })).toBe(0);
+    expect(rotateClosedLoop([], 3)).toEqual([]);
+    expect(rotateClosedLoop([10], 5)).toEqual([10]);
+    expect(rotateClosedLoop([10, 20, 30, 40], -1)).toEqual([40, 10, 20, 30]);
+    expect(rotateClosedLoop([10, 20, 30, 40], 6)).toEqual([30, 40, 10, 20]);
+  });
+
+  it('respects allowReverse=false and rotateEntryVertex=false flags', () => {
+    const chains = [
+      { id: 'a', start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
+      { id: 'b', start: { x: 30, y: 0 }, end: { x: 12, y: 0 } }, // end is closer to 10, start is farther
+    ];
+    const noRev = orderOpenChainsNearestNeighbor(
+      chains,
+      (c) => ({ start: c.start, end: c.end }),
+      { x: 0, y: 0 },
+      false
+    );
+    expect(noRev.every((o) => o.reversed === false)).toBe(true);
+
+    const rect = makeRect('box', 0, 0, 20, 20);
+    // Vertex 2 (20, 20) is closest to cursor (20, 20), yet rotateEntryVertex=false must keep entryIndex=0
+    const fixedEntry = orderClosedLoopsNearestNeighbor(
+      [rect],
+      (c) => c.points,
+      { x: 20, y: 20 },
+      false
+    );
+    expect(fixedEntry[0].entryIndex).toBe(0);
+  });
+
+  it('recovers safely from non-finite (NaN / Infinity) MutableCursor2D coordinates without dropping paths', () => {
+    const chains = [
+      { id: 'c0', start: { x: 5, y: 5 }, end: { x: 15, y: 5 } },
+      { id: 'c1', start: { x: 25, y: 5 }, end: { x: 35, y: 5 } },
+    ];
+    const badChainCursor: MutableCursor2D = { x: Number.NaN, y: Number.POSITIVE_INFINITY };
+    const orderedChains = orderOpenChainsNearestNeighbor(
+      chains,
+      (c) => ({ start: c.start, end: c.end }),
+      badChainCursor
+    );
+    expect(orderedChains.map((o) => o.item.id)).toEqual(['c0', 'c1']);
+    expect(badChainCursor).toEqual({ x: 35, y: 5 });
+
+    const loops = [makeRect('a', 0, 0, 10, 10), makeRect('b', 20, 0, 10, 10)];
+    const badLoopCursor: MutableCursor2D = { x: Number.NEGATIVE_INFINITY, y: Number.NaN };
+    const orderedLoops = orderClosedLoopsNearestNeighbor(loops, (l) => l.points, badLoopCursor);
+    expect(orderedLoops).toHaveLength(2);
+    expect(Number.isFinite(badLoopCursor.x) && Number.isFinite(badLoopCursor.y)).toBe(true);
+
+    const outer = makeRect('outer', 0, 0, 60, 60);
+    const inner = makeRect('inner', 20, 20, 20, 20);
+    const badNestedCursor: MutableCursor2D = { x: Number.NaN, y: 0 };
+    const orderedNested = orderProfileLoopsInnerBeforeOuter(
+      [outer, inner],
+      (l) => l.points,
+      badNestedCursor
+    );
+    expect(orderedNested.map((o) => o.item.id)).toEqual(['inner', 'outer']);
+    expect(Number.isFinite(badNestedCursor.x) && Number.isFinite(badNestedCursor.y)).toBe(true);
+  });
+
+  it('orders 3-tier nested contours deepest-first and partitions Paths64 regions with islands cleanly', () => {
+    const outer = makeRect('d0-outer', 0, 0, 100, 100);
+    const hole = makeRect('d1-hole', 15, 15, 70, 70);
+    const island = makeRect('d2-island', 35, 35, 30, 30);
+
+    const ordered = orderProfileLoopsInnerBeforeOuter([outer, hole, island], (c) => c.points);
+    expect(ordered.map((o) => ({ id: o.item.id, depth: o.depth }))).toEqual([
+      { id: 'd2-island', depth: 2 },
+      { id: 'd1-hole', depth: 1 },
+      { id: 'd0-outer', depth: 0 },
+    ]);
+
+    // Clipper2 Paths64 region partitioning: 2 disconnected pockets, one with an interior island,
+    // plus a degenerate 2-vertex path that should be filtered out cleanly
+    const mkPath64 = (x: number, y: number, w: number, h: number): Path64 => [
+      { x: x * 1000, y: y * 1000 },
+      { x: (x + w) * 1000, y: y * 1000 },
+      { x: (x + w) * 1000, y: (y + h) * 1000 },
+      { x: x * 1000, y: (y + h) * 1000 },
+    ];
+    const pocketAOuter = mkPath64(0, 0, 50, 50);
+    const pocketAIsland = mkPath64(15, 15, 20, 20);
+    const pocketBOuter = mkPath64(80, 0, 40, 40);
+    const degenerate: Path64 = [{ x: 0, y: 0 }, { x: 1000, y: 0 }];
+
+    const regions = partitionPaths64IntoRegions([
+      pocketAOuter,
+      pocketAIsland,
+      pocketBOuter,
+      degenerate,
+    ]);
+    expect(regions).toHaveLength(2);
+    const lengths = regions.map((r) => r.length).sort();
+    expect(lengths).toEqual([1, 2]);
+    expect(partitionPaths64IntoRegions([degenerate])).toEqual([]);
   });
 });
