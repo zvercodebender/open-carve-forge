@@ -62,6 +62,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **Searchable VitePress User Docs Site on GitHub Pages (`docs/.vitepress/`, `docs/index.md`, `docs/guides/parameters.md`, `src/utils/docsUrl.ts`)**
   - Builds a standalone dark-workshop VitePress static HTML manual with local full-text search from the single-source-of-truth `docs/` Markdown files directly into `dist/docs/` (`/open-carve-forge/docs/` on GitHub Pages, zero impact on the main React/Three.js app bundle).
   - Provides stable parameter anchors (`#safe-z`, `#work-origin`, `#stepover`, `#cleanup-direction`, `#glue-gap`, `#top-air-gap`, `#ramp-entry`, `#holding-tabs`), a context-aware top-bar **Docs** button, and the shared `getDocsUrl()` helper ready for inline `?` tooltips (`#16`).
+- [x] **Inline Parameter Tooltips & Visual Hints (`src/components/ParamTooltip.tsx`, `src/utils/paramTooltips.ts`)**
+  - Contextual hover/focus/click `?` popovers rendered via React Portal (`position: fixed` with viewport clamping so nothing clips inside the scrollable sidebar) featuring custom dark-workshop mini SVG diagrams, plain-English explanations, shop tips, and `"Learn more →"` deep links to `/docs/guides/parameters.html#*` for *Safe Z*, *Work Origin*, *Stepover %*, *Cleanup Direction*, *Glue Gap*, *Top Air Gap*, *Ramp / Helical Entry*, and *Holding Tabs*.
 
 ---
 
@@ -90,8 +92,6 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Add graduated top/left rulers (`mm`/`in`), live cursor `(X, Y)` coordinate readout relative to Work Origin, toggleable grid snapping & center/edge alignment guides while dragging, and an inline `X / Y / W / H / Angle` numeric transform bar.
 - [ ] **Upgraded G-Code Inspector (Full-File, Per-Tool Tabs & 3D Line Highlight)** ([#15](https://github.com/zvercodebender/open-carve-forge/issues/15))
   - Replace the 250-line preview cap with a virtualized full-file viewer, per-tool `.nc` tabs for multi-file jobs, quick-jump filters (`M0`, `M3`, `G0`), one-click Copy, and 3D toolpath highlighting for the clicked G-code line.
-- [ ] **Inline Parameter Tooltips & Visual Hints** ([#16](https://github.com/zvercodebender/open-carve-forge/issues/16))
-  - Add contextual `?` hover tooltips with concise plain-English explanations and mini diagrams for key CAM parameters (*Stepover %*, *Work Origin*, *Glue Gap*, *Top Air Gap*, *Cleanup Direction*, *Ramp Entry*).
 - [ ] **Built-In Example Projects / Quick-Start Picker** ([#17](https://github.com/zvercodebender/open-carve-forge/issues/17))
   - Provide one-click starter demos (*Prismatic Inlay*, *Raised-Text Plaque*, *Profile with Tabs*, *Single-Line CXF Engraving*, *3D Relief*) so first-time users can explore every mode immediately.
 - [ ] **Toast Notifications & Actionable Status Feedback** ([#18](https://github.com/zvercodebender/open-carve-forge/issues/18))
