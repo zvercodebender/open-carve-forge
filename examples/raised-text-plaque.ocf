@@ -1,0 +1,951 @@
+{
+  "format": "open-carve-forge-project",
+  "version": 1,
+  "name": "Raised-Text Workshop Plaque",
+  "savedAt": "2026-12-30T12:00:00.000Z",
+  "job": {
+    "stockWidthMm": 180,
+    "stockHeightMm": 80,
+    "stockThicknessMm": 19,
+    "safeZMm": 5,
+    "maxCutDepthMm": 3.5,
+    "origin": "center",
+    "tool": {
+      "id": "vbit-60",
+      "name": "60° V-Bit (0.1mm tip)",
+      "type": "vbit",
+      "diameterMm": 12.7,
+      "angleDeg": 60,
+      "tipDiameterMm": 0.1,
+      "stepdownMm": 2,
+      "stepoverRatio": 0.15,
+      "feedRateMmMin": 1200,
+      "plungeRateMmMin": 400,
+      "spindleRpm": 16000
+    },
+    "clearanceTool": {
+      "id": "endmill-6.35",
+      "name": "1/4\" (6.35mm) Upcut End Mill",
+      "type": "endmill",
+      "diameterMm": 6.35,
+      "stepdownMm": 2.5,
+      "stepoverRatio": 0.4,
+      "feedRateMmMin": 1800,
+      "plungeRateMmMin": 500,
+      "spindleRpm": 16000
+    },
+    "cleanupDirection": "linear_x",
+    "invertRaised": {
+      "enabled": true,
+      "frameShape": "rounded_box",
+      "marginMm": 8,
+      "cornerRadiusMm": 5
+    },
+    "mode": "vcarve",
+    "multiToolOutputMode": "separate",
+    "postProcessor": {
+      "preamble": "",
+      "postamble": "",
+      "spindleDwellSec": 0,
+      "coolantMode": "none",
+      "rapidRateXMmMin": 3000,
+      "rapidRateYMmMin": 3000,
+      "rapidRateZMmMin": 1000
+    },
+    "layers": [
+      {
+        "id": "layer-default",
+        "name": "Default",
+        "visible": true,
+        "locked": false,
+        "color": "#facc15"
+      }
+    ],
+    "contours": [
+      {
+        "id": "glyph-L0-G0-1",
+        "closed": true,
+        "layerId": "layer-default",
+        "points": [
+          {
+            "x": 40.516249999999985,
+            "y": 26.9675
+          },
+          {
+            "x": 40.906249999999986,
+            "y": 27.975
+          },
+          {
+            "x": 40.906249999999986,
+            "y": 38.9925
+          },
+          {
+            "x": 49.48624999999999,
+            "y": 38.9925
+          },
+          {
+            "x": 50.88374999999999,
+            "y": 39.935
+          },
+          {
+            "x": 50.49374999999999,
+            "y": 41.5925
+          },
+          {
+            "x": 49.48624999999999,
+            "y": 41.9825
+          },
+          {
+            "x": 40.906249999999986,
+            "y": 41.9825
+          },
+          {
+            "x": 40.906249999999986,
+            "y": 50.53
+          },
+          {
+            "x": 51.43624999999999,
+            "y": 50.53
+          },
+          {
+            "x": 52.83374999999999,
+            "y": 51.472500000000004
+          },
+          {
+            "x": 52.44374999999999,
+            "y": 53.13
+          },
+          {
+            "x": 51.43624999999999,
+            "y": 53.52
+          },
+          {
+            "x": 39.41124999999999,
+            "y": 53.52
+          },
+          {
+            "x": 38.01374999999999,
+            "y": 52.5775
+          },
+          {
+            "x": 37.91624999999999,
+            "y": 52.025000000000006
+          },
+          {
+            "x": 37.91624999999999,
+            "y": 27.975
+          },
+          {
+            "x": 38.858749999999986,
+            "y": 26.5775
+          }
+        ]
+      },
+      {
+        "id": "glyph-L0-G1-2",
+        "closed": true,
+        "layerId": "layer-default",
+        "points": [
+          {
+            "x": 72.48124999999999,
+            "y": 28.5275
+          },
+          {
+            "x": 73.29374999999999,
+            "y": 29.2425
+          },
+          {
+            "x": 76.05624999999999,
+            "y": 34.605000000000004
+          },
+          {
+            "x": 76.21875,
+            "y": 35.2875
+          },
+          {
+            "x": 76.21875,
+            "y": 44.712500000000006
+          },
+          {
+            "x": 76.05624999999999,
+            "y": 45.395
+          },
+          {
+            "x": 73.29374999999999,
+            "y": 50.75750000000001
+          },
+          {
+            "x": 72.48124999999999,
+            "y": 51.472500000000004
+          },
+          {
+            "x": 67.28124999999999,
+            "y": 53.4225
+          },
+          {
+            "x": 66.24125,
+            "y": 53.4225
+          },
+          {
+            "x": 61.04124999999999,
+            "y": 51.472500000000004
+          },
+          {
+            "x": 60.22874999999999,
+            "y": 50.75750000000001
+          },
+          {
+            "x": 57.46624999999999,
+            "y": 45.395
+          },
+          {
+            "x": 57.303749999999994,
+            "y": 44.712500000000006
+          },
+          {
+            "x": 57.303749999999994,
+            "y": 35.2875
+          },
+          {
+            "x": 57.46624999999999,
+            "y": 34.605000000000004
+          },
+          {
+            "x": 60.22874999999999,
+            "y": 29.2425
+          },
+          {
+            "x": 61.04124999999999,
+            "y": 28.5275
+          },
+          {
+            "x": 66.24125,
+            "y": 26.5775
+          },
+          {
+            "x": 67.28124999999999,
+            "y": 26.5775
+          }
+        ]
+      },
+      {
+        "id": "glyph-L0-G1-3",
+        "closed": true,
+        "layerId": "layer-default",
+        "points": [
+          {
+            "x": 62.63374999999999,
+            "y": 31.1275
+          },
+          {
+            "x": 60.29374999999999,
+            "y": 35.645
+          },
+          {
+            "x": 60.29374999999999,
+            "y": 44.355000000000004
+          },
+          {
+            "x": 62.63374999999999,
+            "y": 48.8725
+          },
+          {
+            "x": 66.76124999999999,
+            "y": 50.432500000000005
+          },
+          {
+            "x": 70.88874999999999,
+            "y": 48.8725
+          },
+          {
+            "x": 73.22874999999999,
+            "y": 44.355000000000004
+          },
+          {
+            "x": 73.22874999999999,
+            "y": 35.645
+          },
+          {
+            "x": 70.88874999999999,
+            "y": 31.1275
+          },
+          {
+            "x": 66.76124999999999,
+            "y": 29.567500000000003
+          }
+        ]
+      },
+      {
+        "id": "glyph-L0-G2-4",
+        "closed": true,
+        "layerId": "layer-default",
+        "points": [
+          {
+            "x": 98.62875,
+            "y": 27.585
+          },
+          {
+            "x": 98.53125,
+            "y": 28.657500000000002
+          },
+          {
+            "x": 93.10374999999999,
+            "y": 38.96
+          },
+          {
+            "x": 96.25625,
+            "y": 40.6175
+          },
+          {
+            "x": 97.00375,
+            "y": 41.462500000000006
+          },
+          {
+            "x": 98.30375,
+            "y": 45.3625
+          },
+          {
+            "x": 98.30375,
+            "y": 46.24
+          },
+          {
+            "x": 97.16624999999999,
+            "y": 50.3025
+          },
+          {
+            "x": 96.45124999999999,
+            "y": 51.212500000000006
+          },
+          {
+            "x": 92.55125,
+            "y": 53.325
+          },
+          {
+            "x": 91.83624999999999,
+            "y": 53.52
+          },
+          {
+            "x": 83.06125,
+            "y": 53.52
+          },
+          {
+            "x": 81.66375,
+            "y": 52.5775
+          },
+          {
+            "x": 81.56625,
+            "y": 52.025000000000006
+          },
+          {
+            "x": 81.56625,
+            "y": 27.975
+          },
+          {
+            "x": 82.50874999999999,
+            "y": 26.5775
+          },
+          {
+            "x": 84.16624999999999,
+            "y": 26.9675
+          },
+          {
+            "x": 84.55624999999999,
+            "y": 27.975
+          },
+          {
+            "x": 84.55624999999999,
+            "y": 38.505
+          },
+          {
+            "x": 89.95124999999999,
+            "y": 38.505
+          },
+          {
+            "x": 95.86625,
+            "y": 27.2925
+          },
+          {
+            "x": 97.36124999999998,
+            "y": 26.48
+          }
+        ]
+      },
+      {
+        "id": "glyph-L0-G2-5",
+        "closed": true,
+        "layerId": "layer-default",
+        "points": [
+          {
+            "x": 84.55624999999999,
+            "y": 50.53
+          },
+          {
+            "x": 91.47874999999999,
+            "y": 50.53
+          },
+          {
+            "x": 94.46875,
+            "y": 48.905
+          },
+          {
+            "x": 95.31375,
+            "y": 45.947500000000005
+          },
+          {
+            "x": 94.33875,
+            "y": 42.99
+          },
+          {
+            "x": 91.47874999999999,
+            "y": 41.495000000000005
+          },
+          {
+            "x": 84.55624999999999,
+            "y": 41.495000000000005
+          }
+        ]
+      },
+      {
+        "id": "glyph-L0-G3-6",
+        "closed": true,
+        "layerId": "layer-default",
+        "points": [
+          {
+            "x": 116.97625,
+            "y": 27.2925
+          },
+          {
+            "x": 117.91874999999999,
+            "y": 27.845000000000002
+          },
+          {
+            "x": 121.00625,
+            "y": 31.745
+          },
+          {
+            "x": 121.33125000000001,
+            "y": 32.6875
+          },
+          {
+            "x": 121.33125000000001,
+            "y": 39.5125
+          },
+          {
+            "x": 120.38875000000002,
+            "y": 40.910000000000004
+          },
+          {
+            "x": 119.83625,
+            "y": 41.0075
+          },
+          {
+            "x": 113.33625,
+            "y": 41.0075
+          },
+          {
+            "x": 111.93875,
+            "y": 40.065
+          },
+          {
+            "x": 112.32875000000001,
+            "y": 38.4075
+          },
+          {
+            "x": 113.33625,
+            "y": 38.0175
+          },
+          {
+            "x": 118.34125,
+            "y": 38.0175
+          },
+          {
+            "x": 118.34125,
+            "y": 33.2075
+          },
+          {
+            "x": 115.93625,
+            "y": 30.185000000000002
+          },
+          {
+            "x": 111.58125000000001,
+            "y": 29.567500000000003
+          },
+          {
+            "x": 108.13624999999999,
+            "y": 32.135000000000005
+          },
+          {
+            "x": 106.54374999999999,
+            "y": 36.7175
+          },
+          {
+            "x": 106.54374999999999,
+            "y": 43.2825
+          },
+          {
+            "x": 108.13624999999999,
+            "y": 47.865
+          },
+          {
+            "x": 111.61375000000001,
+            "y": 50.465
+          },
+          {
+            "x": 115.70875000000001,
+            "y": 49.94500000000001
+          },
+          {
+            "x": 118.56875,
+            "y": 46.792500000000004
+          },
+          {
+            "x": 120.19375,
+            "y": 46.4025
+          },
+          {
+            "x": 121.16874999999999,
+            "y": 47.8
+          },
+          {
+            "x": 120.77875,
+            "y": 48.807500000000005
+          },
+          {
+            "x": 117.52875,
+            "y": 52.38250000000001
+          },
+          {
+            "x": 116.61875,
+            "y": 52.870000000000005
+          },
+          {
+            "x": 111.41874999999999,
+            "y": 53.52
+          },
+          {
+            "x": 110.34625,
+            "y": 53.227500000000006
+          },
+          {
+            "x": 105.95875000000001,
+            "y": 49.977500000000006
+          },
+          {
+            "x": 105.40625,
+            "y": 49.2625
+          },
+          {
+            "x": 103.61875,
+            "y": 44.0625
+          },
+          {
+            "x": 103.55375000000001,
+            "y": 43.575
+          },
+          {
+            "x": 103.55375000000001,
+            "y": 36.425000000000004
+          },
+          {
+            "x": 103.61875,
+            "y": 35.9375
+          },
+          {
+            "x": 105.40625,
+            "y": 30.7375
+          },
+          {
+            "x": 105.95875000000001,
+            "y": 30.0225
+          },
+          {
+            "x": 110.34625,
+            "y": 26.7725
+          },
+          {
+            "x": 111.45124999999999,
+            "y": 26.48
+          }
+        ]
+      },
+      {
+        "id": "glyph-L0-G4-7",
+        "closed": true,
+        "layerId": "layer-default",
+        "points": [
+          {
+            "x": 142.08375,
+            "y": 27.422500000000003
+          },
+          {
+            "x": 141.69375,
+            "y": 29.080000000000002
+          },
+          {
+            "x": 140.68625,
+            "y": 29.470000000000002
+          },
+          {
+            "x": 129.83125,
+            "y": 29.470000000000002
+          },
+          {
+            "x": 129.83125,
+            "y": 38.9925
+          },
+          {
+            "x": 138.73625,
+            "y": 38.9925
+          },
+          {
+            "x": 140.13375,
+            "y": 39.935
+          },
+          {
+            "x": 139.74375,
+            "y": 41.5925
+          },
+          {
+            "x": 138.73625,
+            "y": 41.9825
+          },
+          {
+            "x": 129.83125,
+            "y": 41.9825
+          },
+          {
+            "x": 129.83125,
+            "y": 50.53
+          },
+          {
+            "x": 140.68625,
+            "y": 50.53
+          },
+          {
+            "x": 142.08375,
+            "y": 51.472500000000004
+          },
+          {
+            "x": 141.69375,
+            "y": 53.13
+          },
+          {
+            "x": 140.68625,
+            "y": 53.52
+          },
+          {
+            "x": 128.33625,
+            "y": 53.52
+          },
+          {
+            "x": 126.93875,
+            "y": 52.5775
+          },
+          {
+            "x": 126.84125,
+            "y": 52.025000000000006
+          },
+          {
+            "x": 126.84125,
+            "y": 27.975
+          },
+          {
+            "x": 127.78375,
+            "y": 26.5775
+          },
+          {
+            "x": 128.33625,
+            "y": 26.48
+          },
+          {
+            "x": 140.68625,
+            "y": 26.48
+          }
+        ]
+      }
+    ]
+  },
+  "tools": [
+    {
+      "id": "vbit-60",
+      "name": "60° V-Bit (0.1mm tip)",
+      "type": "vbit",
+      "diameterMm": 12.7,
+      "angleDeg": 60,
+      "tipDiameterMm": 0.1,
+      "stepdownMm": 2,
+      "stepoverRatio": 0.15,
+      "feedRateMmMin": 1200,
+      "plungeRateMmMin": 400,
+      "spindleRpm": 16000
+    },
+    {
+      "id": "vbit-30",
+      "name": "30° V-Bit (0.1mm tip)",
+      "type": "vbit",
+      "diameterMm": 6.35,
+      "angleDeg": 30,
+      "tipDiameterMm": 0.1,
+      "stepdownMm": 1.5,
+      "stepoverRatio": 0.12,
+      "feedRateMmMin": 1000,
+      "plungeRateMmMin": 350,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "endmill-6.35",
+      "name": "1/4\" (6.35mm) Upcut End Mill",
+      "type": "endmill",
+      "diameterMm": 6.35,
+      "stepdownMm": 2.5,
+      "stepoverRatio": 0.4,
+      "feedRateMmMin": 1800,
+      "plungeRateMmMin": 500,
+      "spindleRpm": 16000
+    },
+    {
+      "id": "endmill-1.5875",
+      "name": "1/16\" (1.59mm) Upcut End Mill",
+      "type": "endmill",
+      "diameterMm": 1.5875,
+      "stepdownMm": 1,
+      "stepoverRatio": 0.35,
+      "feedRateMmMin": 900,
+      "plungeRateMmMin": 300,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "tbn-0.5",
+      "name": "0.5mm Tapered Ball Nose",
+      "type": "tapered_ballnose",
+      "diameterMm": 6.35,
+      "angleDeg": 10,
+      "tipDiameterMm": 0.5,
+      "stepdownMm": 3,
+      "stepoverRatio": 0.1,
+      "feedRateMmMin": 2000,
+      "plungeRateMmMin": 600,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "surfacing-24",
+      "name": "24mm Spoilboard Surfacing Bit",
+      "type": "surfacing",
+      "diameterMm": 24,
+      "stepdownMm": 1,
+      "stepoverRatio": 0.65,
+      "feedRateMmMin": 2400,
+      "plungeRateMmMin": 400,
+      "spindleRpm": 14000
+    }
+  ],
+  "templates": [
+    {
+      "id": "pocket-vcarve-cutout",
+      "name": "Pocket + V-Carve + Cutout with Tabs",
+      "description": "1/4\" pocket clearing, 60° V-carve detail pass, and 1/4\" outer profile cutout with holding tabs.",
+      "steps": [
+        {
+          "id": "step-pocket",
+          "name": "1/4\" Pocket Clearing",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 3
+        },
+        {
+          "id": "step-vcarve",
+          "name": "60° V-Carve Detail",
+          "enabled": true,
+          "mode": "vcarve",
+          "tool": {
+            "id": "vbit-60",
+            "name": "60° V-Bit (0.1mm tip)",
+            "type": "vbit",
+            "diameterMm": 12.7,
+            "angleDeg": 60,
+            "tipDiameterMm": 0.1,
+            "stepdownMm": 2,
+            "stepoverRatio": 0.15,
+            "feedRateMmMin": 1200,
+            "plungeRateMmMin": 400,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4.5
+        },
+        {
+          "id": "step-profile",
+          "name": "1/4\" Profile Cutout (Tabs)",
+          "enabled": true,
+          "mode": "profile",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 6,
+          "profileTabs": {
+            "tabWidthMm": 8,
+            "tabHeightMm": 2,
+            "tabCount": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "rest-pocket-sign",
+      "name": "Rough + Rest Pocket + Cutout",
+      "description": "1/4\" roughing pocket, 1/16\" corner rest-machining pass, and 1/4\" profile cutout with tabs.",
+      "steps": [
+        {
+          "id": "step-rough-pocket",
+          "name": "1/4\" Roughing Pocket",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4
+        },
+        {
+          "id": "step-rest-pocket",
+          "name": "1/16\" Rest Corner Cleanup",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-1.5875",
+            "name": "1/16\" (1.59mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 1.5875,
+            "stepdownMm": 1,
+            "stepoverRatio": 0.35,
+            "feedRateMmMin": 900,
+            "plungeRateMmMin": 300,
+            "spindleRpm": 18000
+          },
+          "clearanceTool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4
+        },
+        {
+          "id": "step-cutout",
+          "name": "1/4\" Profile Cutout",
+          "enabled": true,
+          "mode": "profile",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 6,
+          "profileTabs": {
+            "tabWidthMm": 8,
+            "tabHeightMm": 2,
+            "tabCount": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "relief-rough-finish",
+      "name": "3D Relief (1/4\" Rough + 0.5mm TBN Finish)",
+      "description": "Z-level roughing with a 1/4\" upcut end mill followed by a 0.5 mm tapered ball-nose finishing raster.",
+      "steps": [
+        {
+          "id": "step-relief",
+          "name": "3D Relief Rough & Finish",
+          "enabled": true,
+          "mode": "relief",
+          "tool": {
+            "id": "tbn-0.5",
+            "name": "0.5mm Tapered Ball Nose",
+            "type": "tapered_ballnose",
+            "diameterMm": 6.35,
+            "angleDeg": 10,
+            "tipDiameterMm": 0.5,
+            "stepdownMm": 3,
+            "stepoverRatio": 0.1,
+            "feedRateMmMin": 2000,
+            "plungeRateMmMin": 600,
+            "spindleRpm": 18000
+          },
+          "maxCutDepthMm": 8,
+          "relief": {
+            "strategy": "raster_x",
+            "includeRoughing": true,
+            "roughingAllowanceMm": 0.5,
+            "roughingTool": {
+              "id": "endmill-6.35",
+              "name": "1/4\" (6.35mm) Upcut End Mill",
+              "type": "endmill",
+              "diameterMm": 6.35,
+              "stepdownMm": 2.5,
+              "stepoverRatio": 0.4,
+              "feedRateMmMin": 1800,
+              "plungeRateMmMin": 500,
+              "spindleRpm": 16000
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "activeTemplateId": null,
+  "displayUnit": "mm",
+  "textParams": {
+    "text": "FORGE",
+    "fontHeightMm": 26,
+    "lineSpacingRatio": 1.35,
+    "charSpacingMm": 2,
+    "align": "center",
+    "arcRadiusMm": 0,
+    "arcPlacement": "top",
+    "rotationDeg": 0,
+    "borderShape": "none",
+    "borderMarginMm": 6,
+    "curveToleranceMm": 0.05
+  },
+  "fontFamily": "OpenCarveForge Block",
+  "selectedContourIds": [
+    "glyph-L0-G0-1"
+  ]
+}

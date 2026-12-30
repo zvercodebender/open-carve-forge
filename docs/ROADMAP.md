@@ -72,6 +72,8 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Bottom-right non-blocking stacked toast notifications (max 4 visible, pause-on-hover/focus auto-dismiss, in-place progress updates by ID, semantic `sky`/`emerald`/`amber`/`rose` styling, and `role="status"` / `role="alert"` ARIA live regions) replacing buried inline status text, with next-step actions (`Inspect G-Code`, `Toolpath Settings` / `View 2D`, `3D Preview`, `Open Docs`, `Save .ocf`).
 - [x] **2D Canvas Rulers, Snap-to-Grid, Smart Guides & Numeric Transform Bar (`src/utils/canvasGuides.ts`, `src/components/Canvas2D.tsx`, `src/utils/theme.ts`)**
   - Graduated top/left rulers (`mm`/`in`) zeroed to the active Work Origin with live sliding cursor hairlines, configurable grid-snap pitch (`0.5/1/5/10 mm` or `1/16"–1/2"`), visual dashed center/edge smart alignment guides while dragging (stock, origin, and sibling contours; `Alt` to bypass), and Work-Origin-relative cursor readout & non-jumping `X/Y/W/H/Rot°` transform inputs.
+- [x] **Built-In Example Projects / Quick-Start Picker (`examples/*.ocf`, `src/utils/exampleProjects.ts`, `src/components/ExampleProjectsModal.tsx`)**
+  - 5 downloadable starter `.ocf` projects in top-level `examples/` (*Walnut Crest Prismatic Inlay*, *Raised-Text Workshop Plaque*, *Rounded Coaster with Holding Tabs*, *Single-Line Hershey Stick Nameplate*, *Sculpted 3D Relief Medallion*) paired with a zero-startup-cost lazy-loaded Quick-Start Picker modal (`Examples` / `Demos`) featuring SVG thumbnails, `Load Demo`, `Download .ocf`, VitePress `Guide` links, and non-blocking unsaved-work replacement confirmation.
 
 ---
 
@@ -96,5 +98,3 @@ This document tracks implemented capabilities on `main` alongside remaining road
   - Drop `.ocf`, `.svg`, `.dxf`, `.stl`, `.ttf`/`.otf`/`.cxf`, or `.png`/`.tif` files anywhere onto the workspace with a clear drop-zone overlay and automatic routing to the appropriate importer.
 - [ ] **Keyboard Shortcuts & Quick-Reference Cheat Sheet (`?`)** ([#13](https://github.com/zvercodebender/open-carve-forge/issues/13))
   - Support global shortcuts: `Cmd/Ctrl+S` (save `.ocf`), `Delete`/`Backspace` (remove selected contours), Arrow / `Shift+Arrow` nudging (`1 mm` / `0.1 mm`), `F` (fit stock to view), `1`/`2`/`3` (2D / Split / 3D views), `Esc` (deselect / close modals), and `?` for an interactive shortcut overlay.
-- [ ] **Built-In Example Projects / Quick-Start Picker** ([#17](https://github.com/zvercodebender/open-carve-forge/issues/17))
-  - Provide one-click starter demos (*Prismatic Inlay*, *Raised-Text Plaque*, *Profile with Tabs*, *Single-Line CXF Engraving*, *3D Relief*) so first-time users can explore every mode immediately.

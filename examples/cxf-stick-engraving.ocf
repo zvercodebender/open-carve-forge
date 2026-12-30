@@ -1,0 +1,1268 @@
+{
+  "format": "open-carve-forge-project",
+  "version": 1,
+  "name": "Single-Line Hershey Stick Nameplate",
+  "savedAt": "2026-12-30T12:00:00.000Z",
+  "job": {
+    "stockWidthMm": 120,
+    "stockHeightMm": 55,
+    "stockThicknessMm": 10,
+    "safeZMm": 5,
+    "maxCutDepthMm": 0.8,
+    "origin": "center",
+    "tool": {
+      "id": "vbit-30",
+      "name": "30° V-Bit (0.1mm tip)",
+      "type": "vbit",
+      "diameterMm": 6.35,
+      "angleDeg": 30,
+      "tipDiameterMm": 0.1,
+      "stepdownMm": 1.5,
+      "stepoverRatio": 0.12,
+      "feedRateMmMin": 1000,
+      "plungeRateMmMin": 350,
+      "spindleRpm": 18000
+    },
+    "mode": "vcarve",
+    "multiToolOutputMode": "combined",
+    "postProcessor": {
+      "preamble": "",
+      "postamble": "",
+      "spindleDwellSec": 0,
+      "coolantMode": "none",
+      "rapidRateXMmMin": 3000,
+      "rapidRateYMmMin": 3000,
+      "rapidRateZMmMin": 1000
+    },
+    "layers": [
+      {
+        "id": "layer-default",
+        "name": "Default",
+        "visible": true,
+        "locked": false,
+        "color": "#facc15"
+      }
+    ],
+    "contours": [
+      {
+        "id": "stick-L0-C0-1",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke W",
+        "points": [
+          {
+            "x": 13.197358201099,
+            "y": 42.2
+          },
+          {
+            "x": 15.597358201098999,
+            "y": 30.2
+          },
+          {
+            "x": 18.26402486776567,
+            "y": 38.2
+          },
+          {
+            "x": 20.930691534432334,
+            "y": 30.2
+          },
+          {
+            "x": 23.330691534432333,
+            "y": 42.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C1-2",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke O",
+        "points": [
+          {
+            "x": 36.5337109503117,
+            "y": 36.2
+          },
+          {
+            "x": 36.280858078248,
+            "y": 37.715264189621855
+          },
+          {
+            "x": 35.54969999416154,
+            "y": 39.06632599255178
+          },
+          {
+            "x": 34.419469021549695,
+            "y": 40.106776898558465
+          },
+          {
+            "x": 33.012643223635436,
+            "y": 40.72386790771687
+          },
+          {
+            "x": 31.481674004774156,
+            "y": 40.850727634031124
+          },
+          {
+            "x": 29.992465635264516,
+            "y": 40.473608857723605
+          },
+          {
+            "x": 28.706396949391582,
+            "y": 39.63337824980795
+          },
+          {
+            "x": 27.76283344468142,
+            "y": 38.42108783417301
+          },
+          {
+            "x": 27.26402486776567,
+            "y": 36.96810808797676
+          },
+          {
+            "x": 27.26402486776567,
+            "y": 35.43189191202324
+          },
+          {
+            "x": 27.76283344468142,
+            "y": 33.97891216582699
+          },
+          {
+            "x": 28.706396949391582,
+            "y": 32.76662175019205
+          },
+          {
+            "x": 29.992465635264516,
+            "y": 31.926391142276398
+          },
+          {
+            "x": 31.481674004774153,
+            "y": 31.549272365968875
+          },
+          {
+            "x": 33.012643223635436,
+            "y": 31.676132092283122
+          },
+          {
+            "x": 34.419469021549695,
+            "y": 32.293223101441534
+          },
+          {
+            "x": 35.54969999416154,
+            "y": 33.33367400744822
+          },
+          {
+            "x": 36.280858078248,
+            "y": 34.68473581037814
+          },
+          {
+            "x": 36.5337109503117,
+            "y": 36.199999999999996
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C2-3",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke R",
+        "points": [
+          {
+            "x": 40.46704428364504,
+            "y": 30.2
+          },
+          {
+            "x": 40.46704428364504,
+            "y": 42.2
+          },
+          {
+            "x": 45.1337109503117,
+            "y": 42.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C2-4",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke R",
+        "points": [
+          {
+            "x": 45.1337109503117,
+            "y": 36.2
+          },
+          {
+            "x": 46.281761247406976,
+            "y": 36.42836140246614
+          },
+          {
+            "x": 47.25503129387135,
+            "y": 37.07867965644036
+          },
+          {
+            "x": 47.90534954784557,
+            "y": 38.05194970290473
+          },
+          {
+            "x": 48.1337109503117,
+            "y": 39.2
+          },
+          {
+            "x": 47.90534954784557,
+            "y": 40.34805029709527
+          },
+          {
+            "x": 47.25503129387135,
+            "y": 41.32132034355964
+          },
+          {
+            "x": 46.281761247406976,
+            "y": 41.97163859753386
+          },
+          {
+            "x": 45.1337109503117,
+            "y": 42.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C2-5",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke R",
+        "points": [
+          {
+            "x": 45.1337109503117,
+            "y": 36.2
+          },
+          {
+            "x": 40.46704428364504,
+            "y": 36.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C2-6",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke R",
+        "points": [
+          {
+            "x": 44.7337109503117,
+            "y": 36.2
+          },
+          {
+            "x": 48.20037761697837,
+            "y": 30.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C3-7",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke K",
+        "points": [
+          {
+            "x": 52.1337109503117,
+            "y": 30.2
+          },
+          {
+            "x": 52.1337109503117,
+            "y": 42.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C3-8",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke K",
+        "points": [
+          {
+            "x": 60.1337109503117,
+            "y": 42.2
+          },
+          {
+            "x": 52.1337109503117,
+            "y": 34.86666666666667
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C3-9",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke K",
+        "points": [
+          {
+            "x": 54.800377616978366,
+            "y": 37.266666666666666
+          },
+          {
+            "x": 60.1337109503117,
+            "y": 30.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C4-10",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke S",
+        "points": [
+          {
+            "x": 69.88574452902438,
+            "y": 40.226060429977004
+          },
+          {
+            "x": 69.27044179263928,
+            "y": 41.23552823467139
+          },
+          {
+            "x": 68.31291170567232,
+            "y": 41.92889598606355
+          },
+          {
+            "x": 67.16185046716086,
+            "y": 42.198489627149556
+          },
+          {
+            "x": 65.99600800189106,
+            "y": 42.002443580795315
+          },
+          {
+            "x": 64.99642963222033,
+            "y": 41.37120211431521
+          },
+          {
+            "x": 64.31834129437046,
+            "y": 40.402791606219836
+          },
+          {
+            "x": 64.06704428364503,
+            "y": 39.24759789150442
+          },
+          {
+            "x": 64.28156286761845,
+            "y": 38.08501263301902
+          },
+          {
+            "x": 64.92858415253008,
+            "y": 37.09557533688103
+          },
+          {
+            "x": 65.90763128958727,
+            "y": 36.43293711768625
+          },
+          {
+            "x": 67.06666666666666,
+            "y": 36.2
+          },
+          {
+            "x": 68.22570204374605,
+            "y": 35.96706288231374
+          },
+          {
+            "x": 69.20474918080325,
+            "y": 35.304424663118965
+          },
+          {
+            "x": 69.85177046571488,
+            "y": 34.31498736698098
+          },
+          {
+            "x": 70.0662890496883,
+            "y": 33.15240210849557
+          },
+          {
+            "x": 69.81499203896287,
+            "y": 31.99720839378016
+          },
+          {
+            "x": 69.136903701113,
+            "y": 31.02879788568479
+          },
+          {
+            "x": 68.13732533144227,
+            "y": 30.39755641920468
+          },
+          {
+            "x": 66.97148286617247,
+            "y": 30.201510372850443
+          },
+          {
+            "x": 65.820421627661,
+            "y": 30.471104013936444
+          },
+          {
+            "x": 64.86289154069406,
+            "y": 31.164471765328603
+          },
+          {
+            "x": 64.24758880430895,
+            "y": 32.173939570022995
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C5-11",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke H",
+        "points": [
+          {
+            "x": 73.99962238302163,
+            "y": 30.2
+          },
+          {
+            "x": 73.99962238302163,
+            "y": 42.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C5-12",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke H",
+        "points": [
+          {
+            "x": 81.99962238302163,
+            "y": 30.2
+          },
+          {
+            "x": 81.99962238302163,
+            "y": 42.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C5-13",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke H",
+        "points": [
+          {
+            "x": 73.99962238302163,
+            "y": 36.2
+          },
+          {
+            "x": 81.99962238302163,
+            "y": 36.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C6-14",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke O",
+        "points": [
+          {
+            "x": 95.202641798901,
+            "y": 36.2
+          },
+          {
+            "x": 94.9497889268373,
+            "y": 37.715264189621855
+          },
+          {
+            "x": 94.21863084275083,
+            "y": 39.06632599255178
+          },
+          {
+            "x": 93.088399870139,
+            "y": 40.106776898558465
+          },
+          {
+            "x": 91.68157407222472,
+            "y": 40.72386790771687
+          },
+          {
+            "x": 90.15060485336346,
+            "y": 40.850727634031124
+          },
+          {
+            "x": 88.66139648385382,
+            "y": 40.473608857723605
+          },
+          {
+            "x": 87.37532779798087,
+            "y": 39.63337824980795
+          },
+          {
+            "x": 86.43176429327073,
+            "y": 38.42108783417301
+          },
+          {
+            "x": 85.93295571635497,
+            "y": 36.96810808797676
+          },
+          {
+            "x": 85.93295571635497,
+            "y": 35.43189191202324
+          },
+          {
+            "x": 86.4317642932707,
+            "y": 33.97891216582699
+          },
+          {
+            "x": 87.37532779798087,
+            "y": 32.76662175019205
+          },
+          {
+            "x": 88.66139648385382,
+            "y": 31.926391142276398
+          },
+          {
+            "x": 90.15060485336343,
+            "y": 31.549272365968875
+          },
+          {
+            "x": 91.68157407222472,
+            "y": 31.676132092283122
+          },
+          {
+            "x": 93.088399870139,
+            "y": 32.293223101441534
+          },
+          {
+            "x": 94.21863084275083,
+            "y": 33.33367400744822
+          },
+          {
+            "x": 94.9497889268373,
+            "y": 34.68473581037814
+          },
+          {
+            "x": 95.202641798901,
+            "y": 36.199999999999996
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C7-15",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke P",
+        "points": [
+          {
+            "x": 99.13597513223434,
+            "y": 30.2
+          },
+          {
+            "x": 99.13597513223434,
+            "y": 42.2
+          },
+          {
+            "x": 103.80264179890099,
+            "y": 42.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C7-16",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke P",
+        "points": [
+          {
+            "x": 103.80264179890099,
+            "y": 36.2
+          },
+          {
+            "x": 104.95069209599626,
+            "y": 36.42836140246614
+          },
+          {
+            "x": 105.92396214246065,
+            "y": 37.07867965644036
+          },
+          {
+            "x": 106.57428039643486,
+            "y": 38.05194970290473
+          },
+          {
+            "x": 106.80264179890099,
+            "y": 39.2
+          },
+          {
+            "x": 106.57428039643486,
+            "y": 40.34805029709527
+          },
+          {
+            "x": 105.92396214246065,
+            "y": 41.32132034355964
+          },
+          {
+            "x": 104.95069209599626,
+            "y": 41.97163859753386
+          },
+          {
+            "x": 103.80264179890099,
+            "y": 42.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L0-C7-17",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke P",
+        "points": [
+          {
+            "x": 103.80264179890099,
+            "y": 36.2
+          },
+          {
+            "x": 99.13597513223434,
+            "y": 36.2
+          }
+        ]
+      },
+      {
+        "id": "stick-L1-C0-18",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke C",
+        "points": [
+          {
+            "x": 40.13178354725672,
+            "y": 22.24145861810628
+          },
+          {
+            "x": 38.90598405264393,
+            "y": 23.53185449501047
+          },
+          {
+            "x": 37.355572770112055,
+            "y": 24.40588583033101
+          },
+          {
+            "x": 35.61697322739177,
+            "y": 24.78664500642153
+          },
+          {
+            "x": 33.84316798182196,
+            "y": 24.64062832616416
+          },
+          {
+            "x": 32.19023740500096,
+            "y": 23.980684064628008
+          },
+          {
+            "x": 30.80362588508848,
+            "y": 22.86488192581919
+          },
+          {
+            "x": 29.805343908766176,
+            "y": 21.39140338309305
+          },
+          {
+            "x": 29.28323213509931,
+            "y": 19.689902511532072
+          },
+          {
+            "x": 29.28323213509931,
+            "y": 17.910097488467933
+          },
+          {
+            "x": 29.805343908766172,
+            "y": 16.20859661690696
+          },
+          {
+            "x": 30.803625885088476,
+            "y": 14.735118074180814
+          },
+          {
+            "x": 32.19023740500096,
+            "y": 13.619315935371997
+          },
+          {
+            "x": 33.84316798182196,
+            "y": 12.959371673835847
+          },
+          {
+            "x": 35.61697322739177,
+            "y": 12.813354993578471
+          },
+          {
+            "x": 37.35557277011205,
+            "y": 13.194114169668989
+          },
+          {
+            "x": 38.90598405264392,
+            "y": 14.068145504989527
+          },
+          {
+            "x": 40.13178354725672,
+            "y": 15.35854138189372
+          }
+        ]
+      },
+      {
+        "id": "stick-L1-C1-19",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke N",
+        "points": [
+          {
+            "x": 44.065116880590054,
+            "y": 12.8
+          },
+          {
+            "x": 44.065116880590054,
+            "y": 24.8
+          },
+          {
+            "x": 52.065116880590054,
+            "y": 12.8
+          },
+          {
+            "x": 52.065116880590054,
+            "y": 24.8
+          }
+        ]
+      },
+      {
+        "id": "stick-L1-C2-20",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke C",
+        "points": [
+          {
+            "x": 66.8470016260808,
+            "y": 22.24145861810628
+          },
+          {
+            "x": 65.62120213146801,
+            "y": 23.53185449501047
+          },
+          {
+            "x": 64.07079084893613,
+            "y": 24.40588583033101
+          },
+          {
+            "x": 62.33219130621585,
+            "y": 24.78664500642153
+          },
+          {
+            "x": 60.55838606064604,
+            "y": 24.64062832616416
+          },
+          {
+            "x": 58.90545548382504,
+            "y": 23.980684064628008
+          },
+          {
+            "x": 57.51884396391256,
+            "y": 22.86488192581919
+          },
+          {
+            "x": 56.520561987590256,
+            "y": 21.39140338309305
+          },
+          {
+            "x": 55.99845021392339,
+            "y": 19.689902511532072
+          },
+          {
+            "x": 55.99845021392339,
+            "y": 17.910097488467933
+          },
+          {
+            "x": 56.52056198759025,
+            "y": 16.20859661690696
+          },
+          {
+            "x": 57.51884396391255,
+            "y": 14.735118074180814
+          },
+          {
+            "x": 58.90545548382504,
+            "y": 13.619315935371997
+          },
+          {
+            "x": 60.558386060646036,
+            "y": 12.959371673835847
+          },
+          {
+            "x": 62.33219130621584,
+            "y": 12.813354993578471
+          },
+          {
+            "x": 64.07079084893613,
+            "y": 13.194114169668989
+          },
+          {
+            "x": 65.621202131468,
+            "y": 14.068145504989527
+          },
+          {
+            "x": 66.8470016260808,
+            "y": 15.35854138189372
+          }
+        ]
+      },
+      {
+        "id": "stick-L1-C4-21",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke 0",
+        "points": [
+          {
+            "x": 82.25010119823403,
+            "y": 18.8
+          },
+          {
+            "x": 81.99799752134362,
+            "y": 20.14863555376537
+          },
+          {
+            "x": 81.27573448919117,
+            "y": 21.315130402947148
+          },
+          {
+            "x": 80.18085772646644,
+            "y": 22.141942954392235
+          },
+          {
+            "x": 78.86123640689702,
+            "y": 22.517407591501463
+          },
+          {
+            "x": 77.49509270196492,
+            "y": 22.390815734511857
+          },
+          {
+            "x": 76.26693188908482,
+            "y": 21.77926431517956
+          },
+          {
+            "x": 75.34262389151013,
+            "y": 20.7653467414088
+          },
+          {
+            "x": 74.8470016260808,
+            "y": 19.48599819984853
+          },
+          {
+            "x": 74.8470016260808,
+            "y": 18.11400180015147
+          },
+          {
+            "x": 75.34262389151013,
+            "y": 16.834653258591203
+          },
+          {
+            "x": 76.2669318890848,
+            "y": 15.820735684820441
+          },
+          {
+            "x": 77.49509270196492,
+            "y": 15.209184265488144
+          },
+          {
+            "x": 78.86123640689704,
+            "y": 15.082592408498538
+          },
+          {
+            "x": 80.18085772646643,
+            "y": 15.458057045607767
+          },
+          {
+            "x": 81.27573448919117,
+            "y": 16.28486959705285
+          },
+          {
+            "x": 81.99799752134362,
+            "y": 17.451364446234628
+          },
+          {
+            "x": 82.25010119823403,
+            "y": 18.799999999999997
+          }
+        ]
+      },
+      {
+        "id": "stick-L1-C4-22",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke 0",
+        "points": [
+          {
+            "x": 75.85010119823403,
+            "y": 15.466666666666667
+          },
+          {
+            "x": 81.18343453156737,
+            "y": 22.133333333333333
+          }
+        ]
+      },
+      {
+        "id": "stick-L1-C5-23",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke 1",
+        "points": [
+          {
+            "x": 86.18343453156736,
+            "y": 22.4
+          },
+          {
+            "x": 88.45010119823402,
+            "y": 24.8
+          },
+          {
+            "x": 88.45010119823402,
+            "y": 12.8
+          }
+        ]
+      },
+      {
+        "id": "stick-L1-C5-24",
+        "closed": false,
+        "layerId": "layer-default",
+        "name": "Stroke 1",
+        "points": [
+          {
+            "x": 86.18343453156736,
+            "y": 12.8
+          },
+          {
+            "x": 90.71676786490069,
+            "y": 12.8
+          }
+        ]
+      },
+      {
+        "id": "tag-border",
+        "name": "Chamfered Nameplate Border",
+        "layerId": "layer-default",
+        "closed": false,
+        "points": [
+          {
+            "x": 14,
+            "y": 7
+          },
+          {
+            "x": 106,
+            "y": 7
+          },
+          {
+            "x": 113,
+            "y": 14
+          },
+          {
+            "x": 113,
+            "y": 41
+          },
+          {
+            "x": 106,
+            "y": 48
+          },
+          {
+            "x": 14,
+            "y": 48
+          },
+          {
+            "x": 7,
+            "y": 41
+          },
+          {
+            "x": 7,
+            "y": 14
+          },
+          {
+            "x": 14,
+            "y": 7
+          }
+        ]
+      }
+    ]
+  },
+  "tools": [
+    {
+      "id": "vbit-60",
+      "name": "60° V-Bit (0.1mm tip)",
+      "type": "vbit",
+      "diameterMm": 12.7,
+      "angleDeg": 60,
+      "tipDiameterMm": 0.1,
+      "stepdownMm": 2,
+      "stepoverRatio": 0.15,
+      "feedRateMmMin": 1200,
+      "plungeRateMmMin": 400,
+      "spindleRpm": 16000
+    },
+    {
+      "id": "vbit-30",
+      "name": "30° V-Bit (0.1mm tip)",
+      "type": "vbit",
+      "diameterMm": 6.35,
+      "angleDeg": 30,
+      "tipDiameterMm": 0.1,
+      "stepdownMm": 1.5,
+      "stepoverRatio": 0.12,
+      "feedRateMmMin": 1000,
+      "plungeRateMmMin": 350,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "endmill-6.35",
+      "name": "1/4\" (6.35mm) Upcut End Mill",
+      "type": "endmill",
+      "diameterMm": 6.35,
+      "stepdownMm": 2.5,
+      "stepoverRatio": 0.4,
+      "feedRateMmMin": 1800,
+      "plungeRateMmMin": 500,
+      "spindleRpm": 16000
+    },
+    {
+      "id": "endmill-1.5875",
+      "name": "1/16\" (1.59mm) Upcut End Mill",
+      "type": "endmill",
+      "diameterMm": 1.5875,
+      "stepdownMm": 1,
+      "stepoverRatio": 0.35,
+      "feedRateMmMin": 900,
+      "plungeRateMmMin": 300,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "tbn-0.5",
+      "name": "0.5mm Tapered Ball Nose",
+      "type": "tapered_ballnose",
+      "diameterMm": 6.35,
+      "angleDeg": 10,
+      "tipDiameterMm": 0.5,
+      "stepdownMm": 3,
+      "stepoverRatio": 0.1,
+      "feedRateMmMin": 2000,
+      "plungeRateMmMin": 600,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "surfacing-24",
+      "name": "24mm Spoilboard Surfacing Bit",
+      "type": "surfacing",
+      "diameterMm": 24,
+      "stepdownMm": 1,
+      "stepoverRatio": 0.65,
+      "feedRateMmMin": 2400,
+      "plungeRateMmMin": 400,
+      "spindleRpm": 14000
+    }
+  ],
+  "templates": [
+    {
+      "id": "pocket-vcarve-cutout",
+      "name": "Pocket + V-Carve + Cutout with Tabs",
+      "description": "1/4\" pocket clearing, 60° V-carve detail pass, and 1/4\" outer profile cutout with holding tabs.",
+      "steps": [
+        {
+          "id": "step-pocket",
+          "name": "1/4\" Pocket Clearing",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 3
+        },
+        {
+          "id": "step-vcarve",
+          "name": "60° V-Carve Detail",
+          "enabled": true,
+          "mode": "vcarve",
+          "tool": {
+            "id": "vbit-60",
+            "name": "60° V-Bit (0.1mm tip)",
+            "type": "vbit",
+            "diameterMm": 12.7,
+            "angleDeg": 60,
+            "tipDiameterMm": 0.1,
+            "stepdownMm": 2,
+            "stepoverRatio": 0.15,
+            "feedRateMmMin": 1200,
+            "plungeRateMmMin": 400,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4.5
+        },
+        {
+          "id": "step-profile",
+          "name": "1/4\" Profile Cutout (Tabs)",
+          "enabled": true,
+          "mode": "profile",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 6,
+          "profileTabs": {
+            "tabWidthMm": 8,
+            "tabHeightMm": 2,
+            "tabCount": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "rest-pocket-sign",
+      "name": "Rough + Rest Pocket + Cutout",
+      "description": "1/4\" roughing pocket, 1/16\" corner rest-machining pass, and 1/4\" profile cutout with tabs.",
+      "steps": [
+        {
+          "id": "step-rough-pocket",
+          "name": "1/4\" Roughing Pocket",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4
+        },
+        {
+          "id": "step-rest-pocket",
+          "name": "1/16\" Rest Corner Cleanup",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-1.5875",
+            "name": "1/16\" (1.59mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 1.5875,
+            "stepdownMm": 1,
+            "stepoverRatio": 0.35,
+            "feedRateMmMin": 900,
+            "plungeRateMmMin": 300,
+            "spindleRpm": 18000
+          },
+          "clearanceTool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4
+        },
+        {
+          "id": "step-cutout",
+          "name": "1/4\" Profile Cutout",
+          "enabled": true,
+          "mode": "profile",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 6,
+          "profileTabs": {
+            "tabWidthMm": 8,
+            "tabHeightMm": 2,
+            "tabCount": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "relief-rough-finish",
+      "name": "3D Relief (1/4\" Rough + 0.5mm TBN Finish)",
+      "description": "Z-level roughing with a 1/4\" upcut end mill followed by a 0.5 mm tapered ball-nose finishing raster.",
+      "steps": [
+        {
+          "id": "step-relief",
+          "name": "3D Relief Rough & Finish",
+          "enabled": true,
+          "mode": "relief",
+          "tool": {
+            "id": "tbn-0.5",
+            "name": "0.5mm Tapered Ball Nose",
+            "type": "tapered_ballnose",
+            "diameterMm": 6.35,
+            "angleDeg": 10,
+            "tipDiameterMm": 0.5,
+            "stepdownMm": 3,
+            "stepoverRatio": 0.1,
+            "feedRateMmMin": 2000,
+            "plungeRateMmMin": 600,
+            "spindleRpm": 18000
+          },
+          "maxCutDepthMm": 8,
+          "relief": {
+            "strategy": "raster_x",
+            "includeRoughing": true,
+            "roughingAllowanceMm": 0.5,
+            "roughingTool": {
+              "id": "endmill-6.35",
+              "name": "1/4\" (6.35mm) Upcut End Mill",
+              "type": "endmill",
+              "diameterMm": 6.35,
+              "stepdownMm": 2.5,
+              "stepoverRatio": 0.4,
+              "feedRateMmMin": 1800,
+              "plungeRateMmMin": 500,
+              "spindleRpm": 16000
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "activeTemplateId": null,
+  "displayUnit": "mm",
+  "textParams": {
+    "text": "WORKSHOP\nCNC 01",
+    "fontHeightMm": 12,
+    "lineSpacingRatio": 1.45,
+    "charSpacingMm": 1,
+    "align": "center",
+    "arcRadiusMm": 0,
+    "arcPlacement": "top",
+    "rotationDeg": 0,
+    "borderShape": "none",
+    "borderMarginMm": 5,
+    "curveToleranceMm": 0.05
+  },
+  "fontFamily": "Hershey Simplex (Single-Line)",
+  "selectedContourIds": [
+    "tag-border"
+  ]
+}

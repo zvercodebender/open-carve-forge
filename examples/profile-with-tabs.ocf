@@ -1,0 +1,694 @@
+{
+  "format": "open-carve-forge-project",
+  "version": 1,
+  "name": "Rounded Coaster with Holding Tabs",
+  "savedAt": "2026-12-30T12:00:00.000Z",
+  "job": {
+    "stockWidthMm": 100,
+    "stockHeightMm": 100,
+    "stockThicknessMm": 12,
+    "safeZMm": 5,
+    "maxCutDepthMm": 12.2,
+    "origin": "center",
+    "tool": {
+      "id": "endmill-6.35",
+      "name": "1/4\" (6.35mm) Upcut End Mill",
+      "type": "endmill",
+      "diameterMm": 6.35,
+      "stepdownMm": 2.5,
+      "stepoverRatio": 0.4,
+      "feedRateMmMin": 1800,
+      "plungeRateMmMin": 500,
+      "spindleRpm": 16000
+    },
+    "mode": "profile",
+    "profileTabs": {
+      "tabWidthMm": 8,
+      "tabHeightMm": 2,
+      "tabCount": 4,
+      "manualTabs": [
+        {
+          "id": "tab-top",
+          "contourId": "coaster-outer",
+          "x": 50,
+          "y": 88,
+          "widthMm": 8,
+          "heightMm": 2
+        },
+        {
+          "id": "tab-bottom",
+          "contourId": "coaster-outer",
+          "x": 50,
+          "y": 12,
+          "widthMm": 8,
+          "heightMm": 2
+        },
+        {
+          "id": "tab-left",
+          "contourId": "coaster-outer",
+          "x": 12,
+          "y": 50,
+          "widthMm": 8,
+          "heightMm": 2
+        },
+        {
+          "id": "tab-right",
+          "contourId": "coaster-outer",
+          "x": 88,
+          "y": 50,
+          "widthMm": 8,
+          "heightMm": 2
+        }
+      ]
+    },
+    "arcFitting": {
+      "enabled": true,
+      "toleranceMm": 0.03
+    },
+    "helicalEntry": true,
+    "multiToolOutputMode": "combined",
+    "postProcessor": {
+      "preamble": "",
+      "postamble": "",
+      "spindleDwellSec": 0,
+      "coolantMode": "none",
+      "rapidRateXMmMin": 3000,
+      "rapidRateYMmMin": 3000,
+      "rapidRateZMmMin": 1000
+    },
+    "layers": [
+      {
+        "id": "layer-default",
+        "name": "Default",
+        "visible": true,
+        "locked": false,
+        "color": "#facc15"
+      }
+    ],
+    "contours": [
+      {
+        "id": "coaster-outer",
+        "name": "Coaster Perimeter",
+        "layerId": "layer-default",
+        "closed": true,
+        "points": [
+          {
+            "x": 88,
+            "y": 78
+          },
+          {
+            "x": 87.808,
+            "y": 79.951
+          },
+          {
+            "x": 87.239,
+            "y": 81.827
+          },
+          {
+            "x": 86.315,
+            "y": 83.556
+          },
+          {
+            "x": 85.071,
+            "y": 85.071
+          },
+          {
+            "x": 83.556,
+            "y": 86.315
+          },
+          {
+            "x": 81.827,
+            "y": 87.239
+          },
+          {
+            "x": 79.951,
+            "y": 87.808
+          },
+          {
+            "x": 78,
+            "y": 88
+          },
+          {
+            "x": 22,
+            "y": 88
+          },
+          {
+            "x": 20.049,
+            "y": 87.808
+          },
+          {
+            "x": 18.173,
+            "y": 87.239
+          },
+          {
+            "x": 16.444,
+            "y": 86.315
+          },
+          {
+            "x": 14.929,
+            "y": 85.071
+          },
+          {
+            "x": 13.685,
+            "y": 83.556
+          },
+          {
+            "x": 12.761,
+            "y": 81.827
+          },
+          {
+            "x": 12.192,
+            "y": 79.951
+          },
+          {
+            "x": 12,
+            "y": 78
+          },
+          {
+            "x": 12,
+            "y": 22
+          },
+          {
+            "x": 12.192,
+            "y": 20.049
+          },
+          {
+            "x": 12.761,
+            "y": 18.173
+          },
+          {
+            "x": 13.685,
+            "y": 16.444
+          },
+          {
+            "x": 14.929,
+            "y": 14.929
+          },
+          {
+            "x": 16.444,
+            "y": 13.685
+          },
+          {
+            "x": 18.173,
+            "y": 12.761
+          },
+          {
+            "x": 20.049,
+            "y": 12.192
+          },
+          {
+            "x": 22,
+            "y": 12
+          },
+          {
+            "x": 78,
+            "y": 12
+          },
+          {
+            "x": 79.951,
+            "y": 12.192
+          },
+          {
+            "x": 81.827,
+            "y": 12.761
+          },
+          {
+            "x": 83.556,
+            "y": 13.685
+          },
+          {
+            "x": 85.071,
+            "y": 14.929
+          },
+          {
+            "x": 86.315,
+            "y": 16.444
+          },
+          {
+            "x": 87.239,
+            "y": 18.173
+          },
+          {
+            "x": 87.808,
+            "y": 20.049
+          },
+          {
+            "x": 88,
+            "y": 22
+          }
+        ]
+      },
+      {
+        "id": "coaster-inner",
+        "name": "Center Cutout Ring",
+        "layerId": "layer-default",
+        "closed": true,
+        "points": [
+          {
+            "x": 66,
+            "y": 50
+          },
+          {
+            "x": 65.803,
+            "y": 52.503
+          },
+          {
+            "x": 65.217,
+            "y": 54.944
+          },
+          {
+            "x": 64.256,
+            "y": 57.264
+          },
+          {
+            "x": 62.944,
+            "y": 59.405
+          },
+          {
+            "x": 61.314,
+            "y": 61.314
+          },
+          {
+            "x": 59.405,
+            "y": 62.944
+          },
+          {
+            "x": 57.264,
+            "y": 64.256
+          },
+          {
+            "x": 54.944,
+            "y": 65.217
+          },
+          {
+            "x": 52.503,
+            "y": 65.803
+          },
+          {
+            "x": 50,
+            "y": 66
+          },
+          {
+            "x": 47.497,
+            "y": 65.803
+          },
+          {
+            "x": 45.056,
+            "y": 65.217
+          },
+          {
+            "x": 42.736,
+            "y": 64.256
+          },
+          {
+            "x": 40.595,
+            "y": 62.944
+          },
+          {
+            "x": 38.686,
+            "y": 61.314
+          },
+          {
+            "x": 37.056,
+            "y": 59.405
+          },
+          {
+            "x": 35.744,
+            "y": 57.264
+          },
+          {
+            "x": 34.783,
+            "y": 54.944
+          },
+          {
+            "x": 34.197,
+            "y": 52.503
+          },
+          {
+            "x": 34,
+            "y": 50
+          },
+          {
+            "x": 34.197,
+            "y": 47.497
+          },
+          {
+            "x": 34.783,
+            "y": 45.056
+          },
+          {
+            "x": 35.744,
+            "y": 42.736
+          },
+          {
+            "x": 37.056,
+            "y": 40.595
+          },
+          {
+            "x": 38.686,
+            "y": 38.686
+          },
+          {
+            "x": 40.595,
+            "y": 37.056
+          },
+          {
+            "x": 42.736,
+            "y": 35.744
+          },
+          {
+            "x": 45.056,
+            "y": 34.783
+          },
+          {
+            "x": 47.497,
+            "y": 34.197
+          },
+          {
+            "x": 50,
+            "y": 34
+          },
+          {
+            "x": 52.503,
+            "y": 34.197
+          },
+          {
+            "x": 54.944,
+            "y": 34.783
+          },
+          {
+            "x": 57.264,
+            "y": 35.744
+          },
+          {
+            "x": 59.405,
+            "y": 37.056
+          },
+          {
+            "x": 61.314,
+            "y": 38.686
+          },
+          {
+            "x": 62.944,
+            "y": 40.595
+          },
+          {
+            "x": 64.256,
+            "y": 42.736
+          },
+          {
+            "x": 65.217,
+            "y": 45.056
+          },
+          {
+            "x": 65.803,
+            "y": 47.497
+          }
+        ]
+      }
+    ]
+  },
+  "tools": [
+    {
+      "id": "vbit-60",
+      "name": "60° V-Bit (0.1mm tip)",
+      "type": "vbit",
+      "diameterMm": 12.7,
+      "angleDeg": 60,
+      "tipDiameterMm": 0.1,
+      "stepdownMm": 2,
+      "stepoverRatio": 0.15,
+      "feedRateMmMin": 1200,
+      "plungeRateMmMin": 400,
+      "spindleRpm": 16000
+    },
+    {
+      "id": "vbit-30",
+      "name": "30° V-Bit (0.1mm tip)",
+      "type": "vbit",
+      "diameterMm": 6.35,
+      "angleDeg": 30,
+      "tipDiameterMm": 0.1,
+      "stepdownMm": 1.5,
+      "stepoverRatio": 0.12,
+      "feedRateMmMin": 1000,
+      "plungeRateMmMin": 350,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "endmill-6.35",
+      "name": "1/4\" (6.35mm) Upcut End Mill",
+      "type": "endmill",
+      "diameterMm": 6.35,
+      "stepdownMm": 2.5,
+      "stepoverRatio": 0.4,
+      "feedRateMmMin": 1800,
+      "plungeRateMmMin": 500,
+      "spindleRpm": 16000
+    },
+    {
+      "id": "endmill-1.5875",
+      "name": "1/16\" (1.59mm) Upcut End Mill",
+      "type": "endmill",
+      "diameterMm": 1.5875,
+      "stepdownMm": 1,
+      "stepoverRatio": 0.35,
+      "feedRateMmMin": 900,
+      "plungeRateMmMin": 300,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "tbn-0.5",
+      "name": "0.5mm Tapered Ball Nose",
+      "type": "tapered_ballnose",
+      "diameterMm": 6.35,
+      "angleDeg": 10,
+      "tipDiameterMm": 0.5,
+      "stepdownMm": 3,
+      "stepoverRatio": 0.1,
+      "feedRateMmMin": 2000,
+      "plungeRateMmMin": 600,
+      "spindleRpm": 18000
+    },
+    {
+      "id": "surfacing-24",
+      "name": "24mm Spoilboard Surfacing Bit",
+      "type": "surfacing",
+      "diameterMm": 24,
+      "stepdownMm": 1,
+      "stepoverRatio": 0.65,
+      "feedRateMmMin": 2400,
+      "plungeRateMmMin": 400,
+      "spindleRpm": 14000
+    }
+  ],
+  "templates": [
+    {
+      "id": "pocket-vcarve-cutout",
+      "name": "Pocket + V-Carve + Cutout with Tabs",
+      "description": "1/4\" pocket clearing, 60° V-carve detail pass, and 1/4\" outer profile cutout with holding tabs.",
+      "steps": [
+        {
+          "id": "step-pocket",
+          "name": "1/4\" Pocket Clearing",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 3
+        },
+        {
+          "id": "step-vcarve",
+          "name": "60° V-Carve Detail",
+          "enabled": true,
+          "mode": "vcarve",
+          "tool": {
+            "id": "vbit-60",
+            "name": "60° V-Bit (0.1mm tip)",
+            "type": "vbit",
+            "diameterMm": 12.7,
+            "angleDeg": 60,
+            "tipDiameterMm": 0.1,
+            "stepdownMm": 2,
+            "stepoverRatio": 0.15,
+            "feedRateMmMin": 1200,
+            "plungeRateMmMin": 400,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4.5
+        },
+        {
+          "id": "step-profile",
+          "name": "1/4\" Profile Cutout (Tabs)",
+          "enabled": true,
+          "mode": "profile",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 6,
+          "profileTabs": {
+            "tabWidthMm": 8,
+            "tabHeightMm": 2,
+            "tabCount": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "rest-pocket-sign",
+      "name": "Rough + Rest Pocket + Cutout",
+      "description": "1/4\" roughing pocket, 1/16\" corner rest-machining pass, and 1/4\" profile cutout with tabs.",
+      "steps": [
+        {
+          "id": "step-rough-pocket",
+          "name": "1/4\" Roughing Pocket",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4
+        },
+        {
+          "id": "step-rest-pocket",
+          "name": "1/16\" Rest Corner Cleanup",
+          "enabled": true,
+          "mode": "pocket",
+          "tool": {
+            "id": "endmill-1.5875",
+            "name": "1/16\" (1.59mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 1.5875,
+            "stepdownMm": 1,
+            "stepoverRatio": 0.35,
+            "feedRateMmMin": 900,
+            "plungeRateMmMin": 300,
+            "spindleRpm": 18000
+          },
+          "clearanceTool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 4
+        },
+        {
+          "id": "step-cutout",
+          "name": "1/4\" Profile Cutout",
+          "enabled": true,
+          "mode": "profile",
+          "tool": {
+            "id": "endmill-6.35",
+            "name": "1/4\" (6.35mm) Upcut End Mill",
+            "type": "endmill",
+            "diameterMm": 6.35,
+            "stepdownMm": 2.5,
+            "stepoverRatio": 0.4,
+            "feedRateMmMin": 1800,
+            "plungeRateMmMin": 500,
+            "spindleRpm": 16000
+          },
+          "maxCutDepthMm": 6,
+          "profileTabs": {
+            "tabWidthMm": 8,
+            "tabHeightMm": 2,
+            "tabCount": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "relief-rough-finish",
+      "name": "3D Relief (1/4\" Rough + 0.5mm TBN Finish)",
+      "description": "Z-level roughing with a 1/4\" upcut end mill followed by a 0.5 mm tapered ball-nose finishing raster.",
+      "steps": [
+        {
+          "id": "step-relief",
+          "name": "3D Relief Rough & Finish",
+          "enabled": true,
+          "mode": "relief",
+          "tool": {
+            "id": "tbn-0.5",
+            "name": "0.5mm Tapered Ball Nose",
+            "type": "tapered_ballnose",
+            "diameterMm": 6.35,
+            "angleDeg": 10,
+            "tipDiameterMm": 0.5,
+            "stepdownMm": 3,
+            "stepoverRatio": 0.1,
+            "feedRateMmMin": 2000,
+            "plungeRateMmMin": 600,
+            "spindleRpm": 18000
+          },
+          "maxCutDepthMm": 8,
+          "relief": {
+            "strategy": "raster_x",
+            "includeRoughing": true,
+            "roughingAllowanceMm": 0.5,
+            "roughingTool": {
+              "id": "endmill-6.35",
+              "name": "1/4\" (6.35mm) Upcut End Mill",
+              "type": "endmill",
+              "diameterMm": 6.35,
+              "stepdownMm": 2.5,
+              "stepoverRatio": 0.4,
+              "feedRateMmMin": 1800,
+              "plungeRateMmMin": 500,
+              "spindleRpm": 16000
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "activeTemplateId": null,
+  "displayUnit": "mm",
+  "textParams": {
+    "text": "OPEN\nCARVE\nFORGE",
+    "fontHeightMm": 16,
+    "lineSpacingRatio": 1.35,
+    "charSpacingMm": 0.5,
+    "align": "center",
+    "arcRadiusMm": 0,
+    "arcPlacement": "top",
+    "rotationDeg": 0,
+    "borderShape": "none",
+    "borderMarginMm": 6,
+    "curveToleranceMm": 0.05
+  },
+  "fontFamily": "OpenCarveForge Block",
+  "selectedContourIds": [
+    "coaster-outer"
+  ]
+}

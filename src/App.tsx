@@ -67,6 +67,7 @@ import {
 import { BitmapTracePanel } from './components/BitmapTracePanel';
 import { Canvas2D } from './components/Canvas2D';
 import { CollapsibleSection } from './components/CollapsibleSection';
+import { ExampleProjectsModal } from './components/ExampleProjectsModal';
 import { GCodeInspectorPanel } from './components/GCodeInspectorPanel';
 import {
   HeightmapLoaderPanel,
@@ -92,6 +93,12 @@ import {
 } from './utils/fileDialog';
 import { displayToMm, feedUnitLabel, mmToDisplay, unitLabel } from './utils/units';
 import { getDocsUrl, MODE_DOCS_PATH } from './utils/docsUrl';
+import {
+  ExampleProjectMeta,
+  isProjectModifiedFromDefault,
+  loadExampleProjectRawJson,
+  loadExampleProjectSnapshot,
+} from './utils/exampleProjects';
 import { GCodeHighlightMove } from './utils/gcodeInspector';
 import {
   applyWorkshopTheme,
@@ -187,6 +194,7 @@ export function App() {
   const [showHeightmapLoader, setShowHeightmapLoader] = useState(false);
   const [lastHeightmapMeta, setLastHeightmapMeta] = useState<HeightmapMetadata | null>(null);
   const [showGcodeModal, setShowGcodeModal] = useState(false);
+  const [showExamplesModal, setShowExamplesModal] = useState(false);
   const [highlightedGcodeMove, setHighlightedGcodeMove] = useState<GCodeHighlightMove | null>(null);
   const [showInlayDiagramModal, setShowInlayDiagramModal] = useState(false);
   const [layoutPrefs, setLayoutPrefs] = useState(() => loadWorkspaceLayoutPrefs());
@@ -750,6 +758,59 @@ export function App() {
     pushToast({ severity: 'info', title: 'Started new project' });
   };
 
+  const handleLoadExampleProject = async (example: ExampleProjectMeta) => {
+    try {
+      const snapshot = await loadExampleProjectSnapshot(example.id);
+      loadProjectSnapshot(snapshot);
+      setHighlightedGcodeMove(null);
+      setLastHeightmapMeta(null);
+      setShowSaveToolForm(false);
+      setActiveView(example.defaultView);
+      const ok = await saveProjectToIndexedDb(useProjectStore.getState().getProjectSnapshot());
+      setAutosaveMeta(ok ? 'saved' : 'error', ok ? snapshot.savedAt : undefined);
+      pushToast({
+        severity: 'success',
+        title: `Loaded example: ${example.title}`,
+        description: `${example.modeLabel} · ${example.recommendedTools}`,
+        action: { label: 'Open Guide', href: getDocsUrl(example.docsPath) },
+      });
+    } catch (err) {
+      pushToast({
+        severity: 'error',
+        title:
+          err instanceof Error
+            ? `Failed to load example: ${err.message}`
+            : `Failed to load ${example.filename}`,
+      });
+    }
+  };
+
+  const handleDownloadExampleProject = async (example: ExampleProjectMeta) => {
+    try {
+      const rawJson = await loadExampleProjectRawJson(example.id);
+      const result = await saveTextFileWithDialog({
+        suggestedName: example.filename,
+        content: rawJson,
+        mimeType: 'application/json',
+        description: 'OpenCarveForge Example Project (.ocf)',
+        extensions: [PROJECT_FILE_EXTENSION],
+      });
+      if (result.status === 'cancelled') {
+        pushToast({ severity: 'info', title: 'Example download cancelled' });
+        return;
+      }
+      pushToast({ severity: 'success', title: `Downloaded ${result.filename}` });
+    } catch (err) {
+      pushToast({
+        severity: 'error',
+        title:
+          err instanceof Error
+            ? `Failed to download example: ${err.message}`
+            : `Failed to download ${example.filename}`,
+      });
+    }
+  };
+
   const handleSaveCustomTool = () => {
     const cleanName = customToolName.trim() || `${job.tool.name} Custom`;
     const newTool = {
@@ -1082,7 +1143,7 @@ export function App() {
                     : 'Local'}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-4 gap-1">
             <button
               type="button"
               onClick={() => void handleExportProject()}
@@ -1090,7 +1151,7 @@ export function App() {
               title="Save full project (.ocf) via native Save dialog including contours, heightmaps, custom tools, and settings"
             >
               <Save className="h-3 w-3 text-sky-400" />
-              Save .ocf
+              Save
             </button>
             <button
               type="button"
@@ -1099,7 +1160,16 @@ export function App() {
               title="Open a saved .ocf project file"
             >
               <FolderOpen className="h-3 w-3 text-amber-400" />
-              Open .ocf
+              Open
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowExamplesModal(true)}
+              className="flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-1.5 py-1 text-[11px] font-medium text-sky-300 transition"
+              title="Browse built-in starter example projects (.ocf)"
+            >
+              <Sparkles className="h-3 w-3 text-sky-400" />
+              Demos
             </button>
             <button
               type="button"
@@ -3057,6 +3127,16 @@ export function App() {
             </span>
             <button
               type="button"
+              onClick={() => setShowExamplesModal(true)}
+              title="Open Built-In Example Projects & Quick-Start Picker (.ocf)"
+              aria-label="Open example projects"
+              className="flex items-center gap-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:text-sky-300 transition shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+              <span>Examples</span>
+            </button>
+            <button
+              type="button"
               aria-pressed={workshopTheme === 'bright'}
               aria-label={
                 workshopTheme === 'bright'
@@ -3207,6 +3287,16 @@ export function App() {
           />
         )}
       </main>
+      {showExamplesModal && (
+        <ExampleProjectsModal
+          displayUnit={displayUnit}
+          hasUnsavedChanges={isProjectModifiedFromDefault({ projectName, job })}
+          onLoadExample={handleLoadExampleProject}
+          onDownloadExample={handleDownloadExampleProject}
+          onSaveCurrentProject={handleExportProject}
+          onClose={() => setShowExamplesModal(false)}
+        />
+      )}
       <ToastContainer />
     </div>
   );
