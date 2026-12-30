@@ -151,14 +151,34 @@ describe('TTF Text Engraving Engine (opentype.js)', () => {
       100,
       100
     );
-    expect(withBox.contours.some((c) => c.id === 'text-border-box')).toBe(true);
+    const boxBorder = withBox.contours.find((c) => c.id === 'text-border-box');
+    expect(boxBorder).toBeDefined();
+    expect(boxBorder!.closed).toBe(false);
+    expect(boxBorder!.points).toHaveLength(5);
+    expect(boxBorder!.points[0]).not.toBe(boxBorder!.points[4]);
+    expect(boxBorder!.points[4].x).toBeCloseTo(boxBorder!.points[0].x, 9);
+    expect(boxBorder!.points[4].y).toBeCloseTo(boxBorder!.points[0].y, 9);
 
     const withCircle = textToContours(
       { ...baseParams, text: 'HI', borderShape: 'circle', borderMarginMm: 5 },
       100,
       100
     );
-    expect(withCircle.contours.some((c) => c.id === 'text-border-circle')).toBe(true);
+    const circleBorder = withCircle.contours.find((c) => c.id === 'text-border-circle');
+    expect(circleBorder).toBeDefined();
+    expect(circleBorder!.closed).toBe(false);
+    expect(circleBorder!.points.length).toBeGreaterThan(32);
+    expect(circleBorder!.points[0]).not.toBe(
+      circleBorder!.points[circleBorder!.points.length - 1]
+    );
+    expect(circleBorder!.points[circleBorder!.points.length - 1].x).toBeCloseTo(
+      circleBorder!.points[0].x,
+      9
+    );
+    expect(circleBorder!.points[circleBorder!.points.length - 1].y).toBeCloseTo(
+      circleBorder!.points[0].y,
+      9
+    );
   });
 
   it('runs end-to-end Text -> V-Carve & Prismatic Inlay -> safe GRBL G-code', () => {
@@ -197,6 +217,87 @@ describe('TTF Text Engraving Engine (opentype.js)', () => {
       expect(res.gcode).toContain('M5 ; Spindle stop');
       expect(res.gcode.trim().endsWith('M2 ; Program end')).toBe(true);
     }
+  });
+
+  it('engraves Outline text borders as perimeter grooves without inverting letters or clearing the background gap', () => {
+    const vbit60 = DEFAULT_TOOLS.find((t) => t.id === 'vbit-60')!;
+    const noBorder = textToContours(
+      { ...baseParams, text: 'HI', fontHeightMm: 16, borderShape: 'none' },
+      100,
+      100
+    );
+    const withBox = textToContours(
+      { ...baseParams, text: 'HI', fontHeightMm: 16, borderShape: 'box', borderMarginMm: 8 },
+      100,
+      100
+    );
+
+    const letterBounds = contoursBounds(noBorder.contours);
+    const boxBorder = withBox.contours.find((c) => c.id === 'text-border-box')!;
+    const boxBounds = contoursBounds([boxBorder]);
+
+    const jobNoBorder: JobConfig = {
+      stockWidthMm: 100,
+      stockHeightMm: 100,
+      stockThicknessMm: 19,
+      safeZMm: 5.0,
+      maxCutDepthMm: 3.0,
+      origin: 'bottom_left',
+      tool: { ...vbit60, stepdownMm: 3.0 },
+      mode: 'vcarve',
+      contours: noBorder.contours,
+    };
+    const jobWithBox: JobConfig = {
+      ...jobNoBorder,
+      contours: withBox.contours,
+    };
+
+    const resNoBorder = computeJob(jobNoBorder);
+    const resWithBox = computeJob(jobWithBox);
+
+    // Every cutting segment added by the box border must lie strictly on the box perimeter,
+    // never inside the empty margin gap between the letters and the box (which would mean inversion/pocketing!)
+    const lateralCuts = resWithBox.segments.filter(
+      (s) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 0.1 && s.z2 < 0
+    );
+    const isOnBoxPerimeter = (x: number, y: number) =>
+      Math.abs(x - boxBounds.minX) < 0.05 ||
+      Math.abs(x - boxBounds.maxX) < 0.05 ||
+      Math.abs(y - boxBounds.minY) < 0.05 ||
+      Math.abs(y - boxBounds.maxY) < 0.05;
+    const isInsideLetterBox = (x: number, y: number) =>
+      x >= letterBounds.minX - 0.1 &&
+      x <= letterBounds.maxX + 0.1 &&
+      y >= letterBounds.minY - 0.1 &&
+      y <= letterBounds.maxY + 0.1;
+
+    let perimeterCount = 0;
+    for (const seg of lateralCuts) {
+      const mx = (seg.x1 + seg.x2) / 2;
+      const my = (seg.y1 + seg.y2) / 2;
+      if (isOnBoxPerimeter(mx, my)) {
+        perimeterCount += 1;
+      } else {
+        expect(isInsideLetterBox(mx, my)).toBe(true);
+      }
+    }
+    // Single pass along the 4 edges of the box perimeter
+    expect(perimeterCount).toBe(4);
+    // Adding an engraved box should only add ~4 perimeter cuts + 1 transition, not massive background clearing
+    expect(resWithBox.segments.length).toBeLessThan(resNoBorder.segments.length + 20);
+
+    // Prismatic Inlay solver should ignore the open text border rather than inverting the inlay cavity
+    const inlayNoBorder = computeJob({
+      ...jobNoBorder,
+      mode: 'inlay_female_pocket',
+      inlay: { inlayDepthMm: 3.0, glueGapMm: 0.4, topAirGapMm: 0.8, mirrorAxis: 'x', useMedialAxis: true },
+    });
+    const inlayWithBox = computeJob({
+      ...jobWithBox,
+      mode: 'inlay_female_pocket',
+      inlay: { inlayDepthMm: 3.0, glueGapMm: 0.4, topAirGapMm: 0.8, mirrorAxis: 'x', useMedialAxis: true },
+    });
+    expect(inlayWithBox.segments.length).toBe(inlayNoBorder.segments.length);
   });
 
   it('defaults projectStore textParams to "OPEN\\nCARVE\\nFORGE" and fits inside default 100x100mm stock', () => {

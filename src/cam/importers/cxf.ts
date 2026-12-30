@@ -297,17 +297,16 @@ function buildTextBorderContour(
 
   const pad = Math.max(0.5, marginMm);
   if (borderShape === 'box') {
+    const bl: Point2D = { x: minX - pad, y: minY - pad };
+    const br: Point2D = { x: maxX + pad, y: minY - pad };
+    const tr: Point2D = { x: maxX + pad, y: maxY + pad };
+    const tl: Point2D = { x: minX - pad, y: maxY + pad };
     return {
       id: 'text-border-box',
-      closed: true,
+      closed: false,
       layerId: 'layer-border',
       name: 'Text Border Box',
-      points: [
-        { x: minX - pad, y: minY - pad },
-        { x: maxX + pad, y: minY - pad },
-        { x: maxX + pad, y: maxY + pad },
-        { x: minX - pad, y: maxY + pad },
-      ],
+      points: [bl, br, tr, tl, { ...bl }],
     };
   }
 
@@ -322,8 +321,8 @@ function buildTextBorderContour(
   }
   const radius = maxDist + pad;
   const pts: Point2D[] = [];
-  for (let i = 0; i < CIRCLE_BORDER_SEGMENTS; i++) {
-    const a = (2 * Math.PI * i) / CIRCLE_BORDER_SEGMENTS;
+  for (let i = 0; i <= CIRCLE_BORDER_SEGMENTS; i++) {
+    const a = (2 * Math.PI * (i % CIRCLE_BORDER_SEGMENTS)) / CIRCLE_BORDER_SEGMENTS;
     pts.push({
       x: cx + Math.cos(a) * radius,
       y: cy + Math.sin(a) * radius,
@@ -331,7 +330,7 @@ function buildTextBorderContour(
   }
   return {
     id: 'text-border-circle',
-    closed: true,
+    closed: false,
     layerId: 'layer-border',
     name: 'Text Border Circle',
     points: pts,
@@ -342,12 +341,12 @@ function buildTextBorderContour(
  * Converts multi-line text using a parsed single-line `.cxf` / Hershey stick font into
  * CNC Cartesian (`+Y` up, `mm`) open centerline `Contour2D[]` strokes (`closed: false`),
  * supporting alignment, line/char spacing, circular arc layout, rotation, stock centering,
- * and optional closed bounding box/circle border.
+ * and optional engraved centerline box/circle border (`closed: false` closed-loop polyline).
  * @param font Parsed `CxfFont`.
- * @param params Text layout parameters (`fontHeightMm`, `align`, `arcRadiusMm`, etc. in `mm`).
+ * @param params Text layout parameters (`fontHeightMm`, `align`, `arcRadiusMm`, `borderShape`, etc. in `mm`).
  * @param stockWidthMm Stock width in millimeters (`mm`).
  * @param stockHeightMm Stock height in millimeters (`mm`).
- * @returns Open centerline contours (`closed: false`) plus optional closed border contour.
+ * @returns Open centerline contours (`closed: false`) plus optional open centerline-scored border contour (`closed: false`) on `layer-border`.
  */
 export function cxfFontToContours(
   font: CxfFont,

@@ -68,7 +68,7 @@ export interface TextEngravingParams {
   arcPlacement?: 'top' | 'bottom';
   /** Counter-clockwise rotation angle in degrees */
   rotationDeg?: number;
-  /** Optional bounding border frame around the text */
+  /** Optional engraved centerline border frame (`closed: false` loop) around the text */
   borderShape?: TextBorderShape;
   /** Margin (mm) between text and bounding border */
   borderMarginMm?: number;
