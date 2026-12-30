@@ -48,3 +48,36 @@
   border-radius: 8px;
   border: 1px solid var(--vp-c-border);
 }
+
+.vp-doc .ocf-mermaid {
+  margin: 1.25rem 0;
+  padding: 1rem;
+  border-radius: 8px;
+  border: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-alt);
+  overflow-x: auto;
+}
+
+.vp-doc .ocf-mermaid img {
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+  border: none;
+  border-radius: 0;
+}
+
+.vp-doc .ocf-mermaid img.ocf-mermaid-light {
+  display: block;
+}
+
+.vp-doc .ocf-mermaid img.ocf-mermaid-dark {
+  display: none;
+}
+
+.dark .vp-doc .ocf-mermaid img.ocf-mermaid-light {
+  display: none;
+}
+
+.dark .vp-doc .ocf-mermaid img.ocf-mermaid-dark {
+  display: block;
+}

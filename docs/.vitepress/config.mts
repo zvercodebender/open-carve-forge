@@ -1,3 +1,4 @@
+import mermaid from 'mermaid';
 import { defineConfig } from 'vitepress';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
@@ -26,6 +27,82 @@ function resolveDocsBase(): string {
 const docsBase = resolveDocsBase();
 const appRootLink = docsBase.replace(/docs\/$/, '') || '/';
 
+const MERMAID_DARK_CONFIG = {
+  startOnLoad: false,
+  securityLevel: 'strict' as const,
+  theme: 'dark' as const,
+  themeVariables: {
+    background: '#0f172a',
+    primaryColor: '#1e293b',
+    primaryTextColor: '#f1f5f9',
+    primaryBorderColor: '#38bdf8',
+    lineColor: '#94a3b8',
+    secondaryColor: '#0f172a',
+    tertiaryColor: '#020617',
+    clusterBkg: '#0f172a',
+    clusterBorder: '#334155',
+    edgeLabelBackground: '#0f172a',
+  },
+  flowchart: {
+    useMaxWidth: true,
+    htmlLabels: false,
+    curve: 'basis' as const,
+  },
+};
+
+const MERMAID_LIGHT_CONFIG = {
+  startOnLoad: false,
+  securityLevel: 'strict' as const,
+  theme: 'default' as const,
+  themeVariables: {
+    primaryColor: '#f0f9ff',
+    primaryTextColor: '#0f172a',
+    primaryBorderColor: '#0284c7',
+    lineColor: '#475569',
+    clusterBkg: '#f8fafc',
+    clusterBorder: '#cbd5e1',
+  },
+  flowchart: {
+    useMaxWidth: true,
+    htmlLabels: false,
+    curve: 'basis' as const,
+  },
+};
+
+// Preload Mermaid v13 themes & diagram engines once at VitePress build startup so
+// markdown-it's synchronous fence renderer can emit zero-JS static SVGs for both themes.
+for (const cfg of [MERMAID_DARK_CONFIG, MERMAID_LIGHT_CONFIG]) {
+  mermaid.initialize(cfg);
+  for (const sample of ['flowchart LR\nA-->B', 'sequenceDiagram\nA->>B: ok']) {
+    await mermaid.render(`ocf-warm-${cfg.theme}-${Math.random().toString(36).slice(2, 8)}`, sample);
+  }
+}
+
+let mermaidSeq = 0;
+
+function renderMermaidStaticHtml(source: string): string | null {
+  try {
+    const seq = ++mermaidSeq;
+    mermaid.initialize(MERMAID_DARK_CONFIG);
+    const darkSvg = mermaid.renderSync(source, { id: `ocf-mermaid-dark-${seq}` }).svg;
+    mermaid.initialize(MERMAID_LIGHT_CONFIG);
+    const lightSvg = mermaid.renderSync(source, { id: `ocf-mermaid-light-${seq}` }).svg;
+
+    const darkUri = `data:image/svg+xml;base64,${Buffer.from(darkSvg, 'utf8').toString('base64')}`;
+    const lightUri = `data:image/svg+xml;base64,${Buffer.from(lightSvg, 'utf8').toString('base64')}`;
+
+    return (
+      `<figure class="ocf-mermaid">\n` +
+      `  <img class="ocf-mermaid-dark" src="${darkUri}" alt="Architecture diagram" loading="lazy" />\n` +
+      `  <img class="ocf-mermaid-light" src="${lightUri}" alt="Architecture diagram" loading="lazy" />\n` +
+      `</figure>\n`
+    );
+  } catch (err) {
+    console.warn('[vitepress-mermaid] Failed to render Mermaid diagram at build time:', err);
+    return null;
+  }
+}
+
 export default defineConfig({
   title: 'OpenCarveForge Docs',
   description:
@@ -36,6 +113,22 @@ export default defineConfig({
   lastUpdated: true,
   cleanUrls: false,
   ignoreDeadLinks: [/^http:\/\/localhost/, /^\.\.\/src\//],
+  markdown: {
+    config(md) {
+      const defaultFence = md.renderer.rules.fence;
+      md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+        const token = tokens[idx];
+        const lang = token.info.trim().split(/\s+/)[0]?.toLowerCase();
+        if (lang === 'mermaid') {
+          const rendered = renderMermaidStaticHtml(token.content.trim());
+          if (rendered) return rendered;
+        }
+        return defaultFence
+          ? defaultFence(tokens, idx, options, env, self)
+          : self.renderToken(tokens, idx, options);
+      };
+    },
+  },
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${appRootLink}favicon.svg` }],
   ],
