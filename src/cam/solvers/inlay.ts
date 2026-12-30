@@ -284,6 +284,7 @@ function contoursToNormalizedPaths64(
   const rawPaths: Paths64 = [];
 
   for (const contour of contours) {
+    if (contour.closed === false) continue;
     if (contour.points.length < 3) continue;
     const path: Path64 = contour.points.map((pt) => {
       const x = mirrorAxis === 'x' ? stockWidthMm - pt.x : pt.x;

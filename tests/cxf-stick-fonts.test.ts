@@ -97,7 +97,7 @@ AR 3,2.25,2.25,90,-160
     expect((minX + maxX) / 2).toBeCloseTo(50, 3);
     expect((minY + maxY) / 2).toBeCloseTo(50, 3);
 
-    // Circular arc + box border produces open strokes plus 1 closed border contour
+    // Circular arc + box border produces open strokes plus 1 open closed-loop border contour
     const curvedWithBorder = cxfFontToContours(
       stick,
       {
@@ -112,11 +112,17 @@ AR 3,2.25,2.25,90,-160
       120,
       120
     );
-    const closedBorders = curvedWithBorder.filter((c) => c.closed);
-    const openStrokes = curvedWithBorder.filter((c) => !c.closed);
-    expect(closedBorders).toHaveLength(1);
-    expect(closedBorders[0].id).toBe('text-border-box');
-    expect(openStrokes.length).toBeGreaterThan(8);
+    const borders = curvedWithBorder.filter((c) => c.layerId === 'layer-border');
+    const letterStrokes = curvedWithBorder.filter((c) => c.layerId !== 'layer-border');
+    expect(borders).toHaveLength(1);
+    expect(borders[0].id).toBe('text-border-box');
+    expect(borders[0].closed).toBe(false);
+    expect(borders[0].points).toHaveLength(5);
+    expect(borders[0].points[0]).not.toBe(borders[0].points[4]);
+    expect(borders[0].points[4].x).toBeCloseTo(borders[0].points[0].x, 9);
+    expect(borders[0].points[4].y).toBeCloseTo(borders[0].points[0].y, 9);
+    expect(curvedWithBorder.every((c) => c.closed === false)).toBe(true);
+    expect(letterStrokes.length).toBeGreaterThan(8);
   });
 
   it('scores single-line .cxf strokes directly along centerlines without double walls in V-Carve mode', () => {
@@ -221,5 +227,79 @@ L 5,10,5,0
     }
     expect(result.gcode).toContain('G21');
     expect(result.gcode).toContain('M5');
+  });
+
+  it('scores Single-Line box and circle borders strictly along their perimeter without pocketing the interior in V-Carve mode', () => {
+    const stick = getBuiltinStickFont();
+    const simpleCxf = `
+# Name: Single Stroke I
+[I]
+L 0,0,0,10
+`;
+    const simpleFont = parseCxfFont(simpleCxf);
+
+    // 1. Box border around a single vertical stroke "I":
+    // Expect exactly 1 letter stroke + 4 box perimeter edges = 5 lateral segments per pass (zero interior pocketing!).
+    const boxContours = cxfFontToContours(
+      simpleFont,
+      { ...BASE_TEXT, text: 'I', fontHeightMm: 10, borderShape: 'box', borderMarginMm: 6 },
+      100,
+      100
+    );
+    const boxJob: JobConfig = {
+      stockWidthMm: 100,
+      stockHeightMm: 100,
+      stockThicknessMm: 19,
+      safeZMm: 5,
+      maxCutDepthMm: 1.5,
+      origin: 'bottom_left',
+      tool: { ...DEFAULT_TOOLS[0], stepdownMm: 2.0 },
+      mode: 'vcarve',
+      contours: boxContours,
+    };
+    const boxResult = computeJob(boxJob);
+    const boxLateral = boxResult.segments.filter(
+      (s) => s.type === MOVE_FEED && Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 0.1
+    );
+    // 1 vertical stroke for "I" + 4 perimeter sides of the box = exactly 5 feed segments
+    expect(boxLateral).toHaveLength(5);
+
+    // 2. Circle border around Hershey text: no closed polygons, every cut stays on centerline depth
+    const circleContours = cxfFontToContours(
+      stick,
+      { ...BASE_TEXT, text: 'OK', fontHeightMm: 12, borderShape: 'circle', borderMarginMm: 6 },
+      100,
+      100
+    );
+    const circleBorder = circleContours.find((c) => c.id === 'text-border-circle');
+    expect(circleBorder).toBeDefined();
+    expect(circleBorder!.closed).toBe(false);
+    expect(circleBorder!.points[0]).not.toBe(
+      circleBorder!.points[circleBorder!.points.length - 1]
+    );
+    expect(circleBorder!.points[circleBorder!.points.length - 1].x).toBeCloseTo(
+      circleBorder!.points[0].x,
+      9
+    );
+    expect(circleBorder!.points[circleBorder!.points.length - 1].y).toBeCloseTo(
+      circleBorder!.points[0].y,
+      9
+    );
+
+    const circleResult = computeJob({
+      ...boxJob,
+      contours: circleContours,
+    });
+    expect(circleResult.gcode).toContain('G21');
+    expect(circleResult.gcode).toContain('M5');
+    // Every cutting segment must stay at the centerline scoring depth (-1.5 mm), with zero flat-floor clearing rings
+    const circleCuts = circleResult.segments.filter(
+      (s) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 0.1 && s.z2 < 0
+    );
+    expect(circleCuts.length).toBeGreaterThan(5);
+    for (const seg of circleCuts) {
+      expect(seg.z1).toBeCloseTo(-1.5, 4);
+      expect(seg.z2).toBeCloseTo(-1.5, 4);
+    }
   });
 });

@@ -92,7 +92,7 @@ import {
   saveTextFileWithDialog,
 } from './utils/fileDialog';
 import { displayToMm, feedUnitLabel, mmToDisplay, unitLabel } from './utils/units';
-import { getDocsUrl, MODE_DOCS_PATH } from './utils/docsUrl';
+import { DOCS_ANCHORS, getDocsUrl } from './utils/docsUrl';
 import {
   ExampleProjectMeta,
   isProjectModifiedFromDefault,
@@ -1530,6 +1530,7 @@ export function App() {
                     onChange={(e) =>
                       setTextParams({ borderShape: e.target.value as TextBorderShape })
                     }
+                    title="Adds an engraved centerline border groove around the text without pocketing the interior or inverting letters"
                     className="mt-0.5 w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-xs text-slate-100"
                   >
                     <option value="none">None</option>
@@ -3170,7 +3171,7 @@ export function App() {
               )}
             </button>
             <a
-              href={getDocsUrl(MODE_DOCS_PATH[job.mode])}
+              href={getDocsUrl(DOCS_ANCHORS.home)}
               target="_blank"
               rel="noopener noreferrer"
               title="Open OpenCarveForge User Manual & CAM Parameter Reference"
