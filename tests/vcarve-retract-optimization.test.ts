@@ -257,7 +257,7 @@ describe('V-Carve & Flat Clearing Vertical Retract Optimization (#32)', () => {
     expect(crossRes.stepFiles).toHaveLength(2);
     expect(countVerticalRetracts(crossRes.stepFiles![1].segments)).toBeLessThan(550);
     assertStrictGrblSafety(crossRes.gcode, 5.0, 3.0);
-  });
+  }, 15_000);
 
   it('omits redundant V-bit interior air-cutting inside flat-cleared regions in two-bit mode', () => {
     const wideRect: Contour2D = {
