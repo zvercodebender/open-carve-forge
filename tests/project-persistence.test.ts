@@ -34,6 +34,11 @@ import {
 } from '../src/store/indexedDb';
 import { useProjectStore } from '../src/store/projectStore';
 import {
+  MAX_STL_TRIANGLES,
+  validateStlBufferBounds,
+} from '../src/components/StlHeightmapLoader';
+import {
+  sanitizeDownloadFilename,
   SaveFilePickerOptions,
   saveMultipleTextFilesWithDialog,
   saveTextFileWithDialog,
@@ -824,5 +829,79 @@ describe('Store Persistence, Custom Tool Library & GRBL Safety After Restore', (
         },
       })
     ).toThrow(/vertex count/i);
+  });
+
+  it('sanitizes download filenames against traversal, control chars, Windows reserved names, and collisions', async () => {
+    const trav = sanitizeDownloadFilename('../../etc/passwd.nc');
+    expect(trav).not.toContain('/');
+    expect(trav).not.toContain('\\');
+    expect(trav).not.toContain('..');
+    expect(trav.endsWith('.nc')).toBe(true);
+
+    const ctrl = sanitizeDownloadFilename('my\x00bad\nfile:name*?.ocf');
+    expect(ctrl).toBe('my-bad-file-name.ocf');
+
+    expect(sanitizeDownloadFilename('CON.nc')).toBe('file-CON.nc');
+    expect(sanitizeDownloadFilename('nul.ocf')).toBe('file-nul.ocf');
+    expect(sanitizeDownloadFilename('COM1.ocf-template.json')).toBe('file-COM1.ocf-template.json');
+
+    const longName = `${'a'.repeat(200)}.ocf-template.json`;
+    const shortened = sanitizeDownloadFilename(longName, 'fallback.ocf-template.json', 64);
+    expect(shortened.length).toBeLessThanOrEqual(64);
+    expect(shortened.endsWith('.ocf-template.json')).toBe(true);
+
+    expect(sanitizeDownloadFilename('   ...///   ', 'safe.nc')).toBe('safe.nc');
+
+    const writtenNames: string[] = [];
+    const origDirPicker = (globalThis as Record<string, unknown>).showDirectoryPicker;
+    (globalThis as Record<string, unknown>).showDirectoryPicker = async () => ({
+      name: 'out-dir',
+      getFileHandle: async (name: string) => {
+        writtenNames.push(name);
+        return {
+          name,
+          createWritable: async () => ({
+            write: async () => {},
+            close: async () => {},
+          }),
+        };
+      },
+    });
+    try {
+      const res = await saveMultipleTextFilesWithDialog({
+        files: [
+          { filename: 'cut.nc', content: 'G21\nM2\n' },
+          { filename: '../cut.nc', content: 'G21\nM2\n' },
+          { filename: 'CON.nc', content: 'G21\nM2\n' },
+        ],
+        mimeType: 'text/plain',
+        description: 'GRBL G-Code',
+        extensions: ['.nc'],
+      });
+      expect(res.status).toBe('saved');
+      expect(res.savedCount).toBe(3);
+      expect(writtenNames).toHaveLength(3);
+      expect(new Set(writtenNames).size).toBe(3);
+      for (const n of writtenNames) {
+        expect(n).not.toContain('/');
+        expect(n).not.toContain('..');
+      }
+      expect(writtenNames).toContain('file-CON.nc');
+    } finally {
+      (globalThis as Record<string, unknown>).showDirectoryPicker = origDirPicker;
+    }
+  });
+
+  it('validates STL buffer size and binary triangle count bounds before parsing', () => {
+    expect(() => validateStlBufferBounds(new ArrayBuffer(0))).toThrow(/empty/i);
+
+    const validStl = new ArrayBuffer(134);
+    new DataView(validStl).setUint32(80, 1, true);
+    expect(() => validateStlBufferBounds(validStl)).not.toThrow();
+
+    const oversizedMock = { byteLength: 120 * 1024 * 1024 } as ArrayBuffer;
+    expect(() => validateStlBufferBounds(oversizedMock)).toThrow(/exceeds maximum allowed size/i);
+
+    expect(MAX_STL_TRIANGLES).toBe(2_000_000);
   });
 });

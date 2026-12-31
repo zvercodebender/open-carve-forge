@@ -1,5 +1,11 @@
 import { Contour2D, Point2D } from '../types';
 
+/** Maximum allowed bitmap width or height (pixels) for Marching-Squares contour tracing. */
+export const MAX_BITMAP_TRACE_DIMENSION = 4096;
+
+/** Maximum allowed total pixel count (`width * height`) for Marching-Squares contour tracing. */
+export const MAX_BITMAP_TRACE_PIXELS = 4096 * 4096;
+
 export interface BitmapInput {
   width: number;
   height: number;
@@ -421,8 +427,47 @@ export function traceBitmapToContours(
   stockWidthMm = 100,
   stockHeightMm = 100
 ): Contour2D[] {
-  if (input.width < 2 || input.height < 2 || input.data.length === 0) {
+  if (
+    !Number.isInteger(input.width) ||
+    !Number.isInteger(input.height) ||
+    input.width < 2 ||
+    input.height < 2 ||
+    input.data.length === 0
+  ) {
     return [];
+  }
+  if (
+    input.width > MAX_BITMAP_TRACE_DIMENSION ||
+    input.height > MAX_BITMAP_TRACE_DIMENSION
+  ) {
+    throw new Error(
+      `Bitmap dimensions (${input.width}×${input.height}) exceed maximum allowed ${MAX_BITMAP_TRACE_DIMENSION}px per axis for tracing.`
+    );
+  }
+  const pixelCount = input.width * input.height;
+  if (pixelCount > MAX_BITMAP_TRACE_PIXELS) {
+    throw new Error(
+      `Bitmap pixel count (${pixelCount}) exceeds maximum allowed limit (${MAX_BITMAP_TRACE_PIXELS}).`
+    );
+  }
+  if (input.format === 'rgba' && input.data.length < pixelCount * 4) {
+    throw new Error(
+      `Invalid RGBA bitmap buffer length: expected at least ${pixelCount * 4} bytes, got ${input.data.length}.`
+    );
+  }
+  if (input.format === 'gray' && input.data.length < pixelCount) {
+    throw new Error(
+      `Invalid grayscale bitmap buffer length: expected at least ${pixelCount} bytes, got ${input.data.length}.`
+    );
+  }
+  if (
+    !input.format &&
+    input.data.length !== pixelCount &&
+    input.data.length < pixelCount * 4
+  ) {
+    throw new Error(
+      `Invalid bitmap buffer length (${input.data.length} bytes) for ${input.width}×${input.height} image.`
+    );
   }
 
   const cfg: BitmapTraceParams = {
