@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { computeJob } from '../src/cam/engine';
-import { fitContoursToStock, parseSvgToContours } from '../src/cam/importers/svg';
+import {
+  fitContoursToStock,
+  MAX_SVG_CONTOURS,
+  MAX_SVG_NESTING_DEPTH,
+  parseSvgToContours,
+} from '../src/cam/importers/svg';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
 import { computeInlayMetrics, solvePrismaticInlay } from '../src/cam/solvers/inlay';
 import { Contour2D, JobConfig, MOVE_ARC, MOVE_FEED, MOVE_RAPID, ToolpathSegment } from '../src/cam/types';
@@ -240,6 +245,36 @@ describe('Part A: Headless SVG Path & Contour Importer', () => {
     expect(Math.max(...xs)).toBeCloseTo(90, 4);
     expect(Math.min(...ys)).toBeCloseTo(30, 4);
     expect(Math.max(...ys)).toBeCloseTo(70, 4);
+  });
+
+  it('rejects deeply nested SVG groups, excessive contour counts, and ignores __proto__ attributes', () => {
+    // 1. Prototype-pollution attributes (mixed case & quoted/unquoted) are ignored cleanly without affecting Object.prototype
+    const protoSvg = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50" width="50mm" height="50mm" __proto__="polluted" CONSTRUCTOR="bad" Prototype='x'>
+        <rect id="safe" __proto__="x" x=5 y='5' width="20" height="10" />
+      </svg>
+    `;
+    const safeContours = parseSvgToContours(protoSvg);
+    expect(safeContours).toHaveLength(1);
+    expect(safeContours[0].id).toBe('safe');
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    // 2. Excessive <g> nesting depth throws actionable error referencing tag & limit
+    const depth = MAX_SVG_NESTING_DEPTH + 4;
+    const deepSvg =
+      `<svg viewBox="0 0 50 50" width="50mm" height="50mm">` +
+      '<g>'.repeat(depth) +
+      '<rect x="1" y="1" width="10" height="10" />' +
+      '</g>'.repeat(depth) +
+      '</svg>';
+    expect(() => parseSvgToContours(deepSvg)).toThrow(/nesting depth exceeds.*<g>.*flatten/i);
+
+    // 3. Excessive contour count throws actionable error referencing tag & guidance
+    const rectChunk = '<rect x="1" y="1" width="2" height="2" />';
+    const hugeSvg = `<svg viewBox="0 0 50 50" width="50mm" height="50mm">${rectChunk.repeat(
+      MAX_SVG_CONTOURS + 5
+    )}</svg>`;
+    expect(() => parseSvgToContours(hugeSvg)).toThrow(/contour count exceeds.*<rect>.*simplify/i);
   });
 });
 

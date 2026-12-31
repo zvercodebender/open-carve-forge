@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { getContourBounds } from '../src/cam/cad';
 import { computeJob } from '../src/cam/engine';
 import { traceBitmapToContours } from '../src/cam/importers/bitmap';
-import { parseDxf, parseDxfToContours } from '../src/cam/importers/dxf';
+import {
+  MAX_DXF_CONTOURS,
+  MAX_DXF_INSERT_ARRAY_AXIS,
+  parseDxf,
+  parseDxfToContours,
+} from '../src/cam/importers/dxf';
 import { fitContoursToStock } from '../src/cam/importers/svg';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
 import { JobConfig, Point2D } from '../src/cam/types';
@@ -250,6 +255,73 @@ describe('Pure TypeScript DXF Vector Importer', () => {
     const result = computeJob(job);
     expect(result.segments.length).toBeGreaterThan(0);
     assertGrblSafe(result.gcode, job.safeZMm, job.maxCutDepthMm);
+  });
+
+  it('guards against cyclic BLOCK/INSERT graphs, oversized INSERT arrays, and exponential block bombs', () => {
+    // 1. Cyclic blocks A -> B -> A must short-circuit cleanly while preserving valid sibling reuse
+    const cyclicDxf = [
+      '0', 'SECTION', '2', 'BLOCKS',
+      '0', 'BLOCK', '2', 'BLK_A', '10', '0', '20', '0',
+      '0', 'CIRCLE', '8', 'A', '10', '0', '20', '0', '40', '5',
+      '0', 'INSERT', '8', 'A', '2', 'BLK_B', '10', '10', '20', '0',
+      '0', 'ENDBLK',
+      '0', 'BLOCK', '2', 'BLK_B', '10', '0', '20', '0',
+      '0', 'CIRCLE', '8', 'B', '10', '0', '20', '0', '40', '3',
+      '0', 'INSERT', '8', 'B', '2', 'BLK_A', '10', '10', '20', '0',
+      '0', 'ENDBLK',
+      '0', 'ENDSEC',
+      '0', 'SECTION', '2', 'ENTITIES',
+      // Two sibling INSERTs of BLK_A -> each emits A + B = 4 circles total (cycle back to A skipped)
+      '0', 'INSERT', '8', '0', '2', 'BLK_A', '10', '0', '20', '0',
+      '0', 'INSERT', '8', '0', '2', 'BLK_A', '10', '50', '20', '0',
+      '0', 'ENDSEC', '0', 'EOF',
+    ].join('\n');
+    const cyclicContours = parseDxfToContours(cyclicDxf);
+    expect(cyclicContours).toHaveLength(4);
+
+    // 2. Oversized INSERT cols/rows array must throw cleanly
+    const hugeGridDxf = [
+      '0', 'SECTION', '2', 'BLOCKS',
+      '0', 'BLOCK', '2', 'DOT', '10', '0', '20', '0',
+      '0', 'CIRCLE', '8', '0', '10', '0', '20', '0', '40', '1',
+      '0', 'ENDBLK',
+      '0', 'ENDSEC',
+      '0', 'SECTION', '2', 'ENTITIES',
+      '0', 'INSERT', '8', '0', '2', 'DOT',
+      '10', '0', '20', '0',
+      '70', String(MAX_DXF_INSERT_ARRAY_AXIS + 10),
+      '71', '2',
+      '0', 'ENDSEC', '0', 'EOF',
+    ].join('\n');
+    expect(() => parseDxfToContours(hugeGridDxf)).toThrow(/INSERT "DOT" array.*explode/i);
+
+    // 3. Exponential nested block amplification bomb (16^4 = 65,536 squares > MAX_DXF_CONTOURS)
+    const bombLines: string[] = [
+      '0', 'SECTION', '2', 'BLOCKS',
+      '0', 'BLOCK', '2', 'LEAF', '10', '0', '20', '0',
+      '0', 'LWPOLYLINE', '8', '0', '70', '1',
+      '10', '0', '20', '0',
+      '10', '1', '20', '0',
+      '10', '1', '20', '1',
+      '10', '0', '20', '1',
+      '0', 'ENDBLK',
+    ];
+    const levels = ['L1', 'L2', 'L3', 'L4'];
+    let prev = 'LEAF';
+    for (const lvl of levels) {
+      bombLines.push('0', 'BLOCK', '2', lvl, '10', '0', '20', '0');
+      bombLines.push('0', 'INSERT', '8', '0', '2', prev, '10', '0', '20', '0', '70', '4', '71', '4');
+      bombLines.push('0', 'ENDBLK');
+      prev = lvl;
+    }
+    bombLines.push(
+      '0', 'ENDSEC',
+      '0', 'SECTION', '2', 'ENTITIES',
+      '0', 'INSERT', '8', '0', '2', 'L4', '10', '0', '20', '0',
+      '0', 'ENDSEC', '0', 'EOF'
+    );
+    expect(65536).toBeGreaterThan(MAX_DXF_CONTOURS);
+    expect(() => parseDxfToContours(bombLines.join('\n'))).toThrow(/contour count exceeds/i);
   });
 });
 

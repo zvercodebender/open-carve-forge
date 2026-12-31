@@ -5,6 +5,15 @@ const DEFAULT_DPI = 96;
 const PX_TO_MM = MM_PER_INCH / DEFAULT_DPI;
 const EPSILON = 1e-6;
 const MAX_SUBDIV_DEPTH = 16;
+/** Maximum allowed `<g>` / `<a>` / `<svg>` nesting depth during SVG import. */
+export const MAX_SVG_NESTING_DEPTH = 64;
+/** Maximum total contours permitted from a single SVG import before aborting. */
+export const MAX_SVG_CONTOURS = 20_000;
+/** Maximum total vertices permitted across all contours in a single SVG import. */
+export const MAX_SVG_TOTAL_VERTICES = 250_000;
+/** Maximum attributes parsed per SVG element before ignoring excess attributes. */
+export const MAX_SVG_ELEMENT_ATTRS = 128;
+const FORBIDDEN_ATTR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** 2D affine matrix [a, b, c, d, e, f] mapping (x, y) -> (a*x + c*y + e, b*x + d*y + f) */
 type Matrix2D = [number, number, number, number, number, number];
@@ -104,15 +113,76 @@ function parseUserCoord(raw: string | undefined, fallback = 0): number {
   }
 }
 
+function isAttrNameStart(ch: string): boolean {
+  const c = ch.charCodeAt(0);
+  return (
+    (c >= 65 && c <= 90) || // A-Z
+    (c >= 97 && c <= 122) || // a-z
+    c === 95 || // _
+    c === 58 // :
+  );
+}
+
+function isAttrNameChar(ch: string): boolean {
+  const c = ch.charCodeAt(0);
+  return (
+    isAttrNameStart(ch) ||
+    (c >= 48 && c <= 57) || // 0-9
+    c === 45 || // -
+    c === 46 // .
+  );
+}
+
+/**
+ * Linear-time pure-TS SVG attribute scanner (zero regex backtracking, null-prototype
+ * result map, case-insensitive prototype-pollution key filtering, and per-element cap).
+ */
 function parseAttributes(attrText: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  const attrRegex = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-  let match: RegExpExecArray | null;
-  while ((match = attrRegex.exec(attrText)) !== null) {
-    const key = match[1];
-    const value = match[2] ?? match[3] ?? match[4] ?? '';
+  const attrs: Record<string, string> = Object.create(null);
+  const len = attrText.length;
+  let i = 0;
+  let count = 0;
+
+  while (i < len && count < MAX_SVG_ELEMENT_ATTRS) {
+    // Skip whitespace and stray non-name characters
+    while (i < len && /\s/.test(attrText[i])) i++;
+    if (i >= len) break;
+    if (!isAttrNameStart(attrText[i])) {
+      i++;
+      continue;
+    }
+
+    const nameStart = i;
+    while (i < len && isAttrNameChar(attrText[i])) i++;
+    const key = attrText.slice(nameStart, i);
+
+    while (i < len && /\s/.test(attrText[i])) i++;
+    if (i >= len || attrText[i] !== '=') {
+      continue;
+    }
+    i++; // consume '='
+    while (i < len && /\s/.test(attrText[i])) i++;
+    if (i >= len) break;
+
+    let value = '';
+    const quote = attrText[i];
+    if (quote === '"' || quote === "'") {
+      i++;
+      const valStart = i;
+      while (i < len && attrText[i] !== quote) i++;
+      value = attrText.slice(valStart, i);
+      if (i < len) i++; // consume closing quote
+    } else {
+      const valStart = i;
+      while (i < len && !/[\s"'=<>`]/.test(attrText[i])) i++;
+      value = attrText.slice(valStart, i);
+    }
+
+    if (FORBIDDEN_ATTR_KEYS.has(key.toLowerCase())) continue;
     attrs[key] = value;
+    count++;
   }
+
   return attrs;
 }
 
@@ -975,6 +1045,7 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
   const layerStack: Array<string | undefined> = [undefined];
   const skipStack: string[] = [];
   let autoIdCounter = 0;
+  let totalVertices = 0;
 
   const tagRegex = /<(\/?)([a-zA-Z][\w:-]*)((?:\s+[^<>]*?)?)(\/?)>/g;
   let match: RegExpExecArray | null;
@@ -1002,6 +1073,11 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
 
     if (skipStack.length > 0) {
       if (!isSelfClosing && SKIP_CONTAINER_TAGS.has(tagName)) {
+        if (skipStack.length >= MAX_SVG_NESTING_DEPTH) {
+          throw new Error(
+            `SVG container nesting depth exceeds maximum allowed limit (${MAX_SVG_NESTING_DEPTH}) at <${tagName}> — simplify or flatten deeply nested containers before importing.`
+          );
+        }
         skipStack.push(tagName);
       }
       continue;
@@ -1026,6 +1102,11 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
 
     if (tagName === 'g' || tagName === 'a' || tagName === 'svg') {
       if (!isSelfClosing) {
+        if (transformStack.length >= MAX_SVG_NESTING_DEPTH) {
+          throw new Error(
+            `SVG group nesting depth exceeds maximum allowed limit (${MAX_SVG_NESTING_DEPTH}) at <${tagName}> — flatten nested groups in your vector editor before importing.`
+          );
+        }
         transformStack.push(combinedTransform);
         hiddenStack.push(isHidden);
         const parentLayer = layerStack[layerStack.length - 1];
@@ -1042,6 +1123,17 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
 
     const activeLayerId = layerStack[layerStack.length - 1];
     const pushContour = (c: Contour2D) => {
+      if (contours.length + 1 > MAX_SVG_CONTOURS) {
+        throw new Error(
+          `SVG contour count exceeds maximum allowed limit (${MAX_SVG_CONTOURS}) while parsing <${tagName}> — simplify or split the artwork into smaller files before importing.`
+        );
+      }
+      totalVertices += c.points.length;
+      if (totalVertices > MAX_SVG_TOTAL_VERTICES) {
+        throw new Error(
+          `SVG total vertex count (${totalVertices}) exceeds maximum allowed limit (${MAX_SVG_TOTAL_VERTICES}) while parsing <${tagName}> — simplify dense paths or raise curve tolerance before importing.`
+        );
+      }
       contours.push(activeLayerId ? { ...c, layerId: activeLayerId } : c);
     };
 
