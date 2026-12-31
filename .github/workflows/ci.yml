@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -20,6 +19,9 @@ jobs:
   verify:
     name: Typecheck, Test & Build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,7 +29,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -217,6 +219,11 @@ jobs:
 
       - name: Enforce CI status
         if: steps.typecheck.outcome != 'success' || steps.test.outcome != 'success' || steps.build.outcome != 'success' || steps.docs.outcome != 'success'
+        env:
+          OUTCOME_TYPECHECK: ${{ steps.typecheck.outcome }}
+          OUTCOME_TEST: ${{ steps.test.outcome }}
+          OUTCOME_BUILD: ${{ steps.build.outcome }}
+          OUTCOME_DOCS: ${{ steps.docs.outcome }}
         run: |
-          echo "One or more QA checks failed (typecheck=${{ steps.typecheck.outcome }}, test=${{ steps.test.outcome }}, build=${{ steps.build.outcome }}, docs=${{ steps.docs.outcome }})."
+          echo "One or more QA checks failed (typecheck=$OUTCOME_TYPECHECK, test=$OUTCOME_TEST, build=$OUTCOME_BUILD, docs=$OUTCOME_DOCS)."
           exit 1
