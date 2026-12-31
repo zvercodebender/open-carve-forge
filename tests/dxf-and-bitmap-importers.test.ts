@@ -498,7 +498,7 @@ describe('Pure TypeScript Bitmap / Image Contour Tracer', () => {
         data: new Uint8Array(64),
         format: 'gray',
       })
-    ).toThrow(/exceed maximum allowed/i);
+    ).toThrow(/width 4,097px.*exceed maximum allowed 4,096px per axis/i);
 
     expect(() =>
       traceBitmapToContours({
@@ -507,7 +507,7 @@ describe('Pure TypeScript Bitmap / Image Contour Tracer', () => {
         data: new Uint8Array(100),
         format: 'rgba',
       })
-    ).toThrow(/Invalid RGBA bitmap buffer length/i);
+    ).toThrow(/Invalid RGBA bitmap buffer length for 32×32 image: expected at least 4,096 bytes, got 100 bytes/i);
 
     expect(() =>
       traceBitmapToContours({
@@ -516,6 +516,14 @@ describe('Pure TypeScript Bitmap / Image Contour Tracer', () => {
         data: new Uint8Array(100),
         format: 'gray',
       })
-    ).toThrow(/Invalid grayscale bitmap buffer length/i);
+    ).toThrow(/Invalid grayscale bitmap buffer length for 32×32 image: expected at least 1,024 bytes, got 100 bytes/i);
+
+    expect(() =>
+      traceBitmapToContours({
+        width: 32,
+        height: 32,
+        data: new Uint8Array(100),
+      })
+    ).toThrow(/expected 1,024 bytes \(grayscale\) or 4,096 bytes \(RGBA\)/i);
   });
 });

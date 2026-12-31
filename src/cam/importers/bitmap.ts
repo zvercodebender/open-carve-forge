@@ -65,12 +65,13 @@ function buildPaddedBinaryMask(
 
   for (let y = 0; y < height; y++) {
     const dstRow = (y + 1) * pw + 1;
+    const srcRow = y * width;
     for (let x = 0; x < width; x++) {
       let lum: number;
       if (isGray) {
-        lum = data[y * width + x] ?? 255;
+        lum = data[srcRow + x] ?? 255;
       } else {
-        const off = (y * width + x) * 4;
+        const off = (srcRow + x) * 4;
         const r = data[off] ?? 255;
         const g = data[off + 1] ?? 255;
         const b = data[off + 2] ?? 255;
@@ -96,7 +97,9 @@ function despeckleMask(mask: Uint8Array, pw: number, ph: number, minAreaPx: numb
   const total = pw * ph;
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
-  const component = new Int32Array(total);
+  // Only components strictly smaller than minAreaPx are ever inverted, so cap
+  // the component scratch buffer at minAreaPx instead of allocating a full-image array.
+  const component = new Int32Array(Math.min(total, minAreaPx));
 
   for (let targetVal = 1; targetVal >= 0; targetVal--) {
     visited.fill(0);
@@ -116,7 +119,10 @@ function despeckleMask(mask: Uint8Array, pw: number, ph: number, minAreaPx: numb
 
         while (qHead < qTail) {
           const idx = queue[qHead++];
-          component[compLen++] = idx;
+          if (compLen < minAreaPx) {
+            component[compLen] = idx;
+          }
+          compLen++;
 
           const cx = idx % pw;
           const cy = (idx - cx) / pw;
@@ -436,28 +442,35 @@ export function traceBitmapToContours(
   ) {
     return [];
   }
+  const pixelCount = input.width * input.height;
   if (
     input.width > MAX_BITMAP_TRACE_DIMENSION ||
     input.height > MAX_BITMAP_TRACE_DIMENSION
   ) {
+    const exceededAxes: string[] = [];
+    if (input.width > MAX_BITMAP_TRACE_DIMENSION) {
+      exceededAxes.push(`width ${input.width.toLocaleString()}px`);
+    }
+    if (input.height > MAX_BITMAP_TRACE_DIMENSION) {
+      exceededAxes.push(`height ${input.height.toLocaleString()}px`);
+    }
     throw new Error(
-      `Bitmap dimensions (${input.width}×${input.height}) exceed maximum allowed ${MAX_BITMAP_TRACE_DIMENSION}px per axis for tracing.`
+      `Bitmap dimensions (${input.width}×${input.height}, ${pixelCount.toLocaleString()} pixels; ${exceededAxes.join(' and ')}) exceed maximum allowed ${MAX_BITMAP_TRACE_DIMENSION.toLocaleString()}px per axis — resize or downscale the image before tracing.`
     );
   }
-  const pixelCount = input.width * input.height;
   if (pixelCount > MAX_BITMAP_TRACE_PIXELS) {
     throw new Error(
-      `Bitmap pixel count (${pixelCount}) exceeds maximum allowed limit (${MAX_BITMAP_TRACE_PIXELS}).`
+      `Bitmap size (${input.width}×${input.height} = ${pixelCount.toLocaleString()} pixels) exceeds maximum allowed limit (${MAX_BITMAP_TRACE_PIXELS.toLocaleString()} pixels) — downscale the image before tracing.`
     );
   }
   if (input.format === 'rgba' && input.data.length < pixelCount * 4) {
     throw new Error(
-      `Invalid RGBA bitmap buffer length: expected at least ${pixelCount * 4} bytes, got ${input.data.length}.`
+      `Invalid RGBA bitmap buffer length for ${input.width}×${input.height} image: expected at least ${(pixelCount * 4).toLocaleString()} bytes, got ${input.data.length.toLocaleString()} bytes.`
     );
   }
   if (input.format === 'gray' && input.data.length < pixelCount) {
     throw new Error(
-      `Invalid grayscale bitmap buffer length: expected at least ${pixelCount} bytes, got ${input.data.length}.`
+      `Invalid grayscale bitmap buffer length for ${input.width}×${input.height} image: expected at least ${pixelCount.toLocaleString()} bytes, got ${input.data.length.toLocaleString()} bytes.`
     );
   }
   if (
@@ -466,7 +479,7 @@ export function traceBitmapToContours(
     input.data.length < pixelCount * 4
   ) {
     throw new Error(
-      `Invalid bitmap buffer length (${input.data.length} bytes) for ${input.width}×${input.height} image.`
+      `Invalid bitmap buffer length (${input.data.length.toLocaleString()} bytes) for ${input.width}×${input.height} image: expected ${pixelCount.toLocaleString()} bytes (grayscale) or ${(pixelCount * 4).toLocaleString()} bytes (RGBA).`
     );
   }
 

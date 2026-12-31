@@ -283,6 +283,7 @@ export function StlHeightmapLoader({
         id: 'import-stl',
         severity: 'error',
         title: err instanceof Error ? err.message : `Failed to load ${file.name}`,
+        description: file.name,
         action: { label: 'Open Docs', href: getDocsUrl('guides/relief.html') },
       });
     }
