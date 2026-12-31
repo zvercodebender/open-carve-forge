@@ -1,7 +1,16 @@
 import { Contour2D, Point2D } from '../types';
 
 const EPSILON = 1e-6;
-const MAX_INSERT_DEPTH = 16;
+/** Maximum nested `INSERT` block recursion depth allowed during DXF import. */
+export const MAX_DXF_INSERT_DEPTH = 16;
+/** Maximum `cols` or `rows` grid repeat count allowed on a single DXF `INSERT` entity. */
+export const MAX_DXF_INSERT_ARRAY_AXIS = 256;
+/** Maximum total grid instances (`cols * rows`) allowed on a single DXF `INSERT` entity. */
+export const MAX_DXF_INSERT_GRID_CELLS = 4096;
+/** Maximum total contours permitted from a single DXF import before aborting. */
+export const MAX_DXF_CONTOURS = 20_000;
+/** Maximum total vertices permitted across all contours in a single DXF import. */
+export const MAX_DXF_TOTAL_VERTICES = 250_000;
 const MAX_SPLINE_DEPTH = 14;
 
 /** 2D affine matrix [a, b, c, d, e, f] mapping (x, y) -> (a*x + c*y + e, b*x + d*y + f) */
@@ -728,15 +737,21 @@ function flattenSpline(
   return { points: finalizePoints(out, isClosed), closed: isClosed };
 }
 
+interface FlattenBudget {
+  n: number;
+  vertices: number;
+}
+
 function flattenEntitiesToContours(
   entities: DxfEntity[],
   blocks: Map<string, DxfBlock>,
   matrix: Matrix2D,
   inheritedLayer: string | undefined,
   curveTolMm: number,
-  counter: { n: number },
+  counter: FlattenBudget,
   out: Contour2D[],
-  depth = 0
+  depth = 0,
+  visitingBlocks: Set<string> = new Set()
 ): void {
   const maxScale = matrixMaxScale(matrix);
   const tolLocal = Math.max(1e-5, curveTolMm / maxScale);
@@ -746,9 +761,20 @@ function flattenEntitiesToContours(
       ent.layer === '0' && inheritedLayer ? inheritedLayer : ent.layer || '0';
 
     if (ent.type === 'INSERT') {
-      if (depth >= MAX_INSERT_DEPTH) continue;
+      if (depth >= MAX_DXF_INSERT_DEPTH) continue;
+      if (visitingBlocks.has(ent.blockName)) continue;
       const block = blocks.get(ent.blockName);
       if (!block) continue;
+
+      if (
+        ent.cols > MAX_DXF_INSERT_ARRAY_AXIS ||
+        ent.rows > MAX_DXF_INSERT_ARRAY_AXIS ||
+        ent.cols * ent.rows > MAX_DXF_INSERT_GRID_CELLS
+      ) {
+        throw new Error(
+          `DXF INSERT array (${ent.cols}×${ent.rows}) exceeds maximum allowed limit (${MAX_DXF_INSERT_ARRAY_AXIS}/axis, ${MAX_DXF_INSERT_GRID_CELLS} cells).`
+        );
+      }
 
       const rad = (ent.rotationDeg * Math.PI) / 180;
       const cos = Math.cos(rad);
@@ -756,33 +782,39 @@ function flattenEntitiesToContours(
       const sx = Math.abs(ent.scaleX) < 1e-9 ? 1 : ent.scaleX;
       const sy = Math.abs(ent.scaleY) < 1e-9 ? 1 : ent.scaleY;
 
-      for (let r = 0; r < ent.rows; r++) {
-        for (let c = 0; c < ent.cols; c++) {
-          const ox = ent.x + c * ent.colSpacing;
-          const oy = ent.y + r * ent.rowSpacing;
+      visitingBlocks.add(ent.blockName);
+      try {
+        for (let r = 0; r < ent.rows; r++) {
+          for (let c = 0; c < ent.cols; c++) {
+            const ox = ent.x + c * ent.colSpacing;
+            const oy = ent.y + r * ent.rowSpacing;
 
-          // T(ox, oy) * R(rad) * S(sx, sy) * T(-baseX, -baseY)
-          const tBase: Matrix2D = [1, 0, 0, 1, -block.baseX, -block.baseY];
-          const sMat: Matrix2D = [sx, 0, 0, sy, 0, 0];
-          const rMat: Matrix2D = [cos, sin, -sin, cos, 0, 0];
-          const tPos: Matrix2D = [1, 0, 0, 1, ox, oy];
-          const localMat = multiplyMatrix(
-            tPos,
-            multiplyMatrix(rMat, multiplyMatrix(sMat, tBase))
-          );
-          const nextMat = multiplyMatrix(matrix, localMat);
+            // T(ox, oy) * R(rad) * S(sx, sy) * T(-baseX, -baseY)
+            const tBase: Matrix2D = [1, 0, 0, 1, -block.baseX, -block.baseY];
+            const sMat: Matrix2D = [sx, 0, 0, sy, 0, 0];
+            const rMat: Matrix2D = [cos, sin, -sin, cos, 0, 0];
+            const tPos: Matrix2D = [1, 0, 0, 1, ox, oy];
+            const localMat = multiplyMatrix(
+              tPos,
+              multiplyMatrix(rMat, multiplyMatrix(sMat, tBase))
+            );
+            const nextMat = multiplyMatrix(matrix, localMat);
 
-          flattenEntitiesToContours(
-            block.entities,
-            blocks,
-            nextMat,
-            resolvedLayer,
-            curveTolMm,
-            counter,
-            out,
-            depth + 1
-          );
+            flattenEntitiesToContours(
+              block.entities,
+              blocks,
+              nextMat,
+              resolvedLayer,
+              curveTolMm,
+              counter,
+              out,
+              depth + 1,
+              visitingBlocks
+            );
+          }
         }
+      } finally {
+        visitingBlocks.delete(ent.blockName);
       }
       continue;
     }
@@ -874,6 +906,17 @@ function flattenEntitiesToContours(
       closed
     );
     if (mmPts.length >= (closed ? 3 : 2)) {
+      if (out.length + 1 > MAX_DXF_CONTOURS) {
+        throw new Error(
+          `DXF contour count exceeds maximum allowed limit (${MAX_DXF_CONTOURS}).`
+        );
+      }
+      counter.vertices += mmPts.length;
+      if (counter.vertices > MAX_DXF_TOTAL_VERTICES) {
+        throw new Error(
+          `DXF vertex count exceeds maximum allowed limit (${MAX_DXF_TOTAL_VERTICES}).`
+        );
+      }
       counter.n += 1;
       out.push({
         id: `dxf-${ent.type.toLowerCase()}-${counter.n}`,
@@ -1109,9 +1152,10 @@ export function parseDxf(dxfText: string, options: DxfImportOptions = {}): DxfPa
     rootMatrix,
     undefined,
     curveTolMm,
-    { n: 0 },
+    { n: 0, vertices: 0 },
     rawContours,
-    0
+    0,
+    new Set()
   );
 
   const contours = shouldStitch ? stitchOpenContours(rawContours, joinTolMm) : rawContours;

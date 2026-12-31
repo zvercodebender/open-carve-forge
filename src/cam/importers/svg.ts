@@ -5,6 +5,13 @@ const DEFAULT_DPI = 96;
 const PX_TO_MM = MM_PER_INCH / DEFAULT_DPI;
 const EPSILON = 1e-6;
 const MAX_SUBDIV_DEPTH = 16;
+/** Maximum allowed `<g>` / `<a>` / `<svg>` nesting depth during SVG import. */
+export const MAX_SVG_NESTING_DEPTH = 64;
+/** Maximum total contours permitted from a single SVG import before aborting. */
+export const MAX_SVG_CONTOURS = 20_000;
+/** Maximum total vertices permitted across all contours in a single SVG import. */
+export const MAX_SVG_TOTAL_VERTICES = 250_000;
+const FORBIDDEN_ATTR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** 2D affine matrix [a, b, c, d, e, f] mapping (x, y) -> (a*x + c*y + e, b*x + d*y + f) */
 type Matrix2D = [number, number, number, number, number, number];
@@ -105,11 +112,12 @@ function parseUserCoord(raw: string | undefined, fallback = 0): number {
 }
 
 function parseAttributes(attrText: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
+  const attrs: Record<string, string> = Object.create(null);
   const attrRegex = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
   let match: RegExpExecArray | null;
   while ((match = attrRegex.exec(attrText)) !== null) {
     const key = match[1];
+    if (FORBIDDEN_ATTR_KEYS.has(key)) continue;
     const value = match[2] ?? match[3] ?? match[4] ?? '';
     attrs[key] = value;
   }
@@ -975,6 +983,7 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
   const layerStack: Array<string | undefined> = [undefined];
   const skipStack: string[] = [];
   let autoIdCounter = 0;
+  let totalVertices = 0;
 
   const tagRegex = /<(\/?)([a-zA-Z][\w:-]*)((?:\s+[^<>]*?)?)(\/?)>/g;
   let match: RegExpExecArray | null;
@@ -1002,6 +1011,11 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
 
     if (skipStack.length > 0) {
       if (!isSelfClosing && SKIP_CONTAINER_TAGS.has(tagName)) {
+        if (skipStack.length >= MAX_SVG_NESTING_DEPTH) {
+          throw new Error(
+            `SVG container nesting depth exceeds maximum allowed limit (${MAX_SVG_NESTING_DEPTH}).`
+          );
+        }
         skipStack.push(tagName);
       }
       continue;
@@ -1026,6 +1040,11 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
 
     if (tagName === 'g' || tagName === 'a' || tagName === 'svg') {
       if (!isSelfClosing) {
+        if (transformStack.length >= MAX_SVG_NESTING_DEPTH) {
+          throw new Error(
+            `SVG group nesting depth exceeds maximum allowed limit (${MAX_SVG_NESTING_DEPTH}).`
+          );
+        }
         transformStack.push(combinedTransform);
         hiddenStack.push(isHidden);
         const parentLayer = layerStack[layerStack.length - 1];
@@ -1042,6 +1061,17 @@ export function parseSvgToContours(svgText: string, curveToleranceMm = 0.05): Co
 
     const activeLayerId = layerStack[layerStack.length - 1];
     const pushContour = (c: Contour2D) => {
+      if (contours.length + 1 > MAX_SVG_CONTOURS) {
+        throw new Error(
+          `SVG contour count exceeds maximum allowed limit (${MAX_SVG_CONTOURS}).`
+        );
+      }
+      totalVertices += c.points.length;
+      if (totalVertices > MAX_SVG_TOTAL_VERTICES) {
+        throw new Error(
+          `SVG total vertex count exceeds maximum allowed limit (${MAX_SVG_TOTAL_VERTICES}).`
+        );
+      }
       contours.push(activeLayerId ? { ...c, layerId: activeLayerId } : c);
     };
 
