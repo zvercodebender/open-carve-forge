@@ -7,6 +7,9 @@ import {
   decodeFloat32ArrayBase64,
   encodeBytesBase64,
   encodeFloat32ArrayBase64,
+  MAX_PROJECT_CONTOURS,
+  MAX_PROJECT_HEIGHTMAP_DIMENSION,
+  MAX_PROJECT_TOTAL_VERTICES,
   parseProjectFromJson,
   parseProjectFromObject,
   PROJECT_FILE_EXTENSION,
@@ -683,5 +686,143 @@ describe('Store Persistence, Custom Tool Library & GRBL Safety After Restore', (
     expect(await saveProjectToIndexedDb(buildRichSnapshot())).toBe(false);
     expect(await loadProjectFromIndexedDb()).toBeNull();
     await expect(clearProjectFromIndexedDb()).resolves.toBeUndefined();
+  });
+
+  it('sanitizes poisoned .ocf templates/layers and rejects oversized heightmap/contour payloads', () => {
+    const validObj = serializeProjectToObject(buildRichSnapshot());
+
+    // 1. Poisoned embedded templates & layers + prototype-pollution keys
+    const poisonedJson = JSON.stringify({
+      ...validObj,
+      templates: [
+        // Invalid step mode -> dropped by strict sanitizeTemplate
+        {
+          id: 'bad-tpl',
+          name: 'Poisoned',
+          steps: [{ id: 's1', name: 'Bad', mode: 'plasma', tool: DEFAULT_TOOLS[0] }],
+        },
+        // Valid template with extra untrusted property -> kept but allowlist-sanitized
+        {
+          id: 'clean-custom',
+          name: 'Safe Custom Template',
+          description: 'Clean',
+          evilProp: 'must-strip',
+          steps: [
+            {
+              id: 's1',
+              name: 'Pocket Step',
+              mode: 'pocket',
+              tool: DEFAULT_TOOLS[2],
+              maxCutDepthMm: 3,
+              extraField: 'drop-me',
+            },
+          ],
+        },
+      ],
+      job: {
+        ...validObj.job,
+        layers: [
+          {
+            id: '__proto__',
+            name: 'ProtoLayer',
+            color: '#ffffff',
+            visible: true,
+            locked: false,
+          },
+          {
+            id: 'layer-safe',
+            name: 'Safe Layer',
+            color: 'red; background:url(javascript:alert(1))',
+            visible: true,
+            locked: false,
+            injectedProp: 'strip-me',
+          },
+        ],
+      },
+    });
+
+    const sanitized = parseProjectFromJson(poisonedJson);
+    expect(sanitized.templates).toHaveLength(1);
+    expect(sanitized.templates[0].id).toBe('clean-custom');
+    expect((sanitized.templates[0] as unknown as Record<string, unknown>).evilProp).toBeUndefined();
+    expect(
+      (sanitized.templates[0].steps[0] as unknown as Record<string, unknown>).extraField
+    ).toBeUndefined();
+
+    const safeLayer = sanitized.job.layers?.find((l) => l.id === 'layer-safe');
+    expect(safeLayer).toBeDefined();
+    expect(safeLayer!.color).toMatch(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+    expect((safeLayer as unknown as Record<string, unknown>).injectedProp).toBeUndefined();
+    expect(sanitized.job.layers?.some((l) => l.id === '__proto__')).toBe(false);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    // 2. Non-finite Float32 heightmap samples are scrubbed to 0
+    const nanSamples = new Float32Array([0.5, Number.NaN, Number.POSITIVE_INFINITY, 0.25]);
+    const scrubbed = parseProjectFromObject({
+      ...validObj,
+      job: {
+        ...validObj.job,
+        heightmap: {
+          width: 2,
+          height: 2,
+          pixelSizeMm: 1,
+          minZMm: -5,
+          maxZMm: 0,
+          dataBase64: encodeFloat32ArrayBase64(nanSamples),
+        },
+      },
+    });
+    expect(Array.from(scrubbed.job.heightmap!.data)).toEqual([0.5, 0, 0, 0.25]);
+
+    // 3. Oversized heightmap dimensions throw cleanly before allocation
+    expect(() =>
+      parseProjectFromObject({
+        ...validObj,
+        job: {
+          ...validObj.job,
+          heightmap: {
+            width: MAX_PROJECT_HEIGHTMAP_DIMENSION + 1,
+            height: 4,
+            pixelSizeMm: 1,
+            minZMm: -5,
+            maxZMm: 0,
+            dataBase64: '',
+          },
+        },
+      })
+    ).toThrow(/exceed maximum allowed/i);
+
+    // 4. Excessive contour count throws cleanly
+    const tinyContour = {
+      id: 'c',
+      closed: true,
+      points: [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 1, y: 1 },
+      ],
+    };
+    const tooManyContours = new Array(MAX_PROJECT_CONTOURS + 1).fill(tinyContour);
+    expect(() =>
+      parseProjectFromObject({
+        ...validObj,
+        job: { ...validObj.job, contours: tooManyContours },
+      })
+    ).toThrow(/contour count/i);
+
+    // 5. Excessive total vertex count throws cleanly
+    const hugePts = Array.from({ length: MAX_PROJECT_TOTAL_VERTICES + 5 }, (_, idx) => ({
+      x: idx * 0.01,
+      y: 0,
+    }));
+    expect(() =>
+      parseProjectFromObject({
+        ...validObj,
+        job: {
+          ...validObj.job,
+          contours: [{ id: 'huge', closed: false, points: hugePts }],
+        },
+      })
+    ).toThrow(/vertex count/i);
   });
 });
