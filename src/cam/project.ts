@@ -1,7 +1,7 @@
-import { syncLayersWithContours } from './cad';
+import { LAYER_COLOR_PALETTE, syncLayersWithContours } from './cad';
 import { resolvePostProcessorConfig } from './post/grbl';
 import { DEFAULT_TOOLS } from './presets';
-import { BUILTIN_TEMPLATES } from './templates';
+import { BUILTIN_TEMPLATES, sanitizeTemplate } from './templates';
 import { resolveJobTilingParams, resolveTwoSidedFlipParams } from './tiling';
 import {
   ArcFittingParams,
@@ -24,6 +24,7 @@ import {
   ToolpathTemplate,
   ToolType,
   TwoSidedFlipParams,
+  VectorLayer,
   WorkOrigin,
 } from './types';
 
@@ -35,6 +36,30 @@ export const PROJECT_FILE_EXTENSION = '.ocf' as const;
 
 /** Schema version for `.ocf` project files. */
 export const PROJECT_FILE_VERSION = 1 as const;
+
+/** Maximum allowed heightmap width or height (pixels) when deserializing `.ocf` projects. */
+export const MAX_PROJECT_HEIGHTMAP_DIMENSION = 2048;
+
+/** Maximum allowed total heightmap samples (`width * height`) when deserializing `.ocf` projects. */
+export const MAX_PROJECT_HEIGHTMAP_SAMPLES = 2048 * 2048;
+
+/** Maximum allowed contour count in a single `.ocf` project. */
+export const MAX_PROJECT_CONTOURS = 20_000;
+
+/** Maximum allowed total vertices across all contours in a single `.ocf` project. */
+export const MAX_PROJECT_TOTAL_VERTICES = 250_000;
+
+/** Maximum allowed explicit vector layers in a single `.ocf` project. */
+export const MAX_PROJECT_LAYERS = 256;
+
+/** Maximum allowed embedded templates in a single `.ocf` project. */
+export const MAX_PROJECT_TEMPLATES = 128;
+
+/** Maximum allowed `.ocf` JSON text payload size in characters/bytes (`50 MiB`). */
+export const MAX_PROJECT_JSON_BYTES = 50 * 1024 * 1024;
+
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 /**
  * JSON-safe representation of a `HeightmapGrid` storing exact IEEE-754 little-endian
@@ -281,8 +306,18 @@ function deserializeHeightmap(raw: unknown): HeightmapGrid | undefined {
   ) {
     throw new Error('Invalid heightmap dimensions or Z bounds in project file.');
   }
+  if (width > MAX_PROJECT_HEIGHTMAP_DIMENSION || height > MAX_PROJECT_HEIGHTMAP_DIMENSION) {
+    throw new Error(
+      `Project heightmap dimensions (${width}×${height}) exceed maximum allowed ${MAX_PROJECT_HEIGHTMAP_DIMENSION}px per axis.`
+    );
+  }
 
   const expectedCount = width * height;
+  if (expectedCount > MAX_PROJECT_HEIGHTMAP_SAMPLES) {
+    throw new Error(
+      `Project heightmap sample count (${expectedCount}) exceeds maximum allowed limit (${MAX_PROJECT_HEIGHTMAP_SAMPLES}).`
+    );
+  }
   let data: Float32Array;
 
   if (typeof obj.dataBase64 === 'string') {
@@ -299,6 +334,11 @@ function deserializeHeightmap(raw: unknown): HeightmapGrid | undefined {
     data = Float32Array.from(obj.data.map((v) => Number(v) || 0));
   } else {
     throw new Error('Heightmap missing dataBase64 or Float32Array data.');
+  }
+
+  // Clamp any non-finite IEEE-754 float32 samples (NaN / Infinity) safely to 0
+  for (let i = 0; i < data.length; i++) {
+    if (!Number.isFinite(data[i])) data[i] = 0;
   }
 
   return { width, height, pixelSizeMm, minZMm, maxZMm, data };
@@ -567,12 +607,23 @@ function sanitizeOperationSteps(
 
 function sanitizeContours(raw: unknown): Contour2D[] {
   if (!Array.isArray(raw)) return [];
+  if (raw.length > MAX_PROJECT_CONTOURS) {
+    throw new Error(
+      `Project contour count (${raw.length}) exceeds maximum allowed limit (${MAX_PROJECT_CONTOURS}).`
+    );
+  }
   const out: Contour2D[] = [];
+  let totalVertices = 0;
   for (let i = 0; i < raw.length; i++) {
     const item = raw[i];
     if (!item || typeof item !== 'object') continue;
     const c = item as Record<string, unknown>;
     if (!Array.isArray(c.points)) continue;
+    if (totalVertices + c.points.length > MAX_PROJECT_TOTAL_VERTICES) {
+      throw new Error(
+        `Project total vertex count exceeds maximum allowed limit (${MAX_PROJECT_TOTAL_VERTICES}).`
+      );
+    }
     const pts = c.points
       .filter(
         (p): p is { x: number; y: number } =>
@@ -585,15 +636,72 @@ function sanitizeContours(raw: unknown): Contour2D[] {
       )
       .map((p) => ({ x: p.x, y: p.y }));
     if (pts.length < 2) continue;
+    totalVertices += pts.length;
+    const rawId = typeof c.id === 'string' && c.id.trim() ? c.id.trim().slice(0, 120) : `contour-${i + 1}`;
+    const rawLayerId =
+      typeof c.layerId === 'string' && c.layerId.trim() && !FORBIDDEN_JSON_KEYS.has(c.layerId.trim())
+        ? c.layerId.trim().slice(0, 80)
+        : undefined;
+    const rawName = typeof c.name === 'string' ? c.name.trim().slice(0, 120) : undefined;
     out.push({
-      id: typeof c.id === 'string' && c.id.trim() ? c.id : `contour-${i + 1}`,
+      id: FORBIDDEN_JSON_KEYS.has(rawId) ? `contour-${i + 1}` : rawId,
       closed: Boolean(c.closed),
       points: pts,
-      layerId: typeof c.layerId === 'string' ? c.layerId : undefined,
-      name: typeof c.name === 'string' ? c.name : undefined,
+      layerId: rawLayerId,
+      name: rawName || undefined,
     });
   }
   return out;
+}
+
+function sanitizeLayers(raw: unknown): VectorLayer[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seenIds = new Set<string>();
+  const out: VectorLayer[] = [];
+
+  for (let i = 0; i < raw.length && out.length < MAX_PROJECT_LAYERS; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const rawId = typeof rec.id === 'string' ? rec.id.trim().slice(0, 80) : '';
+    if (!rawId || FORBIDDEN_JSON_KEYS.has(rawId) || seenIds.has(rawId)) continue;
+    seenIds.add(rawId);
+
+    const rawName = typeof rec.name === 'string' ? rec.name.trim().slice(0, 120) : '';
+    const rawColor = typeof rec.color === 'string' ? rec.color.trim() : '';
+    const color = SAFE_HEX_COLOR_RE.test(rawColor)
+      ? rawColor
+      : LAYER_COLOR_PALETTE[out.length % LAYER_COLOR_PALETTE.length];
+
+    out.push({
+      id: rawId,
+      name: rawName || rawId,
+      visible: rec.visible !== false,
+      locked: Boolean(rec.locked),
+      color,
+    });
+  }
+
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeProjectTemplates(raw: unknown): ToolpathTemplate[] {
+  if (!Array.isArray(raw)) {
+    return BUILTIN_TEMPLATES.map((t) => sanitizeTemplate(t));
+  }
+  const seenIds = new Set<string>();
+  const out: ToolpathTemplate[] = [];
+  for (let i = 0; i < raw.length && out.length < MAX_PROJECT_TEMPLATES; i++) {
+    try {
+      const clean = sanitizeTemplate(raw[i]);
+      if (seenIds.has(clean.id)) continue;
+      seenIds.add(clean.id);
+      out.push(clean);
+    } catch {
+      // Skip malformed or poisoned embedded template entries cleanly
+    }
+  }
+  return out.length > 0 ? out : BUILTIN_TEMPLATES.map((t) => sanitizeTemplate(t));
 }
 
 /**
@@ -698,7 +806,7 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
   const jobTool = isValidTool(rawJob.tool) ? sanitizeTool(rawJob.tool) : { ...tools[0] };
   const contours = sanitizeContours(rawJob.contours);
   const validContourIds = new Set(contours.map((c) => c.id));
-  const rawLayers = Array.isArray(rawJob.layers) ? (rawJob.layers as JobConfig['layers']) : undefined;
+  const rawLayers = sanitizeLayers(rawJob.layers);
   const layers = syncLayersWithContours(rawLayers, contours);
   const heightmap = deserializeHeightmap(rawJob.heightmap);
 
@@ -777,19 +885,7 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
     contours,
   };
 
-  const rawTemplates = Array.isArray(obj.templates)
-    ? (obj.templates as ToolpathTemplate[]).filter(
-        (t) =>
-          Boolean(t) &&
-          typeof t === 'object' &&
-          typeof t.id === 'string' &&
-          typeof t.name === 'string' &&
-          Array.isArray(t.steps) &&
-          t.steps.length > 0
-      )
-    : [];
-  const templates =
-    rawTemplates.length > 0 ? rawTemplates : BUILTIN_TEMPLATES.map((t) => ({ ...t }));
+  const templates = sanitizeProjectTemplates(obj.templates);
 
   const selectedContourIds = Array.isArray(obj.selectedContourIds)
     ? obj.selectedContourIds.filter(
@@ -860,7 +956,17 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
  * @returns Validated `ProjectSnapshot` with reconstructed `Float32Array` heightmap (if any).
  */
 export function parseProjectFromJson(json: string): ProjectSnapshot {
-  const parsed: unknown = JSON.parse(json);
+  if (typeof json !== 'string' || !json.trim()) {
+    throw new Error('Invalid project file: empty JSON content.');
+  }
+  if (json.length > MAX_PROJECT_JSON_BYTES) {
+    throw new Error(
+      `Project file exceeds maximum allowed size (${Math.round(MAX_PROJECT_JSON_BYTES / (1024 * 1024))} MiB).`
+    );
+  }
+  const parsed: unknown = JSON.parse(json, (key, value) =>
+    FORBIDDEN_JSON_KEYS.has(key) ? undefined : value
+  );
   return parseProjectFromObject(parsed);
 }
 
