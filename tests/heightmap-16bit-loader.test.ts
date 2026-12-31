@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { computeJob } from '../src/cam/engine';
-import { parseHeightmapBuffer } from '../src/cam/importers/heightmap';
-import { decodePackBits, decodeTiffLzw, inflateZlib } from '../src/cam/importers/inflate';
+import {
+  MAX_HEIGHTMAP_DIMENSION,
+  MAX_TIFF_IFD_ENTRIES,
+  MAX_TIFF_TAG_VALUES,
+  parseHeightmapBuffer,
+} from '../src/cam/importers/heightmap';
+import {
+  decodePackBits,
+  decodeTiffLzw,
+  inflateZlib,
+} from '../src/cam/importers/inflate';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
 import { JobConfig } from '../src/cam/types';
 
@@ -542,5 +551,151 @@ describe('Direct 16-Bit Grayscale PNG & TIFF Heightmap Loader', () => {
     const result = computeJob(job);
     expect(result.segments.length).toBeGreaterThan(20);
     assertGrblSafe(result.gcode, job.safeZMm, job.maxCutDepthMm);
+  });
+
+  it('rejects zlib/PackBits/LZW decompression bombs and invalid LZW codes cleanly', async () => {
+    // 200 KB of zeros compresses to ~250 bytes in zlib
+    const bombPlain = new Uint8Array(200_000);
+    const bombZlib = await deflateZlib(bombPlain);
+    expect(bombZlib.length).toBeLessThan(2048);
+
+    // Direct inflateZlib ceiling stops expansion immediately
+    expect(() => inflateZlib(bombZlib, 1024, 4096)).toThrow(/maximum allowed size/i);
+
+    // PackBits RLE bomb: 200 repeat runs of 128 bytes = 25,600 bytes from 400 compressed bytes
+    const pbBomb = new Uint8Array(400);
+    for (let i = 0; i < 200; i++) {
+      pbBomb[i * 2] = 129; // repeat 128 times
+      pbBomb[i * 2 + 1] = 0xaa;
+    }
+    expect(() => decodePackBits(pbBomb, undefined, 2048)).toThrow(/maximum allowed size/i);
+    // Valid padded PackBits strip capped by expectedBytes still succeeds cleanly
+    expect(decodePackBits(pbBomb.subarray(0, 2), 100, 100)).toHaveLength(100);
+
+    // TIFF LZW bomb capped by maxOutputBytes
+    const lzwBomb = encodeTiffLzw(new Uint8Array(50_000));
+    expect(() => decodeTiffLzw(lzwBomb, undefined, 4096)).toThrow(/maximum allowed size/i);
+
+    // PNG declaring 4x4 16-bit (36 raw bytes) but carrying a 200 KB zlib bomb in IDAT
+    const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdr = new Uint8Array(13);
+    const ihdrView = new DataView(ihdr.buffer);
+    ihdrView.setUint32(0, 4, false);
+    ihdrView.setUint32(4, 4, false);
+    ihdr[8] = 16;
+    ihdr[9] = 0;
+    const pngBomb = concatBytes([
+      sig,
+      makePngChunk('IHDR', ihdr),
+      makePngChunk('IDAT', bombZlib),
+      makePngChunk('IEND', new Uint8Array(0)),
+    ]);
+    expect(() =>
+      parseHeightmapBuffer(pngBomb, {
+        targetWidthMm: 50,
+        targetHeightMm: 50,
+        reliefDepthMm: 5,
+      })
+    ).toThrow(/maximum allowed size/i);
+  });
+
+  it('rejects oversized PNG/TIFF dimensions and malformed TIFF IFD/tag/strip/tile counts', async () => {
+    const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    // 1. Oversized PNG axis (> MAX_HEIGHTMAP_DIMENSION)
+    const bigAxisIhdr = new Uint8Array(13);
+    const bigAxisView = new DataView(bigAxisIhdr.buffer);
+    bigAxisView.setUint32(0, MAX_HEIGHTMAP_DIMENSION + 1, false);
+    bigAxisView.setUint32(4, 16, false);
+    bigAxisIhdr[8] = 16;
+    bigAxisIhdr[9] = 0;
+    const bigAxisPng = concatBytes([
+      sig,
+      makePngChunk('IHDR', bigAxisIhdr),
+      makePngChunk('IDAT', new Uint8Array([0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01])),
+      makePngChunk('IEND', new Uint8Array(0)),
+    ]);
+    expect(() =>
+      parseHeightmapBuffer(bigAxisPng, { targetWidthMm: 50, targetHeightMm: 50, reliefDepthMm: 5 })
+    ).toThrow(/exceed maximum allowed/i);
+
+    // 2. Oversized PNG pixel count (7000 x 7000 = 49M > 32M pixels)
+    const bigPixelsIhdr = new Uint8Array(13);
+    const bigPixelsView = new DataView(bigPixelsIhdr.buffer);
+    bigPixelsView.setUint32(0, 7000, false);
+    bigPixelsView.setUint32(4, 7000, false);
+    bigPixelsIhdr[8] = 8;
+    bigPixelsIhdr[9] = 0;
+    const bigPixelsPng = concatBytes([
+      sig,
+      makePngChunk('IHDR', bigPixelsIhdr),
+      makePngChunk('IDAT', new Uint8Array([0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01])),
+      makePngChunk('IEND', new Uint8Array(0)),
+    ]);
+    expect(() =>
+      parseHeightmapBuffer(bigPixelsPng, { targetWidthMm: 50, targetHeightMm: 50, reliefDepthMm: 5 })
+    ).toThrow(/pixel count/i);
+
+    // 3. TIFF with excessive IFD entryCount (> MAX_TIFF_IFD_ENTRIES)
+    const badIfdTiff = new Uint8Array(32);
+    const badIfdView = new DataView(badIfdTiff.buffer);
+    badIfdTiff[0] = 0x49;
+    badIfdTiff[1] = 0x49;
+    badIfdView.setUint16(2, 42, true);
+    badIfdView.setUint32(4, 8, true);
+    badIfdView.setUint16(8, MAX_TIFF_IFD_ENTRIES + 5, true);
+    expect(() =>
+      parseHeightmapBuffer(badIfdTiff.buffer, {
+        targetWidthMm: 50,
+        targetHeightMm: 50,
+        reliefDepthMm: 5,
+      })
+    ).toThrow(/IFD entry count/i);
+
+    // 4. TIFF with huge tag value count (> MAX_TIFF_TAG_VALUES)
+    const badTagTiff = new Uint8Array(32);
+    const badTagView = new DataView(badTagTiff.buffer);
+    badTagTiff[0] = 0x49;
+    badTagTiff[1] = 0x49;
+    badTagView.setUint16(2, 42, true);
+    badTagView.setUint32(4, 8, true);
+    badTagView.setUint16(8, 1, true); // 1 entry
+    badTagView.setUint16(10, 273, true); // StripOffsets
+    badTagView.setUint16(12, 4, true); // LONG
+    badTagView.setUint32(14, MAX_TIFF_TAG_VALUES + 1, true); // huge count
+    badTagView.setUint32(18, 24, true);
+    expect(() =>
+      parseHeightmapBuffer(badTagTiff.buffer, {
+        targetWidthMm: 50,
+        targetHeightMm: 50,
+        reliefDepthMm: 5,
+      })
+    ).toThrow(/tag value count/i);
+
+    // 5. TIFF with RowsPerStrip = 0
+    const zeroRowsTiff = await buildTiff({
+      width: 4,
+      height: 4,
+      bitDepth: 16,
+      littleEndian: true,
+      compression: 1,
+      pixelBytes: new Uint8Array(32),
+    });
+    // Patch tag 278 (RowsPerStrip) value to 0
+    const zView = new DataView(zeroRowsTiff);
+    const count = zView.getUint16(8, true);
+    for (let i = 0; i < count; i++) {
+      const off = 10 + i * 12;
+      if (zView.getUint16(off, true) === 278) {
+        zView.setUint32(off + 8, 0, true);
+      }
+    }
+    expect(() =>
+      parseHeightmapBuffer(zeroRowsTiff, {
+        targetWidthMm: 50,
+        targetHeightMm: 50,
+        reliefDepthMm: 5,
+      })
+    ).toThrow(/RowsPerStrip/i);
   });
 });

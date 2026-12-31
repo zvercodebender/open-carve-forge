@@ -9,6 +9,13 @@
 
 const MAX_BITS = 15;
 
+/**
+ * Default hard ceiling (in bytes) on decompressed output produced by `inflateRaw`,
+ * `inflateZlib`, `decodePackBits`, and `decodeTiffLzw` (`128 MiB`). Prevents crafted
+ * zip-bomb PNG/TIFF streams from exhausting Web Worker memory.
+ */
+export const DEFAULT_MAX_DECOMPRESSED_BYTES = 128 * 1024 * 1024;
+
 const LEN_BASE = [
   3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
   131, 163, 195, 227, 258,
@@ -62,16 +69,31 @@ function buildHuffmanTable(lengths: Uint8Array, offset: number, count: number): 
 class GrowableBuffer {
   buf: Uint8Array;
   len = 0;
+  readonly maxBytes: number;
 
-  constructor(initialCapacity = 65536) {
-    this.buf = new Uint8Array(Math.max(256, initialCapacity));
+  constructor(initialCapacity = 65536, maxBytes = DEFAULT_MAX_DECOMPRESSED_BYTES) {
+    this.maxBytes =
+      Number.isFinite(maxBytes) && maxBytes >= 1
+        ? Math.floor(maxBytes)
+        : DEFAULT_MAX_DECOMPRESSED_BYTES;
+    const cap = Math.min(this.maxBytes, Math.max(256, Math.floor(initialCapacity) || 256));
+    this.buf = new Uint8Array(cap);
   }
 
   private ensure(extra: number): void {
+    if (!Number.isFinite(extra) || extra < 0) {
+      throw new Error('Invalid decompression buffer expansion size.');
+    }
     const needed = this.len + extra;
+    if (needed > this.maxBytes) {
+      throw new Error(
+        `Decompressed stream exceeds maximum allowed size (${this.maxBytes} bytes).`
+      );
+    }
     if (needed <= this.buf.length) return;
     let nextCap = this.buf.length * 2;
-    while (nextCap < needed) nextCap *= 2;
+    while (nextCap < needed && nextCap < this.maxBytes) nextCap *= 2;
+    if (nextCap > this.maxBytes || nextCap < needed) nextCap = Math.min(this.maxBytes, needed);
     const next = new Uint8Array(nextCap);
     next.set(this.buf.subarray(0, this.len));
     this.buf = next;
@@ -196,15 +218,21 @@ function getFixedTables(): { lit: HuffmanTable; dist: HuffmanTable } {
 }
 
 /**
- * Inflates a raw RFC 1951 DEFLATE byte stream.
+ * Inflates a raw RFC 1951 DEFLATE byte stream with an explicit upper output bound.
+ * @param src Compressed source bytes.
+ * @param startOffset Byte offset into `src` where raw DEFLATE begins (default `0`).
+ * @param expectedSizeHint Hint for initial buffer allocation in bytes (default `65536`).
+ * @param maxOutputBytes Maximum allowed inflated output size in bytes (default `128 MiB`).
+ * @returns Decompressed `Uint8Array`.
  */
 export function inflateRaw(
   src: Uint8Array,
   startOffset = 0,
-  expectedSizeHint = 65536
+  expectedSizeHint = 65536,
+  maxOutputBytes = DEFAULT_MAX_DECOMPRESSED_BYTES
 ): Uint8Array {
   const reader = new LsbBitReader(src, startOffset);
-  const out = new GrowableBuffer(expectedSizeHint);
+  const out = new GrowableBuffer(expectedSizeHint, maxOutputBytes);
 
   let isFinal = 0;
   while (!isFinal) {
@@ -307,9 +335,18 @@ export function inflateRaw(
 }
 
 /**
- * Inflates an RFC 1950 zlib-wrapped DEFLATE stream (used by PNG `IDAT` and TIFF Deflate).
+ * Inflates an RFC 1950 zlib-wrapped DEFLATE stream (used by PNG `IDAT` and TIFF Deflate)
+ * with an explicit upper output bound to prevent zip-bomb OOM crashes.
+ * @param src Compressed zlib stream bytes.
+ * @param expectedSizeHint Hint for initial buffer allocation in bytes (default `65536`).
+ * @param maxOutputBytes Maximum allowed inflated output size in bytes (default `128 MiB`).
+ * @returns Decompressed `Uint8Array`.
  */
-export function inflateZlib(src: Uint8Array, expectedSizeHint = 65536): Uint8Array {
+export function inflateZlib(
+  src: Uint8Array,
+  expectedSizeHint = 65536,
+  maxOutputBytes = DEFAULT_MAX_DECOMPRESSED_BYTES
+): Uint8Array {
   if (src.length < 6) {
     throw new Error('Zlib stream too short.');
   }
@@ -323,28 +360,47 @@ export function inflateZlib(src: Uint8Array, expectedSizeHint = 65536): Uint8Arr
   }
   const hasDict = (flg & 0x20) !== 0;
   const startOffset = hasDict ? 6 : 2;
-  return inflateRaw(src, startOffset, expectedSizeHint);
+  return inflateRaw(src, startOffset, expectedSizeHint, maxOutputBytes);
 }
 
 /**
- * Decodes a TIFF 6.0 PackBits RLE compressed strip/tile.
+ * Decodes a TIFF 6.0 PackBits RLE compressed strip/tile with a strict upper output bound.
+ * @param src PackBits-compressed strip/tile bytes.
+ * @param expectedBytes Optional expected decompressed byte count for this strip/tile.
+ * @param maxOutputBytes Maximum allowed decompressed size in bytes (default `128 MiB`).
+ * @returns Decompressed `Uint8Array`.
  */
-export function decodePackBits(src: Uint8Array, expectedBytes?: number): Uint8Array {
-  const out = new GrowableBuffer(expectedBytes ?? src.length * 2);
+export function decodePackBits(
+  src: Uint8Array,
+  expectedBytes?: number,
+  maxOutputBytes = DEFAULT_MAX_DECOMPRESSED_BYTES
+): Uint8Array {
+  const safeMax =
+    Number.isFinite(maxOutputBytes) && maxOutputBytes >= 1
+      ? Math.floor(maxOutputBytes)
+      : DEFAULT_MAX_DECOMPRESSED_BYTES;
+  if (expectedBytes !== undefined && expectedBytes > safeMax) {
+    throw new Error(
+      `PackBits expected output (${expectedBytes} bytes) exceeds maximum allowed size (${safeMax} bytes).`
+    );
+  }
+  const out = new GrowableBuffer(expectedBytes ?? src.length * 2, safeMax);
   let i = 0;
   while (i < src.length) {
     const header = src[i++];
     if (header <= 127) {
       const count = header + 1;
       const avail = Math.min(count, src.length - i);
-      out.pushBytes(src, i, avail);
+      const take = expectedBytes ? Math.min(avail, Math.max(0, expectedBytes - out.len)) : avail;
+      if (take > 0) out.pushBytes(src, i, take);
       i += avail;
     } else if (header >= 129) {
       // Signed int8 n in [-127, -1] => repeat next byte (257 - header) times
       if (i >= src.length) break;
       const count = 257 - header;
       const val = src[i++];
-      for (let k = 0; k < count; k++) {
+      const take = expectedBytes ? Math.min(count, Math.max(0, expectedBytes - out.len)) : count;
+      for (let k = 0; k < take; k++) {
         out.pushByte(val);
       }
     }
@@ -357,14 +413,32 @@ export function decodePackBits(src: Uint8Array, expectedBytes?: number): Uint8Ar
 }
 
 /**
- * Decodes a TIFF 6.0 MSB-first LZW compressed strip/tile (ClearCode=256, EOI=257).
+ * Decodes a TIFF 6.0 MSB-first LZW compressed strip/tile (ClearCode=256, EOI=257)
+ * with a strict upper output bound.
+ * @param src LZW-compressed strip/tile bytes.
+ * @param expectedBytes Optional expected decompressed byte count for this strip/tile.
+ * @param maxOutputBytes Maximum allowed decompressed size in bytes (default `128 MiB`).
+ * @returns Decompressed `Uint8Array`.
  */
-export function decodeTiffLzw(src: Uint8Array, expectedBytes?: number): Uint8Array {
+export function decodeTiffLzw(
+  src: Uint8Array,
+  expectedBytes?: number,
+  maxOutputBytes = DEFAULT_MAX_DECOMPRESSED_BYTES
+): Uint8Array {
   const CLEAR_CODE = 256;
   const EOI_CODE = 257;
   const MAX_TABLE = 4096;
 
-  const out = new GrowableBuffer(expectedBytes ?? src.length * 2);
+  const safeMax =
+    Number.isFinite(maxOutputBytes) && maxOutputBytes >= 1
+      ? Math.floor(maxOutputBytes)
+      : DEFAULT_MAX_DECOMPRESSED_BYTES;
+  if (expectedBytes !== undefined && expectedBytes > safeMax) {
+    throw new Error(
+      `TIFF LZW expected output (${expectedBytes} bytes) exceeds maximum allowed size (${safeMax} bytes).`
+    );
+  }
+  const out = new GrowableBuffer(expectedBytes ?? src.length * 2, safeMax);
 
   // Prefix + suffix table for O(1) entry insertion without allocating thousands of arrays
   const prefix = new Int32Array(MAX_TABLE);
@@ -429,7 +503,10 @@ export function decodeTiffLzw(src: Uint8Array, expectedBytes?: number): Uint8Arr
     let inCode = code;
     let stackLen = 0;
 
-    if (code >= nextCode) {
+    if (code > nextCode) {
+      throw new Error(`Invalid TIFF LZW code ${code} (table size ${nextCode}).`);
+    }
+    if (code === nextCode) {
       // Special KwKwK case
       stack[stackLen++] = firstChar;
       inCode = oldCode;
@@ -447,6 +524,7 @@ export function decodeTiffLzw(src: Uint8Array, expectedBytes?: number): Uint8Arr
     stack[stackLen++] = firstChar;
 
     for (let i = stackLen - 1; i >= 0; i--) {
+      if (expectedBytes && out.len >= expectedBytes) break;
       out.pushByte(stack[i]);
     }
 

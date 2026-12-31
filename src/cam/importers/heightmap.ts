@@ -1,5 +1,73 @@
 import { HeightmapGrid } from '../types';
-import { decodePackBits, decodeTiffLzw, inflateZlib } from './inflate';
+import {
+  decodePackBits,
+  decodeTiffLzw,
+  DEFAULT_MAX_DECOMPRESSED_BYTES,
+  inflateZlib,
+} from './inflate';
+
+/** Maximum allowed source heightmap width or height in pixels (`8192 px`). */
+export const MAX_HEIGHTMAP_DIMENSION = 8192;
+
+/** Maximum allowed source heightmap total pixel count (`32,000,000` pixels = 128 MB Float32). */
+export const MAX_HEIGHTMAP_PIXELS = 32_000_000;
+
+/** Maximum allowed PNG chunks inspected before aborting malformed input. */
+export const MAX_PNG_CHUNKS = 65_536;
+
+/** Maximum allowed TIFF IFD entries inspected before aborting malformed input. */
+export const MAX_TIFF_IFD_ENTRIES = 1024;
+
+/** Maximum allowed numeric values read from a single TIFF tag entry. */
+export const MAX_TIFF_TAG_VALUES = 65_536;
+
+/** Maximum allowed TIFF strips or tiles processed per image. */
+export const MAX_TIFF_CHUNKS = 65_536;
+
+function validateHeightmapDimensions(width: number, height: number, formatLabel: string): void {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+    throw new Error(`${formatLabel} missing valid image dimensions.`);
+  }
+  if (width > MAX_HEIGHTMAP_DIMENSION || height > MAX_HEIGHTMAP_DIMENSION) {
+    throw new Error(
+      `${formatLabel} dimensions (${width}×${height}) exceed maximum allowed ${MAX_HEIGHTMAP_DIMENSION}px per axis.`
+    );
+  }
+  if (width * height > MAX_HEIGHTMAP_PIXELS) {
+    throw new Error(
+      `${formatLabel} pixel count (${width * height}) exceeds maximum allowed ${MAX_HEIGHTMAP_PIXELS} pixels.`
+    );
+  }
+}
+
+function computePngMaxInflatedBytes(
+  width: number,
+  height: number,
+  channels: number,
+  bitDepth: number,
+  interlaceMethod: number
+): number {
+  if (interlaceMethod === 0) {
+    const rawStride = Math.ceil((width * channels * bitDepth) / 8);
+    return (rawStride + 1) * height;
+  }
+  if (interlaceMethod === 1) {
+    const passStartX = [0, 4, 0, 2, 0, 1, 0];
+    const passStartY = [0, 0, 4, 0, 2, 0, 1];
+    const passStepX = [8, 8, 4, 4, 2, 2, 1];
+    const passStepY = [8, 8, 8, 4, 4, 2, 2];
+    let total = 0;
+    for (let p = 0; p < 7; p++) {
+      const pw = Math.ceil((width - passStartX[p]) / passStepX[p]);
+      const ph = Math.ceil((height - passStartY[p]) / passStepY[p]);
+      if (pw <= 0 || ph <= 0) continue;
+      const passStride = Math.ceil((pw * channels * bitDepth) / 8);
+      total += (passStride + 1) * ph;
+    }
+    return total;
+  }
+  throw new Error(`Unsupported PNG interlace method: ${interlaceMethod}`);
+}
 
 export interface HeightmapLoadOptions {
   targetWidthMm: number;
@@ -265,7 +333,11 @@ export function decodePngHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
   let totalIdatLen = 0;
 
   let pos = 8;
+  let chunkCount = 0;
   while (pos + 12 <= bytes.length) {
+    if (++chunkCount > MAX_PNG_CHUNKS) {
+      throw new Error(`PNG exceeds maximum allowed chunk count (${MAX_PNG_CHUNKS}).`);
+    }
     const length = view.getUint32(pos, false);
     const type = String.fromCharCode(
       bytes[pos + 4],
@@ -275,9 +347,12 @@ export function decodePngHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
     );
     const dataStart = pos + 8;
     const dataEnd = dataStart + length;
-    if (dataEnd + 4 > bytes.length) break;
+    if (length > bytes.length || dataEnd + 4 > bytes.length) break;
 
     if (type === 'IHDR') {
+      if (length < 13) {
+        throw new Error('Invalid PNG IHDR chunk length.');
+      }
       width = view.getUint32(dataStart, false);
       height = view.getUint32(dataStart + 4, false);
       bitDepth = bytes[dataStart + 8];
@@ -300,11 +375,25 @@ export function decodePngHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
     pos = dataEnd + 4; // skip CRC32
   }
 
-  if (width < 1 || height < 1 || totalIdatLen === 0) {
+  validateHeightmapDimensions(width, height, 'PNG');
+  if (totalIdatLen === 0) {
     throw new Error('PNG missing valid IHDR or IDAT data.');
   }
 
   const channels = channelsForPngColorType(colorType);
+  const maxInflatedBytes = computePngMaxInflatedBytes(
+    width,
+    height,
+    channels,
+    bitDepth,
+    interlaceMethod
+  );
+  if (maxInflatedBytes > DEFAULT_MAX_DECOMPRESSED_BYTES) {
+    throw new Error(
+      `PNG decompressed image (${maxInflatedBytes} bytes) exceeds maximum allowed size (${DEFAULT_MAX_DECOMPRESSED_BYTES} bytes).`
+    );
+  }
+
   const bpp = Math.max(1, Math.ceil((channels * bitDepth) / 8));
   const packedIdat = new Uint8Array(totalIdatLen);
   let idatOff = 0;
@@ -314,7 +403,7 @@ export function decodePngHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
   }
 
   const rawStride = Math.ceil((width * channels * bitDepth) / 8);
-  const inflated = inflateZlib(packedIdat, (rawStride + 1) * height);
+  const inflated = inflateZlib(packedIdat, maxInflatedBytes, maxInflatedBytes);
   const values = new Float32Array(width * height);
 
   if (interlaceMethod === 0) {
@@ -323,7 +412,7 @@ export function decodePngHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
     let inPos = 0;
 
     for (let y = 0; y < height; y++) {
-      if (inPos >= inflated.length) break;
+      if (inPos + 1 + rawStride > inflated.length) break;
       const filterType = inflated[inPos++];
       const nextRow = new Uint8Array(rawStride);
       unfilterPngScanline(
@@ -368,7 +457,7 @@ export function decodePngHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
       let prevRow: Uint8Array | null = null;
 
       for (let py = 0; py < ph; py++) {
-        if (inPos >= inflated.length) break;
+        if (inPos + 1 + passStride > inflated.length) break;
         const filterType = inflated[inPos++];
         const row = new Uint8Array(passStride);
         unfilterPngScanline(
@@ -434,10 +523,18 @@ function readTiffTagValues(
 ): number[] {
   const type = view.getUint16(entryOffset + 2, littleEndian);
   const count = view.getUint32(entryOffset + 4, littleEndian);
+  if (count > MAX_TIFF_TAG_VALUES) {
+    throw new Error(
+      `TIFF tag value count (${count}) exceeds maximum allowed limit (${MAX_TIFF_TAG_VALUES}).`
+    );
+  }
   const elemSize = TIFF_TYPE_SIZES[type] ?? 1;
   const totalBytes = count * elemSize;
   const dataOffset =
     totalBytes <= 4 ? entryOffset + 8 : view.getUint32(entryOffset + 8, littleEndian);
+  if (totalBytes > 4 && dataOffset >= view.byteLength) {
+    return [];
+  }
 
   const values: number[] = [];
   for (let i = 0; i < count; i++) {
@@ -539,16 +636,21 @@ function decompressTiffChunk(
   compression: number,
   expectedBytes: number
 ): Uint8Array {
+  if (!Number.isFinite(expectedBytes) || expectedBytes < 0 || expectedBytes > DEFAULT_MAX_DECOMPRESSED_BYTES) {
+    throw new Error(
+      `TIFF strip/tile expected size (${expectedBytes} bytes) exceeds maximum allowed limit (${DEFAULT_MAX_DECOMPRESSED_BYTES} bytes).`
+    );
+  }
   switch (compression) {
     case 1: // Uncompressed
-      return raw.slice();
+      return raw.subarray(0, Math.min(raw.length, expectedBytes)).slice();
     case 5: // LZW
-      return decodeTiffLzw(raw, expectedBytes);
+      return decodeTiffLzw(raw, expectedBytes, expectedBytes);
     case 8: // Adobe Deflate
     case 32946: // Legacy Deflate
-      return inflateZlib(raw, expectedBytes);
+      return inflateZlib(raw, expectedBytes, expectedBytes);
     case 32773: // PackBits
-      return decodePackBits(raw, expectedBytes);
+      return decodePackBits(raw, expectedBytes, expectedBytes);
     default:
       throw new Error(
         `Unsupported TIFF compression mode (${compression}). Supported: Uncompressed, LZW, Deflate, PackBits.`
@@ -605,11 +707,16 @@ export function decodeTiffHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
   const littleEndian = bytes[0] === 0x49;
   const view = new DataView(buffer);
   const ifdOffset = view.getUint32(4, littleEndian);
-  if (ifdOffset + 2 > bytes.length) {
+  if (ifdOffset < 8 || ifdOffset + 2 > bytes.length) {
     throw new Error('Invalid TIFF IFD offset.');
   }
 
   const entryCount = view.getUint16(ifdOffset, littleEndian);
+  if (entryCount > MAX_TIFF_IFD_ENTRIES) {
+    throw new Error(
+      `TIFF IFD entry count (${entryCount}) exceeds maximum allowed limit (${MAX_TIFF_IFD_ENTRIES}).`
+    );
+  }
   const tags = new Map<number, number[]>();
 
   for (let i = 0; i < entryCount; i++) {
@@ -631,11 +738,12 @@ export function decodeTiffHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
   const predictor = tags.get(317)?.[0] ?? 1;
   const sampleFormat = tags.get(339)?.[0] ?? 1;
 
-  if (width < 1 || height < 1) {
-    throw new Error('TIFF missing ImageWidth or ImageLength.');
-  }
+  validateHeightmapDimensions(width, height, 'TIFF');
   if (bitDepth !== 8 && bitDepth !== 16 && bitDepth !== 32) {
     throw new Error(`Unsupported TIFF bit depth: ${bitDepth}-bit (expected 8, 16, or 32).`);
+  }
+  if (!Number.isInteger(samplesPerPixel) || samplesPerPixel < 1 || samplesPerPixel > 16) {
+    throw new Error(`Unsupported TIFF SamplesPerPixel: ${samplesPerPixel}.`);
   }
 
   const bytesPerSample = bitDepth / 8;
@@ -678,8 +786,23 @@ export function decodeTiffHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
     // Tiled TIFF layout
     const tileWidth = tags.get(322)?.[0] ?? width;
     const tileLength = tags.get(323)?.[0] ?? height;
+    if (
+      !Number.isInteger(tileWidth) ||
+      !Number.isInteger(tileLength) ||
+      tileWidth < 1 ||
+      tileLength < 1 ||
+      tileWidth > MAX_HEIGHTMAP_DIMENSION ||
+      tileLength > MAX_HEIGHTMAP_DIMENSION
+    ) {
+      throw new Error(`Invalid TIFF tile dimensions: ${tileWidth}×${tileLength}.`);
+    }
     const tilesAcross = Math.ceil(width / tileWidth);
     const tilesDown = Math.ceil(height / tileLength);
+    if (tilesAcross * tilesDown > MAX_TIFF_CHUNKS) {
+      throw new Error(
+        `TIFF tile count (${tilesAcross * tilesDown}) exceeds maximum allowed limit (${MAX_TIFF_CHUNKS}).`
+      );
+    }
     const activeSamples = planarConfig === 2 ? 1 : samplesPerPixel;
     const tileExpected = tileWidth * tileLength * activeSamples * bytesPerSample;
 
@@ -689,6 +812,7 @@ export function decodeTiffHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
         if (tileIdx >= tileOffsets.length) break;
         const off = tileOffsets[tileIdx];
         const count = tileByteCounts[tileIdx] ?? tileExpected;
+        if (off < 0 || off >= bytes.length || count < 0) continue;
         const rawSlice = bytes.subarray(off, Math.min(bytes.length, off + count));
         const decoded = decompressTiffChunk(rawSlice, compression, tileExpected);
         if (predictor === 2) {
@@ -724,7 +848,15 @@ export function decodeTiffHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
       throw new Error('TIFF missing StripOffsets / TileOffsets.');
     }
 
-    const stripsPerPlane = Math.ceil(height / Math.max(1, rowsPerStrip));
+    if (!Number.isInteger(rowsPerStrip) || rowsPerStrip < 1) {
+      throw new Error(`Invalid TIFF RowsPerStrip: ${rowsPerStrip}.`);
+    }
+    const stripsPerPlane = Math.ceil(height / rowsPerStrip);
+    if (stripsPerPlane > MAX_TIFF_CHUNKS) {
+      throw new Error(
+        `TIFF strip count (${stripsPerPlane}) exceeds maximum allowed limit (${MAX_TIFF_CHUNKS}).`
+      );
+    }
     const activeSamples = planarConfig === 2 ? 1 : samplesPerPixel;
 
     for (let sIdx = 0; sIdx < stripsPerPlane && sIdx < stripOffsets.length; sIdx++) {
@@ -735,6 +867,7 @@ export function decodeTiffHeightmapRaw(buffer: ArrayBuffer): RawDecodedImage {
       const expectedBytes = width * stripRows * activeSamples * bytesPerSample;
       const off = stripOffsets[sIdx];
       const count = stripByteCounts[sIdx] ?? expectedBytes;
+      if (off < 0 || off >= bytes.length || count < 0) continue;
       const rawSlice = bytes.subarray(off, Math.min(bytes.length, off + count));
       const decoded = decompressTiffChunk(rawSlice, compression, expectedBytes);
 
