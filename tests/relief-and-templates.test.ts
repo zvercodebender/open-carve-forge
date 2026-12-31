@@ -251,9 +251,9 @@ describe('Part B: Multi-Operation Templates & Tool-Change Post-Processing', () =
       multiToolOutputMode: 'combined',
     });
 
-    // Combined file must contain manual tool change messages & M0 pauses between 1/4" -> 60° V-bit -> 1/4"
-    expect(combinedResult.gcode).toContain('(MSG, Change tool to 60° V-Bit (0.1mm tip))');
-    expect(combinedResult.gcode).toContain('(MSG, Change tool to 1/4" (6.35mm) Upcut End Mill)');
+    // Combined file must contain GRBL-safe (non-nested-paren) manual tool change messages & M0 pauses
+    expect(combinedResult.gcode).toContain('(MSG, Change tool to 60° V-Bit 0.1mm tip)');
+    expect(combinedResult.gcode).toContain('(MSG, Change tool to 1/4" 6.35mm Upcut End Mill)');
     expect(combinedResult.gcode).toContain('M0 ; Pause for manual tool change');
     assertGrblDialectSafety(combinedResult.gcode, baseJob.safeZMm, baseJob.maxCutDepthMm);
 

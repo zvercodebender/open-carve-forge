@@ -146,4 +146,41 @@ describe('Pre-Flight CNC Safety Checklist & Job Summary (src/cam/preflight.ts)',
     expect(codes).toContain('empty_toolpath');
     expect(codes).toContain('low_safe_z');
   });
+
+  it('flags custom_post_gcode when custom preamble or postamble lines are configured', () => {
+    const baseJob: JobConfig = {
+      mode: 'pocket',
+      stockWidthMm: 120,
+      stockHeightMm: 100,
+      stockThicknessMm: 19,
+      safeZMm: 5,
+      maxCutDepthMm: 3,
+      tool: endmill,
+      contours: [makeRect('box', 20, 20, 60, 40)],
+      origin: 'center',
+    };
+
+    // Whitespace-only preamble/postamble does not trigger warning
+    const clean = computeJob({
+      ...baseJob,
+      postProcessor: { preamble: '  \n  ', postamble: '\r\n' },
+    });
+    expect(clean.preflight!.warnings.some((w) => w.code === 'custom_post_gcode')).toBe(false);
+
+    // Non-empty preamble and postamble triggers actionable warning pointing to Export -> Post-Processor
+    const custom = computeJob({
+      ...baseJob,
+      postProcessor: {
+        preamble: 'G54\n(MSG, Check clamps)',
+        postamble: 'G53 G0 Z-2',
+      },
+    });
+    const warn = custom.preflight!.warnings.find((w) => w.code === 'custom_post_gcode');
+    expect(warn).toBeDefined();
+    expect(warn!.severity).toBe('warning');
+    expect(warn!.targetTab).toBe('export');
+    expect(warn!.targetSection).toBe('post');
+    expect(warn!.detail).toContain('2 preamble lines');
+    expect(warn!.detail).toContain('1 postamble line');
+  });
 });

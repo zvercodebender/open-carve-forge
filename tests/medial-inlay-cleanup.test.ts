@@ -212,7 +212,7 @@ describe('True Medial-Axis Prismatic Inlay & Two-Bit Cleanup', () => {
       expect(result.stepFiles![0].filename).toMatch(/^01-.*\.nc$/);
       expect(result.stepFiles![1].filename).toMatch(/^02-.*\.nc$/);
 
-      expect(result.gcode).toContain(`(MSG, Change tool to ${vbit60.name})`);
+      expect(result.gcode).toContain('(MSG, Change tool to 60° V-Bit 0.1mm tip)');
       expect(result.gcode).toContain('M0 ; Pause for manual tool change');
 
       assertGrblSafe(result.gcode, twoBitJob.safeZMm, twoBitJob.maxCutDepthMm);

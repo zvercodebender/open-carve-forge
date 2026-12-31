@@ -361,6 +361,7 @@ export type PreFlightWarningCode =
   | 'bit_clamped_depth'
   | 'multi_bit_tool_change'
   | 'low_safe_z'
+  | 'custom_post_gcode'
   | 'empty_toolpath';
 
 export interface PreFlightWarning {
