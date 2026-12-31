@@ -5,8 +5,10 @@ import {
   estimateToolpathSeconds,
 } from '../src/cam/engine';
 import {
+  countCustomPostGcodeLines,
   DEFAULT_POST_PROCESSOR,
   resolvePostProcessorConfig,
+  sanitizeGrblComment,
 } from '../src/cam/post/grbl';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
 import { parseProjectFromJson, serializeProjectToJson } from '../src/cam/project';
@@ -285,5 +287,93 @@ describe('GRBL Post-Processor Customization', () => {
 
     useProjectStore.getState().resetProject();
     expect(useProjectStore.getState().job.postProcessor).toEqual(DEFAULT_POST_PROCESSOR);
+  });
+
+  it('sanitizes tool names and step names to prevent GRBL G-code comment breakout injection', () => {
+    // Direct helper verification: strips CR/LF, tabs, control chars, (, ), ; and caps length
+    expect(sanitizeGrblComment('60V)\nG0 Z-50\r\nM3 S24000;(pwn', 'Tool')).toBe(
+      '60V G0 Z-50 M3 S24000 pwn'
+    );
+    expect(sanitizeGrblComment('   \n\r();;\x00\x1f\x7f  ', 'Tool')).toBe('Tool');
+    expect(sanitizeGrblComment(null, 'Fallback')).toBe('Fallback');
+    expect(sanitizeGrblComment('A'.repeat(200), 'Tool', 40)).toHaveLength(40);
+
+    // Single-op injection payload in tool.name must never emit raw G0/M3/M5 lines
+    const maliciousTool = {
+      ...DEFAULT_TOOLS[2],
+      name: '1/4" End Mill)\nG0 Z-99\r\nM3 S30000 ; injected',
+    };
+    const singleRes = computeJob(makeBaseJob({ tool: maliciousTool }));
+    const singleLines = singleRes.gcode.trim().split('\n');
+    expect(singleLines.some((l) => l.startsWith('G0 Z-99'))).toBe(false);
+    expect(singleLines.some((l) => l.startsWith('M3 S30000'))).toBe(false);
+    const modeLine = singleLines.find((l) => l.startsWith('; Mode:'));
+    expect(modeLine).toBeDefined();
+    expect(modeLine).not.toContain('(');
+    expect(modeLine).not.toContain(')');
+    expect(modeLine!.slice(1)).not.toContain(';');
+
+    // Multi-op injection payloads in both tool.name and step.name must stay confined inside comments
+    const multiRes = computeJob(
+      makeBaseJob({
+        multiToolOutputMode: 'combined',
+        operations: [
+          {
+            id: 'op-1',
+            name: 'Rough\nG0 Z-80\n; evil',
+            enabled: true,
+            mode: 'pocket',
+            tool: DEFAULT_TOOLS[2],
+            maxCutDepthMm: 3,
+          },
+          {
+            id: 'op-2',
+            name: 'Detail (foo)\r\nG1 X999 F9999',
+            enabled: true,
+            mode: 'vcarve',
+            tool: {
+              ...DEFAULT_TOOLS[0],
+              name: '60V)\nG0 Z-75\n(breakout',
+            },
+            maxCutDepthMm: 2,
+          },
+        ],
+      })
+    );
+    const multiLines = multiRes.gcode.trim().split('\n');
+    expect(multiLines.some((l) => l.startsWith('G0 Z-80'))).toBe(false);
+    expect(multiLines.some((l) => l.startsWith('G0 Z-75'))).toBe(false);
+    expect(multiLines.some((l) => l.startsWith('G1 X999'))).toBe(false);
+
+    const msgLine = multiLines.find((l) => l.startsWith('(MSG, Change tool to '));
+    expect(msgLine).toBeDefined();
+    expect(msgLine!.startsWith('(MSG, Change tool to ')).toBe(true);
+    expect(msgLine!.endsWith(')')).toBe(true);
+    // Exactly one '(' at index 0 and one ')' at the end — zero nested/broken parens
+    expect(msgLine!.indexOf('(', 1)).toBe(-1);
+    expect(msgLine!.indexOf(')')).toBe(msgLine!.length - 1);
+  });
+
+  it('counts non-empty custom preamble and postamble lines deterministically', () => {
+    expect(countCustomPostGcodeLines(undefined)).toEqual({
+      preambleLines: 0,
+      postambleLines: 0,
+      totalLines: 0,
+    });
+    expect(countCustomPostGcodeLines({ preamble: '  \n\r\n  ', postamble: '' })).toEqual({
+      preambleLines: 0,
+      postambleLines: 0,
+      totalLines: 0,
+    });
+    expect(
+      countCustomPostGcodeLines({
+        preamble: 'G54 ; Work offset\n\n(MSG, Ready)',
+        postamble: '  G53 G0 Z-2  ',
+      })
+    ).toEqual({
+      preambleLines: 2,
+      postambleLines: 1,
+      totalLines: 3,
+    });
   });
 });

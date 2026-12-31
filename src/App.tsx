@@ -36,7 +36,11 @@ import {
 } from './cam/cad';
 import { BitmapTraceParams } from './cam/importers/bitmap';
 import { HeightmapLoadOptions } from './cam/importers/heightmap';
-import { DEFAULT_POST_PROCESSOR, resolvePostProcessorConfig } from './cam/post/grbl';
+import {
+  countCustomPostGcodeLines,
+  DEFAULT_POST_PROCESSOR,
+  resolvePostProcessorConfig,
+} from './cam/post/grbl';
 import {
   DEFAULT_JOB_TILING,
   DEFAULT_TWO_SIDED_FLIP,
@@ -729,6 +733,43 @@ export function App() {
         setLastHeightmapMeta(null);
       }
       pushToast({ severity: 'success', title: `Opened project: ${snapshot.name}` });
+      const customPost = countCustomPostGcodeLines(snapshot.job.postProcessor);
+      if (customPost.totalLines > 0) {
+        const parts: string[] = [];
+        if (customPost.preambleLines > 0) {
+          parts.push(
+            `${customPost.preambleLines} preamble line${customPost.preambleLines === 1 ? '' : 's'}`
+          );
+        }
+        if (customPost.postambleLines > 0) {
+          parts.push(
+            `${customPost.postambleLines} postamble line${customPost.postambleLines === 1 ? '' : 's'}`
+          );
+        }
+        pushToast({
+          id: 'imported-custom-gcode',
+          severity: 'warning',
+          title: 'Imported project contains custom G-code',
+          description: `Includes ${parts.join(' and ')}. Review before exporting or cutting.`,
+          durationMs: null,
+          action: {
+            label: 'Review Post-Processor',
+            onClick: () => {
+              setLayoutPrefs((prev) => ({
+                ...prev,
+                sidebarCollapsed: false,
+                sidebarTab: 'export',
+                collapsedSections: {
+                  ...prev.collapsedSections,
+                  post: false,
+                },
+              }));
+            },
+          },
+        });
+      } else {
+        dismissToast('imported-custom-gcode');
+      }
       const ok = await saveProjectToIndexedDb(useProjectStore.getState().getProjectSnapshot());
       setAutosaveMeta(ok ? 'saved' : 'error', ok ? snapshot.savedAt : undefined);
       if (!ok) {
@@ -751,6 +792,7 @@ export function App() {
 
   const handleResetProject = () => {
     resetProject();
+    dismissToast('imported-custom-gcode');
     setHighlightedGcodeMove(null);
     setLastHeightmapMeta(null);
     setShowSaveToolForm(false);
@@ -762,6 +804,7 @@ export function App() {
     try {
       const snapshot = await loadExampleProjectSnapshot(example.id);
       loadProjectSnapshot(snapshot);
+      dismissToast('imported-custom-gcode');
       setHighlightedGcodeMove(null);
       setLastHeightmapMeta(null);
       setShowSaveToolForm(false);

@@ -6,6 +6,7 @@
 
 import { tessellateArcSegment } from './arcs';
 import { computeLateralRapidDistanceMm } from './optimize';
+import { countCustomPostGcodeLines } from './post/grbl';
 import {
   JobConfig,
   MOVE_ARC,
@@ -274,6 +275,26 @@ export function computePreFlightSummary(
       detail: `Safe Z is ${job.safeZMm.toFixed(2)} mm — verify clearance above clamps and bowed stock.`,
       targetTab: 'design',
       targetSection: 'stock',
+    });
+  }
+
+  const customPost = countCustomPostGcodeLines(job.postProcessor);
+  if (customPost.totalLines > 0) {
+    const parts: string[] = [];
+    if (customPost.preambleLines > 0) {
+      parts.push(`${customPost.preambleLines} preamble line${customPost.preambleLines === 1 ? '' : 's'}`);
+    }
+    if (customPost.postambleLines > 0) {
+      parts.push(`${customPost.postambleLines} postamble line${customPost.postambleLines === 1 ? '' : 's'}`);
+    }
+    warnings.push({
+      id: 'custom_post_gcode',
+      code: 'custom_post_gcode',
+      severity: 'warning',
+      title: 'Custom G-code preamble/postamble active',
+      detail: `Review ${parts.join(' and ')} in GRBL Post-Processor before exporting or running on your CNC.`,
+      targetTab: 'export',
+      targetSection: 'post',
     });
   }
 
