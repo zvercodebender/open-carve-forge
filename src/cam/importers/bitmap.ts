@@ -1,5 +1,11 @@
 import { Contour2D, Point2D } from '../types';
 
+/** Maximum allowed bitmap width or height (pixels) for Marching-Squares contour tracing. */
+export const MAX_BITMAP_TRACE_DIMENSION = 4096;
+
+/** Maximum allowed total pixel count (`width * height`) for Marching-Squares contour tracing. */
+export const MAX_BITMAP_TRACE_PIXELS = 4096 * 4096;
+
 export interface BitmapInput {
   width: number;
   height: number;
@@ -59,12 +65,13 @@ function buildPaddedBinaryMask(
 
   for (let y = 0; y < height; y++) {
     const dstRow = (y + 1) * pw + 1;
+    const srcRow = y * width;
     for (let x = 0; x < width; x++) {
       let lum: number;
       if (isGray) {
-        lum = data[y * width + x] ?? 255;
+        lum = data[srcRow + x] ?? 255;
       } else {
-        const off = (y * width + x) * 4;
+        const off = (srcRow + x) * 4;
         const r = data[off] ?? 255;
         const g = data[off + 1] ?? 255;
         const b = data[off + 2] ?? 255;
@@ -90,7 +97,9 @@ function despeckleMask(mask: Uint8Array, pw: number, ph: number, minAreaPx: numb
   const total = pw * ph;
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
-  const component = new Int32Array(total);
+  // Only components strictly smaller than minAreaPx are ever inverted, so cap
+  // the component scratch buffer at minAreaPx instead of allocating a full-image array.
+  const component = new Int32Array(Math.min(total, minAreaPx));
 
   for (let targetVal = 1; targetVal >= 0; targetVal--) {
     visited.fill(0);
@@ -110,7 +119,10 @@ function despeckleMask(mask: Uint8Array, pw: number, ph: number, minAreaPx: numb
 
         while (qHead < qTail) {
           const idx = queue[qHead++];
-          component[compLen++] = idx;
+          if (compLen < minAreaPx) {
+            component[compLen] = idx;
+          }
+          compLen++;
 
           const cx = idx % pw;
           const cy = (idx - cx) / pw;
@@ -421,8 +433,54 @@ export function traceBitmapToContours(
   stockWidthMm = 100,
   stockHeightMm = 100
 ): Contour2D[] {
-  if (input.width < 2 || input.height < 2 || input.data.length === 0) {
+  if (
+    !Number.isInteger(input.width) ||
+    !Number.isInteger(input.height) ||
+    input.width < 2 ||
+    input.height < 2 ||
+    input.data.length === 0
+  ) {
     return [];
+  }
+  const pixelCount = input.width * input.height;
+  if (
+    input.width > MAX_BITMAP_TRACE_DIMENSION ||
+    input.height > MAX_BITMAP_TRACE_DIMENSION
+  ) {
+    const exceededAxes: string[] = [];
+    if (input.width > MAX_BITMAP_TRACE_DIMENSION) {
+      exceededAxes.push(`width ${input.width.toLocaleString()}px`);
+    }
+    if (input.height > MAX_BITMAP_TRACE_DIMENSION) {
+      exceededAxes.push(`height ${input.height.toLocaleString()}px`);
+    }
+    throw new Error(
+      `Bitmap dimensions (${input.width}×${input.height}, ${pixelCount.toLocaleString()} pixels; ${exceededAxes.join(' and ')}) exceed maximum allowed ${MAX_BITMAP_TRACE_DIMENSION.toLocaleString()}px per axis — resize or downscale the image before tracing.`
+    );
+  }
+  if (pixelCount > MAX_BITMAP_TRACE_PIXELS) {
+    throw new Error(
+      `Bitmap size (${input.width}×${input.height} = ${pixelCount.toLocaleString()} pixels) exceeds maximum allowed limit (${MAX_BITMAP_TRACE_PIXELS.toLocaleString()} pixels) — downscale the image before tracing.`
+    );
+  }
+  if (input.format === 'rgba' && input.data.length < pixelCount * 4) {
+    throw new Error(
+      `Invalid RGBA bitmap buffer length for ${input.width}×${input.height} image: expected at least ${(pixelCount * 4).toLocaleString()} bytes, got ${input.data.length.toLocaleString()} bytes.`
+    );
+  }
+  if (input.format === 'gray' && input.data.length < pixelCount) {
+    throw new Error(
+      `Invalid grayscale bitmap buffer length for ${input.width}×${input.height} image: expected at least ${pixelCount.toLocaleString()} bytes, got ${input.data.length.toLocaleString()} bytes.`
+    );
+  }
+  if (
+    !input.format &&
+    input.data.length !== pixelCount &&
+    input.data.length < pixelCount * 4
+  ) {
+    throw new Error(
+      `Invalid bitmap buffer length (${input.data.length.toLocaleString()} bytes) for ${input.width}×${input.height} image: expected ${pixelCount.toLocaleString()} bytes (grayscale) or ${(pixelCount * 4).toLocaleString()} bytes (RGBA).`
+    );
   }
 
   const cfg: BitmapTraceParams = {

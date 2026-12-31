@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { getContourBounds } from '../src/cam/cad';
 import { computeJob } from '../src/cam/engine';
-import { traceBitmapToContours } from '../src/cam/importers/bitmap';
+import {
+  MAX_BITMAP_TRACE_DIMENSION,
+  traceBitmapToContours,
+} from '../src/cam/importers/bitmap';
 import {
   MAX_DXF_CONTOURS,
   MAX_DXF_INSERT_ARRAY_AXIS,
@@ -485,5 +488,42 @@ describe('Pure TypeScript Bitmap / Image Contour Tracer', () => {
     const maleInlayRes = computeJob({ ...baseJob, mode: 'inlay_male_plug' });
     expect(maleInlayRes.segments.length).toBeGreaterThan(0);
     assertGrblSafe(maleInlayRes.gcode, baseJob.safeZMm, baseJob.maxCutDepthMm);
+  });
+
+  it('rejects oversized bitmap dimensions and truncated pixel buffers cleanly', () => {
+    expect(() =>
+      traceBitmapToContours({
+        width: MAX_BITMAP_TRACE_DIMENSION + 1,
+        height: 16,
+        data: new Uint8Array(64),
+        format: 'gray',
+      })
+    ).toThrow(/width 4,097px.*exceed maximum allowed 4,096px per axis/i);
+
+    expect(() =>
+      traceBitmapToContours({
+        width: 32,
+        height: 32,
+        data: new Uint8Array(100),
+        format: 'rgba',
+      })
+    ).toThrow(/Invalid RGBA bitmap buffer length for 32×32 image: expected at least 4,096 bytes, got 100 bytes/i);
+
+    expect(() =>
+      traceBitmapToContours({
+        width: 32,
+        height: 32,
+        data: new Uint8Array(100),
+        format: 'gray',
+      })
+    ).toThrow(/Invalid grayscale bitmap buffer length for 32×32 image: expected at least 1,024 bytes, got 100 bytes/i);
+
+    expect(() =>
+      traceBitmapToContours({
+        width: 32,
+        height: 32,
+        data: new Uint8Array(100),
+      })
+    ).toThrow(/expected 1,024 bytes \(grayscale\) or 4,096 bytes \(RGBA\)/i);
   });
 });

@@ -1,9 +1,13 @@
 import { Image as ImageIcon, Upload } from 'lucide-react';
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { BitmapTraceParams, DEFAULT_BITMAP_TRACE_PARAMS } from '../cam/importers/bitmap';
+import { pushToast } from '../store/toastStore';
 import { DisplayUnit, displayToMm, mmToDisplay, unitLabel } from '../utils/units';
 
 const MAX_TRACE_DIM_PX = 640;
+
+/** Maximum allowed uploaded bitmap file size in bytes (`50 MiB`) before main-thread decoding. */
+export const MAX_BITMAP_FILE_BYTES = 50 * 1024 * 1024;
 
 interface DecodedBitmap {
   filename: string;
@@ -59,15 +63,22 @@ export function BitmapTracePanel({
     if (!file) return;
 
     setDecodeError(null);
+    let objectUrl: string | null = null;
     try {
-      const objectUrl = URL.createObjectURL(file);
+      if (file.size > MAX_BITMAP_FILE_BYTES) {
+        throw new Error(
+          `Image file (${(file.size / (1024 * 1024)).toFixed(1)} MiB) exceeds maximum allowed size (${Math.round(MAX_BITMAP_FILE_BYTES / (1024 * 1024))} MiB) — resize or compress the image before uploading.`
+        );
+      }
+
+      objectUrl = URL.createObjectURL(file);
+      const srcUrl = objectUrl;
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
         el.onerror = () => reject(new Error('Unsupported or corrupted image file.'));
-        el.src = objectUrl;
+        el.src = srcUrl;
       });
-      URL.revokeObjectURL(objectUrl);
 
       const scale = Math.min(
         1,
@@ -95,7 +106,18 @@ export function BitmapTracePanel({
       setBitmap(decoded);
       triggerTrace(decoded, params);
     } catch (err) {
-      setDecodeError(err instanceof Error ? err.message : 'Failed to decode image.');
+      const message = err instanceof Error ? err.message : 'Failed to decode image.';
+      setDecodeError(message);
+      pushToast({
+        id: 'import-bitmap',
+        severity: 'error',
+        title: message,
+        description: file.name,
+      });
+    } finally {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     }
   };
 
