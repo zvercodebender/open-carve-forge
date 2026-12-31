@@ -248,10 +248,10 @@ describe('Part A: Headless SVG Path & Contour Importer', () => {
   });
 
   it('rejects deeply nested SVG groups, excessive contour counts, and ignores __proto__ attributes', () => {
-    // 1. Prototype-pollution attributes are ignored cleanly without affecting Object.prototype
+    // 1. Prototype-pollution attributes (mixed case & quoted/unquoted) are ignored cleanly without affecting Object.prototype
     const protoSvg = `
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50" width="50mm" height="50mm" __proto__="polluted" constructor="bad">
-        <rect id="safe" __proto__="x" x="5" y="5" width="20" height="10" />
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50" width="50mm" height="50mm" __proto__="polluted" CONSTRUCTOR="bad" Prototype='x'>
+        <rect id="safe" __proto__="x" x=5 y='5' width="20" height="10" />
       </svg>
     `;
     const safeContours = parseSvgToContours(protoSvg);
@@ -259,7 +259,7 @@ describe('Part A: Headless SVG Path & Contour Importer', () => {
     expect(safeContours[0].id).toBe('safe');
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 
-    // 2. Excessive <g> nesting depth throws cleanly
+    // 2. Excessive <g> nesting depth throws actionable error referencing tag & limit
     const depth = MAX_SVG_NESTING_DEPTH + 4;
     const deepSvg =
       `<svg viewBox="0 0 50 50" width="50mm" height="50mm">` +
@@ -267,14 +267,14 @@ describe('Part A: Headless SVG Path & Contour Importer', () => {
       '<rect x="1" y="1" width="10" height="10" />' +
       '</g>'.repeat(depth) +
       '</svg>';
-    expect(() => parseSvgToContours(deepSvg)).toThrow(/nesting depth exceeds/i);
+    expect(() => parseSvgToContours(deepSvg)).toThrow(/nesting depth exceeds.*<g>.*flatten/i);
 
-    // 3. Excessive contour count throws cleanly
+    // 3. Excessive contour count throws actionable error referencing tag & guidance
     const rectChunk = '<rect x="1" y="1" width="2" height="2" />';
     const hugeSvg = `<svg viewBox="0 0 50 50" width="50mm" height="50mm">${rectChunk.repeat(
       MAX_SVG_CONTOURS + 5
     )}</svg>`;
-    expect(() => parseSvgToContours(hugeSvg)).toThrow(/contour count exceeds/i);
+    expect(() => parseSvgToContours(hugeSvg)).toThrow(/contour count exceeds.*<rect>.*simplify/i);
   });
 });
 

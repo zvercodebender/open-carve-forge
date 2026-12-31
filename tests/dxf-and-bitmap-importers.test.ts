@@ -293,7 +293,7 @@ describe('Pure TypeScript DXF Vector Importer', () => {
       '71', '2',
       '0', 'ENDSEC', '0', 'EOF',
     ].join('\n');
-    expect(() => parseDxfToContours(hugeGridDxf)).toThrow(/INSERT array/i);
+    expect(() => parseDxfToContours(hugeGridDxf)).toThrow(/INSERT "DOT" array.*explode/i);
 
     // 3. Exponential nested block amplification bomb (16^4 = 65,536 squares > MAX_DXF_CONTOURS)
     const bombLines: string[] = [

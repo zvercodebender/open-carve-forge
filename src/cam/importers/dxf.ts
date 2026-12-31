@@ -772,7 +772,7 @@ function flattenEntitiesToContours(
         ent.cols * ent.rows > MAX_DXF_INSERT_GRID_CELLS
       ) {
         throw new Error(
-          `DXF INSERT array (${ent.cols}×${ent.rows}) exceeds maximum allowed limit (${MAX_DXF_INSERT_ARRAY_AXIS}/axis, ${MAX_DXF_INSERT_GRID_CELLS} cells).`
+          `DXF INSERT "${ent.blockName}" array (${ent.cols}×${ent.rows}) exceeds maximum allowed limit (${MAX_DXF_INSERT_ARRAY_AXIS}/axis, ${MAX_DXF_INSERT_GRID_CELLS} cells) — explode or reduce array repeats in CAD before importing.`
         );
       }
 
@@ -908,13 +908,13 @@ function flattenEntitiesToContours(
     if (mmPts.length >= (closed ? 3 : 2)) {
       if (out.length + 1 > MAX_DXF_CONTOURS) {
         throw new Error(
-          `DXF contour count exceeds maximum allowed limit (${MAX_DXF_CONTOURS}).`
+          `DXF contour count exceeds maximum allowed limit (${MAX_DXF_CONTOURS}) while expanding ${ent.type} on layer "${resolvedLayer}" — simplify or split the DXF in CAD before importing.`
         );
       }
       counter.vertices += mmPts.length;
       if (counter.vertices > MAX_DXF_TOTAL_VERTICES) {
         throw new Error(
-          `DXF vertex count exceeds maximum allowed limit (${MAX_DXF_TOTAL_VERTICES}).`
+          `DXF vertex count (${counter.vertices}) exceeds maximum allowed limit (${MAX_DXF_TOTAL_VERTICES}) while expanding ${ent.type} on layer "${resolvedLayer}" — simplify dense splines/polylines before importing.`
         );
       }
       counter.n += 1;

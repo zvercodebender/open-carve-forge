@@ -47,6 +47,12 @@ All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock
 - **Portable `.ocf` Project Files (`src/cam/project.ts`):** JSON files (`format: "open-carve-forge-project"`, `version: 1`) saved/opened via native OS file pickers (`src/utils/fileDialog.ts` using `showSaveFilePicker` with anchor-download fallback). Heightmaps are encoded as lossless IEEE-754 little-endian `Float32Array` Base64.
 - **Backwards Compatibility:** Both IndexedDB hydration and `.ocf` imports flow through `parseProjectFromObject()`, which validates finite numbers and supplies safe defaults for any fields absent in older `.ocf` or legacy `.ovc` files.
 
+## Untrusted File Importer Safety Bounds
+All client-side file importers execute off the main thread in `src/workers/cam.worker.ts` with explicit resource ceilings so malformed or adversarial files fail cleanly with actionable error messages rather than hanging or exhausting browser memory:
+- **SVG (`src/cam/importers/svg.ts`):** Linear-time character-scanner attribute parsing (`Object.create(null)`, case-insensitive `__proto__`/`constructor`/`prototype` filtering, `MAX_SVG_ELEMENT_ATTRS = 128`), `<g>`/`<a>`/`<svg>` nesting cap (`MAX_SVG_NESTING_DEPTH = 64`), and global geometry budgets (`MAX_SVG_CONTOURS = 20,000`, `MAX_SVG_TOTAL_VERTICES = 250,000`).
+- **DXF (`src/cam/importers/dxf.ts`):** Active-block cycle detection (`visitingBlocks` with sibling-reuse preservation), `INSERT` nesting depth (`MAX_DXF_INSERT_DEPTH = 16`) and array repeat limits (`MAX_DXF_INSERT_ARRAY_AXIS = 256`, `MAX_DXF_INSERT_GRID_CELLS = 4096`), and global geometry budgets (`MAX_DXF_CONTOURS = 20,000`, `MAX_DXF_TOTAL_VERTICES = 250,000`).
+- **16-Bit PNG & 16/32-Bit TIFF Heightmaps (`src/cam/importers/heightmap.ts`, `inflate.ts`):** Strict decompressed stream byte cap (`DEFAULT_MAX_DECOMPRESSED_BYTES = 128 MiB`, tightened to exact PNG scanline size), dimension/pixel ceilings (`MAX_HEIGHTMAP_DIMENSION = 8192`, `MAX_HEIGHTMAP_PIXELS = 32,000,000`), and TIFF IFD/tag/strip/tile caps (`MAX_TIFF_IFD_ENTRIES = 1024`, `MAX_TIFF_TAG_VALUES = 65,536`, `MAX_TIFF_CHUNKS = 65,536`).
+
 ## Module Directory Map
 
 | Area | Modules | Responsibility |
