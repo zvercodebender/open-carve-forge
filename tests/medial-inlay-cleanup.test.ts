@@ -6,7 +6,7 @@ import {
   solvePrismaticInlay,
   solvePrismaticInlayTwoBit,
 } from '../src/cam/solvers/inlay';
-import { Contour2D, JobConfig, MOVE_FEED } from '../src/cam/types';
+import { Contour2D, JobConfig, MOVE_FEED, ToolpathSegment } from '../src/cam/types';
 
 function assertGrblSafe(gcode: string, safeZMm: number, maxCutDepthMm: number): void {
   const lines = gcode.trim().split('\n');
@@ -248,7 +248,7 @@ describe('True Medial-Axis Prismatic Inlay & Two-Bit Cleanup', () => {
       ],
     };
 
-    const segLength = (segs: typeof baseInlayJob extends never ? never : ReturnType<typeof solvePrismaticInlay>) =>
+    const totalSegmentLengthMm = (segs: ToolpathSegment[]) =>
       segs.reduce((acc, s) => acc + Math.hypot(s.x2 - s.x1, s.y2 - s.y1, s.z2 - s.z1), 0);
 
     for (const shape of ['none', 'box', 'circle'] as const) {
@@ -265,7 +265,7 @@ describe('True Medial-Axis Prismatic Inlay & Two-Bit Cleanup', () => {
           contours: [shield, innerDiamond],
         };
 
-        const singleBitLen = segLength(
+        const singleBitLen = totalSegmentLengthMm(
           solvePrismaticInlay({ ...twoBitJob, clearanceTool: undefined })
         );
         const res = solvePrismaticInlayTwoBit(twoBitJob, quarterEndmill);
@@ -301,7 +301,7 @@ describe('True Medial-Axis Prismatic Inlay & Two-Bit Cleanup', () => {
         expect(cleansDiamondTips).toBe(true);
 
         // V-bit travel distance must drop dramatically (> 50% reduction even on tight 6 mm contour trench)
-        expect(segLength(res.vbitSegments)).toBeLessThan(singleBitLen * 0.5);
+        expect(totalSegmentLengthMm(res.vbitSegments)).toBeLessThan(singleBitLen * 0.5);
 
         const jobRes = computeJob(twoBitJob);
         assertGrblSafe(jobRes.gcode, twoBitJob.safeZMm, twoBitJob.maxCutDepthMm);
