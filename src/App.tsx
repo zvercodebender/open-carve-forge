@@ -1026,15 +1026,25 @@ export function App() {
   const showStepover = job.mode !== 'profile';
 
   const isCustomTool = !isBuiltinToolId(job.tool.id);
-  const savedDefaultTool = defaultTools.find((t) => t.id === job.tool.id);
+  const savedDefaultTool = useMemo(
+    () => defaultTools.find((t) => t.id === job.tool.id),
+    [defaultTools, job.tool.id]
+  );
   const isToolModifiedFromDefault =
     !savedDefaultTool || !areToolsEquivalent(job.tool, savedDefaultTool);
   const isBuiltinModifiedFromFactory =
     !isCustomTool &&
     (isToolModifiedFromFactoryDefault(job.tool) ||
       (savedDefaultTool ? isToolModifiedFromFactoryDefault(savedDefaultTool) : false));
-  const recommendedTools = tools.filter((t) => isToolRecommendedForMode(t.type, job.mode));
-  const otherTools = tools.filter((t) => !isToolRecommendedForMode(t.type, job.mode));
+  const { recommendedTools, otherTools } = useMemo(() => {
+    const rec: typeof tools = [];
+    const other: typeof tools = [];
+    for (const t of tools) {
+      if (isToolRecommendedForMode(t.type, job.mode)) rec.push(t);
+      else other.push(t);
+    }
+    return { recommendedTools: rec, otherTools: other };
+  }, [tools, job.mode]);
   const isCurrentToolRecommended = isToolRecommendedForMode(job.tool.type, job.mode);
   const savedTimeLabel = formatSavedTime(lastSavedAt);
 

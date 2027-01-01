@@ -5,11 +5,13 @@ import {
   isBuiltinToolId,
   isToolModifiedFromFactoryDefault,
   MAX_TOOL_LIBRARY_JSON_BYTES,
+  MAX_USER_TOOLS,
   parseToolLibraryFromJson,
   restoreToolsFromStorage,
   sanitizeToolBit,
   serializeToolLibraryToJson,
 } from '../src/cam/presets';
+import { parseProjectFromJson } from '../src/cam/project';
 import { ToolBit } from '../src/cam/types';
 import { useProjectStore } from '../src/store/projectStore';
 
@@ -217,6 +219,32 @@ describe('Per-Project Tool Edit Retention & User Default Tool Library (#77)', ()
     expect(() =>
       parseToolLibraryFromJson(' '.repeat(MAX_TOOL_LIBRARY_JSON_BYTES + 10))
     ).toThrow(/empty|exceeds maximum/i);
+    expect(() =>
+      parseToolLibraryFromJson(
+        JSON.stringify({
+          format: 'open-carve-forge-tools',
+          version: 1,
+          tools: Array.from({ length: MAX_USER_TOOLS + 1 }, (_, i) => ({
+            ...DEFAULT_TOOLS[0],
+            id: `tool-${i}`,
+          })),
+        })
+      )
+    ).toThrow(/exceeding the maximum allowed limit/i);
+
+    // Rejects .ocf projects that embed more than MAX_USER_TOOLS presets
+    const oversizedProject = useProjectStore.getState().getProjectSnapshot();
+    const oversizedJson = JSON.stringify({
+      format: 'open-carve-forge-project',
+      version: 1,
+      ...oversizedProject,
+      tools: Array.from({ length: MAX_USER_TOOLS + 1 }, (_, i) => ({
+        ...DEFAULT_TOOLS[0],
+        id: `ocf-tool-${i}`,
+      })),
+    });
+    expect(() => parseProjectFromJson(oversizedJson)).toThrow(/tool count.*exceeds maximum/i);
+
     expect(sanitizeToolBit({ id: '__proto__', type: 'vbit', diameterMm: 6 })).toBeNull();
     expect(restoreToolsFromStorage('corrupt-json')).toHaveLength(DEFAULT_TOOLS.length);
   });

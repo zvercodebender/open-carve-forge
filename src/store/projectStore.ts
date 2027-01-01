@@ -23,6 +23,7 @@ import {
   DEFAULT_TOOLS,
   getFactoryDefaultTool,
   isBuiltinToolId,
+  MAX_USER_TOOLS,
   mergeToolsWithFactoryDefaults,
   parseToolLibraryFromJson,
   restoreToolsFromStorage,
@@ -482,6 +483,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           name: tool.name.trim() || 'Custom Tool',
         };
       const exists = state.tools.some((t) => t.id === normalized.id);
+      if (!exists && state.tools.length >= MAX_USER_TOOLS) {
+        return state;
+      }
       const nextTools = exists
         ? state.tools.map((t) => (t.id === normalized.id ? { ...normalized } : t))
         : [...state.tools, { ...normalized }];

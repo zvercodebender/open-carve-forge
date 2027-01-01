@@ -7,10 +7,10 @@ export const TOOL_LIBRARY_FILE_FORMAT = 'open-carve-forge-tools' as const;
 export const TOOL_LIBRARY_FILE_VERSION = 1 as const;
 
 /** Maximum number of tools retained in a saved or imported tool library. */
-export const MAX_USER_TOOLS = 128;
+export const MAX_USER_TOOLS = 256;
 
-/** Maximum allowed tool library JSON text payload size (`2 MiB`). */
-export const MAX_TOOL_LIBRARY_JSON_BYTES = 2 * 1024 * 1024;
+/** Maximum allowed tool library JSON text payload size (`5 MiB`). */
+export const MAX_TOOL_LIBRARY_JSON_BYTES = 5 * 1024 * 1024;
 
 const VALID_TOOL_TYPES = new Set<ToolType>([
   'vbit',
@@ -312,7 +312,8 @@ export function restoreToolsFromStorage(rawJson: string | null): ToolBit[] {
       return DEFAULT_TOOLS.map((t) => ({ ...t }));
     }
     const valid: ToolBit[] = [];
-    for (const item of rawList.slice(0, MAX_USER_TOOLS)) {
+    for (const item of rawList) {
+      if (valid.length >= MAX_USER_TOOLS) break;
       const clean = sanitizeToolBit(item);
       if (clean) valid.push(clean);
     }
@@ -383,8 +384,14 @@ export function parseToolLibraryFromJson(json: string): ToolBit[] {
     throw new Error('Tool library JSON must be an object or array of tools.');
   }
 
+  if (rawList.length > MAX_USER_TOOLS) {
+    throw new Error(
+      `Tool library contains ${rawList.length.toLocaleString()} entries, exceeding the maximum allowed limit of ${MAX_USER_TOOLS} tool presets.`
+    );
+  }
+
   const valid: ToolBit[] = [];
-  for (const item of rawList.slice(0, MAX_USER_TOOLS)) {
+  for (const item of rawList) {
     const clean = sanitizeToolBit(item);
     if (clean) valid.push(clean);
   }
