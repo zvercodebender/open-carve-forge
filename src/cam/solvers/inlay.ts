@@ -1,4 +1,5 @@
 import {
+  area,
   difference,
   EndType,
   FillRule,
@@ -383,10 +384,17 @@ function emitClosedPathsAtZ(
 }
 
 /**
- * Builds the outer relief pocket boundary around `plugBoundary` for `inlay_male_plug`:
- * - `'none'`: contour-hugging rounded relief trench
+ * Builds the solid, hole-free outer relief pocket boundary around `plugBoundary` for `inlay_male_plug`:
+ * - `'none'`: contour-hugging rounded relief trench inflated from outer shells only (filling any
+ *   interior holes or merged-border enclosed cavities so `difference(trenchOuter, plugBoundary)`
+ *   clears 100% of every interior pocket without leaving uncut center pillars)
  * - `'box'`: F-Engrave-style rectangular bounding box frame
  * - `'circle'`: F-Engrave-style circular bounding frame
+ *
+ * @param plugBoundary Normalized Clipper2 `Paths64` of the expanded proud male plug (`1000` units/mm).
+ * @param borderShape Outer relief border style (`'none'`, `'box'`, or `'circle'`).
+ * @param marginMm Outer relief trench width beyond `plugBoundary` in millimeters (`mm`).
+ * @returns Solid hole-free outer relief boundary (`Paths64`).
  */
 export function buildMalePlugOuterBorder(
   plugBoundary: Paths64,
@@ -437,14 +445,28 @@ export function buildMalePlugOuterBorder(
     return union([circlePath], FillRule.EvenOdd);
   }
 
-  return inflatePaths(
-    plugBoundary,
+  // Contour border ('none'): fill interior holes before inflating so positive inflation never
+  // shrinks interior pockets into uncut center pillars, and strip any enclosed holes created
+  // when adjacent outer contour trenches merge.
+  const positiveOuterShells = plugBoundary.filter((path) => area(path) > 0);
+  const filledOuterShells =
+    positiveOuterShells.length > 0
+      ? union(positiveOuterShells, FillRule.NonZero)
+      : plugBoundary;
+
+  const inflatedOuter = inflatePaths(
+    filledOuterShells,
     marginMm * CLIPPER_SCALE,
     JoinType.Round,
     EndType.Polygon,
     MITER_LIMIT,
     arcTol
   );
+
+  const solidOuterShells = inflatedOuter.filter((path) => area(path) > 0);
+  return solidOuterShells.length > 0
+    ? union(solidOuterShells, FillRule.NonZero)
+    : inflatedOuter;
 }
 
 function solveFemalePocketTwoBit(

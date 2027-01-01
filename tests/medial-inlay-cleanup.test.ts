@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeJob } from '../src/cam/engine';
 import { DEFAULT_TOOLS } from '../src/cam/presets';
+import { simulateStockCarving } from '../src/cam/simulation';
 import {
   computeInlayMetrics,
   solvePrismaticInlay,
@@ -345,5 +346,227 @@ describe('True Medial-Axis Prismatic Inlay & Two-Bit Cleanup', () => {
       (s) => Math.hypot((s.x1 + s.x2) / 2 - 50, (s.y1 + s.y2) / 2 - 50) < 3.0
     );
     expect(vbitClearsSmallHole).toBe(true);
+  });
+
+  it('fully clears interior pockets to their center in contour-border male plugs with 1/16", 1/4", and single-bit modes (#86)', () => {
+    const sixteenthEndmill = DEFAULT_TOOLS.find((t) => t.id === 'endmill-1.5875')!;
+    const shield: Contour2D = {
+      id: 'crest-shield',
+      closed: true,
+      points: [
+        { x: 50, y: 84 },
+        { x: 78, y: 72 },
+        { x: 75, y: 43 },
+        { x: 63, y: 26 },
+        { x: 50, y: 15 },
+        { x: 37, y: 26 },
+        { x: 25, y: 43 },
+        { x: 22, y: 72 },
+      ],
+    };
+    const innerDiamond: Contour2D = {
+      id: 'crest-diamond',
+      closed: true,
+      points: [
+        { x: 50, y: 67 },
+        { x: 62, y: 50 },
+        { x: 50, y: 33 },
+        { x: 38, y: 50 },
+      ],
+    };
+
+    const sampleSimZ = (
+      grid: { width: number; height: number; heights: Float32Array },
+      stockW: number,
+      stockH: number,
+      xMm: number,
+      yMm: number
+    ): number => {
+      const ix = Math.round((xMm / stockW) * (grid.width - 1));
+      const iy = Math.round((yMm / stockH) * (grid.height - 1));
+      return grid.heights[iy * grid.width + ix];
+    };
+
+    // 1. Two-bit mode (1/16" and 1/4" cleanup bits) with default Contour ('none') border
+    for (const flatBit of [sixteenthEndmill, quarterEndmill]) {
+      const job: JobConfig = {
+        ...baseInlayJob,
+        mode: 'inlay_male_plug',
+        clearanceTool: flatBit,
+        inlay: {
+          ...baseInlayJob.inlay!,
+          plugBorderShape: 'none',
+          plugBorderMarginMm: 6.0,
+        },
+        contours: [shield, innerDiamond],
+      };
+
+      const metrics = computeInlayMetrics(job);
+      const res = solvePrismaticInlayTwoBit(job, flatBit);
+
+      // Cleanup bit alone must sweep across the exact center (50, 50) of the inner diamond
+      const flatGrid = simulateStockCarving(
+        job,
+        [{ tool: flatBit, segments: res.clearanceSegments }],
+        121
+      );
+      expect(sampleSimZ(flatGrid, job.stockWidthMm, job.stockHeightMm, 50, 50)).toBeCloseTo(
+        -metrics.malePlugDepthMm,
+        2
+      );
+      // Sample around the interior diamond floor to confirm zero uncut center pillar
+      for (const [px, py] of [
+        [50, 50],
+        [46, 50],
+        [54, 50],
+        [50, 44],
+        [50, 56],
+      ]) {
+        expect(sampleSimZ(flatGrid, job.stockWidthMm, job.stockHeightMm, px, py)).toBeCloseTo(
+          -metrics.malePlugDepthMm,
+          2
+        );
+      }
+
+      // Proud shield wall between outer shield and inner diamond (e.g. x=69, y=50) must stay proud at Z=0
+      const fullGrid = simulateStockCarving(
+        job,
+        [
+          { tool: flatBit, segments: res.clearanceSegments },
+          { tool: vbit60, segments: res.vbitSegments },
+        ],
+        121
+      );
+      expect(sampleSimZ(fullGrid, job.stockWidthMm, job.stockHeightMm, 69, 50)).toBeCloseTo(0, 2);
+    }
+
+    // 2. Single-bit V-carve mode with Contour ('none') border must clear into the inner diamond
+    //    center (previously left completely uncut at Z = 0.0 due to the shrunk interior hole)
+    const singleJob: JobConfig = {
+      ...baseInlayJob,
+      mode: 'inlay_male_plug',
+      inlay: {
+        ...baseInlayJob.inlay!,
+        plugBorderShape: 'none',
+        plugBorderMarginMm: 6.0,
+      },
+      contours: [shield, innerDiamond],
+    };
+    const singleMetrics = computeInlayMetrics(singleJob);
+    const singleSegs = solvePrismaticInlay(singleJob);
+    const vbitStepoverMm = vbit60.diameterMm * vbit60.stepoverRatio;
+    const minDistToDiamondCenter = singleSegs.reduce(
+      (min, s) =>
+        Math.min(
+          min,
+          Math.hypot(s.x1 - 50, s.y1 - 50),
+          Math.hypot(s.x2 - 50, s.y2 - 50)
+        ),
+      Infinity
+    );
+    expect(minDistToDiamondCenter).toBeLessThan(vbitStepoverMm * 1.25);
+    const singleGrid = simulateStockCarving(
+      singleJob,
+      [{ tool: vbit60, segments: singleSegs }],
+      121
+    );
+    expect(sampleSimZ(singleGrid, singleJob.stockWidthMm, singleJob.stockHeightMm, 50, 50)).toBeLessThan(-1.5);
+    expect(singleMetrics.malePlugDepthMm).toBeCloseTo(4.5, 3);
+
+    // 3. Nested bullseye (depth-0 outer square, depth-1 interior pocket, depth-2 inner proud island):
+    //    Cleanup bit clears the entire interior ring around the proud island without touching the island
+    const makeSquare = (id: string, half: number): Contour2D => ({
+      id,
+      closed: true,
+      points: [
+        { x: 50 - half, y: 50 - half },
+        { x: 50 + half, y: 50 - half },
+        { x: 50 + half, y: 50 + half },
+        { x: 50 - half, y: 50 + half },
+      ],
+    });
+    const bullseyeJob: JobConfig = {
+      ...baseInlayJob,
+      mode: 'inlay_male_plug',
+      clearanceTool: sixteenthEndmill,
+      inlay: {
+        ...baseInlayJob.inlay!,
+        plugBorderShape: 'none',
+        plugBorderMarginMm: 6.0,
+      },
+      contours: [
+        makeSquare('outer-frame', 34),
+        makeSquare('interior-pocket', 26),
+        makeSquare('inner-island', 8),
+      ],
+    };
+    const bullseyeMetrics = computeInlayMetrics(bullseyeJob);
+    const bullseyeRes = solvePrismaticInlayTwoBit(bullseyeJob, sixteenthEndmill);
+    const bullseyeGrid = simulateStockCarving(
+      bullseyeJob,
+      [
+        { tool: sixteenthEndmill, segments: bullseyeRes.clearanceSegments },
+        { tool: vbit60, segments: bullseyeRes.vbitSegments },
+      ],
+      121
+    );
+    // Midpoint of the interior pocket ring (x=67, y=50 — 17 mm from center, 9 mm from inner island & outer pocket wall)
+    expect(sampleSimZ(bullseyeGrid, 100, 100, 67, 50)).toBeCloseTo(-bullseyeMetrics.malePlugDepthMm, 2);
+    expect(sampleSimZ(bullseyeGrid, 100, 100, 33, 50)).toBeCloseTo(-bullseyeMetrics.malePlugDepthMm, 2);
+    // Depth-2 proud inner island center (50, 50) must remain completely uncut at Z = 0
+    expect(sampleSimZ(bullseyeGrid, 100, 100, 50, 50)).toBeCloseTo(0, 2);
+    // Depth-0 proud outer frame (x=80, y=50) must remain uncut at Z = 0
+    expect(sampleSimZ(bullseyeGrid, 100, 100, 80, 50)).toBeCloseTo(0, 2);
+
+    // 4. Two adjacent contours whose contour borders merge around a central enclosed gap must not
+    //    leave an uncut scrap pillar trapped between them
+    const leftBar: Contour2D = {
+      id: 'left-c',
+      closed: true,
+      points: [
+        { x: 25, y: 25 },
+        { x: 48, y: 25 },
+        { x: 48, y: 31 },
+        { x: 33, y: 31 },
+        { x: 33, y: 69 },
+        { x: 48, y: 69 },
+        { x: 48, y: 75 },
+        { x: 25, y: 75 },
+      ],
+    };
+    const rightBar: Contour2D = {
+      id: 'right-c',
+      closed: true,
+      points: [
+        { x: 52, y: 25 },
+        { x: 75, y: 25 },
+        { x: 75, y: 75 },
+        { x: 52, y: 75 },
+        { x: 52, y: 69 },
+        { x: 67, y: 69 },
+        { x: 67, y: 31 },
+        { x: 52, y: 31 },
+      ],
+    };
+    const mergedGapJob: JobConfig = {
+      ...baseInlayJob,
+      mode: 'inlay_male_plug',
+      clearanceTool: sixteenthEndmill,
+      inlay: {
+        ...baseInlayJob.inlay!,
+        plugBorderShape: 'none',
+        plugBorderMarginMm: 6.0,
+      },
+      contours: [leftBar, rightBar],
+    };
+    const mergedMetrics = computeInlayMetrics(mergedGapJob);
+    const mergedRes = solvePrismaticInlayTwoBit(mergedGapJob, sixteenthEndmill);
+    const mergedFlatGrid = simulateStockCarving(
+      mergedGapJob,
+      [{ tool: sixteenthEndmill, segments: mergedRes.clearanceSegments }],
+      121
+    );
+    // Exact center (50, 50) of the 34×38 mm enclosed cavity between the two C-bars must be cleared
+    expect(sampleSimZ(mergedFlatGrid, 100, 100, 50, 50)).toBeCloseTo(-mergedMetrics.malePlugDepthMm, 2);
   });
 });

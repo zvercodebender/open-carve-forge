@@ -41,7 +41,7 @@
 4. **Choose Mirror Axis & Plug Relief Border:**
    - **Mirror Axis:** `X` (flips horizontally — standard when flipping the plug over left-to-right like turning a book page) or `Y` (flips vertically).
    - **Plug Relief Border:**
-     - `Contour Trench` — clears a uniform channel around the plug (fastest cut time).
+     - `Contour Trench` — clears a uniform channel around the outside of the plug plus **100% of every interior pocket** (fastest cut time, with zero uncut center islands).
      - `Bounding Box` — clears a full rectangular pad around the plug (easiest to clamp flat during glue-up).
      - `Bounding Circle` — clears a circular pad around the plug.
    - **Border Margin:** Width of cleared space outside the expanded plug wall (default `>= max(bit diameter, 6 mm)` so the V-bit fully clears the base of the plug).
