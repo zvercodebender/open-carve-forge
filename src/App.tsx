@@ -68,6 +68,7 @@ import {
   PreFlightSummary,
   PreFlightWarning,
   ReliefParams,
+  ToolpathToolMeta,
   TextAlign,
   TextBorderShape,
   ToolType,
@@ -194,9 +195,13 @@ export function App() {
 
   const [vertexBuffer, setVertexBuffer] = useState<Float32Array | null>(null);
   const [moveTypeBuffer, setMoveTypeBuffer] = useState<Uint8Array | null>(null);
+  const [toolIndexBuffer, setToolIndexBuffer] = useState<Uint8Array | null>(null);
+  const [toolPalette, setToolPalette] = useState<ToolpathToolMeta[]>([]);
+  const [hiddenToolIds, setHiddenToolIds] = useState<Set<string>>(() => new Set());
   const [simWidth, setSimWidth] = useState<number>(0);
   const [simHeight, setSimHeight] = useState<number>(0);
   const [simHeights, setSimHeights] = useState<Float32Array | null>(null);
+  const [perToolSimHeights, setPerToolSimHeights] = useState<Float32Array[] | null>(null);
   const [gcode, setGcode] = useState<string>('');
   const [stepFiles, setStepFiles] = useState<Array<Omit<PerStepToolpathFile, 'segments'>>>([]);
   const [preflight, setPreflight] = useState<PreFlightSummary | null>(null);
@@ -416,6 +421,17 @@ export function App() {
       if (data.requestId === computeReqIdRef.current) {
         setVertexBuffer(data.vertexBuffer);
         setMoveTypeBuffer(data.moveTypeBuffer);
+        setToolIndexBuffer(data.toolIndexBuffer);
+        setToolPalette(data.toolPalette ?? []);
+        setHiddenToolIds((prev) => {
+          if (prev.size === 0) return prev;
+          const activeIds = new Set((data.toolPalette ?? []).map((t) => t.toolId));
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (activeIds.has(id)) next.add(id);
+          }
+          return next.size === prev.size ? prev : next;
+        });
         setGcode(data.gcode);
         setEstSeconds(data.estimatedSeconds);
         setStepFiles(data.stepFiles ?? []);
@@ -425,6 +441,7 @@ export function App() {
           setSimWidth(data.simWidth);
           setSimHeight(data.simHeight);
           setSimHeights(data.simHeights);
+          setPerToolSimHeights(data.perToolSimHeights ?? null);
         }
       }
     };
@@ -1178,6 +1195,19 @@ export function App() {
       e.preventDefault();
       setSplitRatio(DEFAULT_SPLIT_RATIO);
     }
+  };
+
+  const handleToggleToolVisibility = (toolId: string) => {
+    setHiddenToolIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(toolId)) next.delete(toolId);
+      else next.add(toolId);
+      return next;
+    });
+  };
+
+  const handleShowAllTools = () => {
+    setHiddenToolIds((prev) => (prev.size === 0 ? prev : new Set()));
   };
 
   const handlePreFlightWarningClick = (warning: PreFlightWarning) => {
@@ -3384,6 +3414,11 @@ export function App() {
               <Canvas2D
                 vertexBuffer={vertexBuffer}
                 moveTypeBuffer={moveTypeBuffer}
+                toolIndexBuffer={toolIndexBuffer}
+                toolPalette={toolPalette}
+                hiddenToolIds={hiddenToolIds}
+                onToggleToolVisibility={handleToggleToolVisibility}
+                onShowAllTools={handleShowAllTools}
                 theme={workshopTheme}
               />
               {isResizingSplit && <div className="absolute inset-0 z-20 cursor-col-resize" />}
@@ -3433,9 +3468,15 @@ export function App() {
                 contours={preview3DContours}
                 vertexBuffer={vertexBuffer}
                 moveTypeBuffer={moveTypeBuffer}
+                toolIndexBuffer={toolIndexBuffer}
+                toolPalette={toolPalette}
+                hiddenToolIds={hiddenToolIds}
+                onToggleToolVisibility={handleToggleToolVisibility}
+                onShowAllTools={handleShowAllTools}
                 simWidth={simWidth}
                 simHeight={simHeight}
                 simHeights={simHeights}
+                perToolSimHeights={perToolSimHeights}
                 tool={job.tool}
                 displayUnit={displayUnit}
                 highlightedMove={highlightedGcodeMove}

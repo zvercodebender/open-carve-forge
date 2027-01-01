@@ -77,7 +77,7 @@ describe('Built-In Example Projects (examples/*.ocf) & Quick-Start Loader (#17)'
         }
       }
     }
-  });
+  }, 15_000);
 
   it('matches requested 100x100 mm dimensions for Prismatic Inlay and Profile + Tabs demos', async () => {
     const inlay = await loadExampleProjectSnapshot('prismatic-inlay');

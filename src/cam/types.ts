@@ -420,12 +420,34 @@ export interface PreFlightSummary {
   warnings: PreFlightWarning[];
 }
 
+/**
+ * Metadata for a distinct cutting tool present in a computed toolpath, indexed by
+ * `ToolpathResult.toolIndexBuffer` (`0..255`) for multi-bit 2D/3D coloring, filtering,
+ * per-tool carved simulation, and animated 3D bit-swap playback.
+ */
+export interface ToolpathToolMeta {
+  /** Zero-based index stored in `toolIndexBuffer` for segments owned by this tool. */
+  toolIndex: number;
+  toolId: string;
+  toolName: string;
+  /** Canonical tool geometry & feeds (`mm`, `deg`, `mm/min`) for 3D playback & simulation. */
+  tool: ToolBit;
+  /** Number of tessellated preview segments in `vertexBuffer` belonging to this tool. */
+  segmentCount: number;
+  /** Distinct operation step names executed by this tool. */
+  stepNames: string[];
+}
+
 export interface ToolpathResult {
   segments: ToolpathSegment[];
   /** Interleaved [x1, y1, z1, x2, y2, z2, ...] for Three.js LineSegments */
   vertexBuffer: Float32Array;
   /** Per-segment move flag (0=Rapid, 1=Feed, 2=Arc) */
   moveTypeBuffer: Uint8Array;
+  /** Per-segment tool palette index (`0..255`) matching `toolPalette[toolIndex]`. */
+  toolIndexBuffer: Uint8Array;
+  /** Ordered metadata for every distinct tool present in `vertexBuffer`. */
+  toolPalette: ToolpathToolMeta[];
   gcode: string;
   estimatedSeconds: number;
   /** Individual per-tool GRBL files when running a multi-operation stack */
