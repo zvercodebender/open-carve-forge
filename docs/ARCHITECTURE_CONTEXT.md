@@ -40,7 +40,8 @@ All geometry parsing, font tessellation, toolpath solving, arc fitting, 3D stock
 - **Zero-Copy Transferable Buffers (`compute_result`):**
   - `vertexBuffer: Float32Array` — flat segment endpoint pairs `[x1, y1, z1, x2, y2, z2, ...]` (6 floats per segment, tessellating `MOVE_ARC` curves for smooth 2D/3D preview).
   - `moveTypeBuffer: Uint8Array` — 1 byte per segment (`0 = MOVE_RAPID (G0)`, `1 = MOVE_FEED (G1)`, `2 = MOVE_ARC (G2/G3)`).
-  - `simHeights: Float32Array` — 2D carved stock heightfield (`simWidth × simHeight`, default 160-cell resolution) rendered as a shaded wood mesh in `Viewport3D.tsx`.
+  - `toolIndexBuffer: Uint8Array` + `toolPalette: ToolpathToolMeta[]` — 1 byte per segment mapping every preview segment to its distinct `ToolBit` for multi-bit 2D/3D color-by-tool rendering, interactive bit filtering, and live 3D playback cutter swapping with timeline tool-change markers.
+  - `simHeights: Float32Array` (+ `perToolSimHeights?: Float32Array[]` for multi-bit jobs) — 2D carved stock heightfield (`simWidth × simHeight`, default 160-cell resolution) rendered as a shaded wood mesh in `Viewport3D.tsx`, supporting instant client-side per-tool simulation filtering via element-wise `min`.
 
 ## Persistence & File Format Architecture
 - **IndexedDB Autosave (`src/store/indexedDb.ts`):** Database `open-carve-forge` (store `projects`, key `autosave-current`), debounced 500 ms plus `pagehide`/`visibilitychange` flush. Stores `ProjectSnapshot` via native structured cloning so `Float32Array` heightmaps require zero Base64 overhead.

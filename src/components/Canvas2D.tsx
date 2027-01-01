@@ -38,7 +38,14 @@ import {
   resolveOperationContours,
 } from '../cam/cad';
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
-import { Contour2D, ManualHoldingTab, MOVE_ARC, MOVE_RAPID, Point2D } from '../cam/types';
+import {
+  Contour2D,
+  ManualHoldingTab,
+  MOVE_ARC,
+  MOVE_RAPID,
+  Point2D,
+  ToolpathToolMeta,
+} from '../cam/types';
 import { useProjectStore } from '../store/projectStore';
 import {
   computeRulerTicks,
@@ -47,7 +54,7 @@ import {
   SNAP_GRID_PRESETS_IN,
   SNAP_GRID_PRESETS_MM,
 } from '../utils/canvasGuides';
-import { getViewportPalette, WorkshopTheme } from '../utils/theme';
+import { getToolAccentColor, getViewportPalette, WorkshopTheme } from '../utils/theme';
 import { displayToMm, mmToDisplay, unitLabel } from '../utils/units';
 
 const RULER_TOP_H = 22;
@@ -146,6 +153,16 @@ function CommitNumericInput({
 export interface Canvas2DProps {
   vertexBuffer: Float32Array | null;
   moveTypeBuffer: Uint8Array | null;
+  /** Per-segment tool palette indices (`0..255`) for multi-bit coloring & filtering. */
+  toolIndexBuffer?: Uint8Array | null;
+  /** Ordered distinct tools present in the computed toolpath. */
+  toolPalette?: ToolpathToolMeta[];
+  /** Optional set of tool IDs currently hidden across 2D & 3D previews. */
+  hiddenToolIds?: ReadonlySet<string>;
+  /** Toggle visibility of a single tool by `toolId`. */
+  onToggleToolVisibility?: (toolId: string) => void;
+  /** Clear all hidden tool filters. */
+  onShowAllTools?: () => void;
   /** Active workspace theme (`'dark'` default or `'bright'` high-contrast workshop mode). */
   theme?: WorkshopTheme;
 }
@@ -229,8 +246,18 @@ function applyDragPreviewToPoint(p: Point2D, drag: DragState | null): Point2D {
   return p;
 }
 
-export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canvas2DProps) {
+export function Canvas2D({
+  vertexBuffer,
+  moveTypeBuffer,
+  toolIndexBuffer = null,
+  toolPalette = [],
+  hiddenToolIds,
+  onToggleToolVisibility,
+  onShowAllTools,
+  theme = 'dark',
+}: Canvas2DProps) {
   const palette = getViewportPalette(theme);
+  const isMultiTool = toolPalette.length > 1;
   const {
     job,
     displayUnit,
@@ -1111,10 +1138,15 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
     return { vertical, horizontal };
   }, [displayUnit, screenToWorld, viewportSize.height, viewportSize.width, worldToScreen]);
 
-  // 2D Toolpath preview paths from worker Float32Array
+  // 2D Toolpath preview paths from worker Float32Array (per-tool colored when multi-bit)
   const toolpathPaths = useMemo(() => {
     if (!showToolpath || !vertexBuffer || vertexBuffer.length < 6) {
-      return { cuts: '', arcs: '', rapids: '' };
+      return {
+        cuts: '',
+        arcs: '',
+        rapids: '',
+        byTool: [] as Array<{ toolIndex: number; color: string; d: string }>,
+      };
     }
     const segCount = Math.floor(vertexBuffer.length / 6);
     const maxSegs = Math.min(segCount, 6000);
@@ -1122,8 +1154,16 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
     const cutParts: string[] = [];
     const arcParts: string[] = [];
     const rapidParts: string[] = [];
+    const perToolParts = isMultiTool ? new Map<number, string[]>() : null;
 
     for (let i = 0; i < segCount; i += step) {
+      const toolIdx =
+        toolIndexBuffer && i < toolIndexBuffer.length ? toolIndexBuffer[i] : 0;
+      if (hiddenToolIds && hiddenToolIds.size > 0) {
+        const meta = toolPalette[toolIdx];
+        if (meta && hiddenToolIds.has(meta.toolId)) continue;
+      }
+
       const off = i * 6;
       const p1 = worldToScreen({ x: vertexBuffer[off], y: vertexBuffer[off + 1] });
       const p2 = worldToScreen({ x: vertexBuffer[off + 3], y: vertexBuffer[off + 4] });
@@ -1132,14 +1172,47 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
       const flag = moveTypeBuffer ? moveTypeBuffer[i] : 1;
       if (flag === MOVE_RAPID) {
         rapidParts.push(cmd);
+      } else if (perToolParts) {
+        let bucket = perToolParts.get(toolIdx);
+        if (!bucket) {
+          bucket = [];
+          perToolParts.set(toolIdx, bucket);
+        }
+        bucket.push(cmd);
       } else if (flag === MOVE_ARC) {
         arcParts.push(cmd);
       } else {
         cutParts.push(cmd);
       }
     }
-    return { cuts: cutParts.join(''), arcs: arcParts.join(''), rapids: rapidParts.join('') };
-  }, [showToolpath, vertexBuffer, moveTypeBuffer, worldToScreen]);
+
+    const byTool: Array<{ toolIndex: number; color: string; d: string }> = [];
+    if (perToolParts) {
+      for (const [toolIdx, parts] of perToolParts.entries()) {
+        byTool.push({
+          toolIndex: toolIdx,
+          color: getToolAccentColor(toolIdx, theme).hex,
+          d: parts.join(''),
+        });
+      }
+    }
+    return {
+      cuts: cutParts.join(''),
+      arcs: arcParts.join(''),
+      rapids: rapidParts.join(''),
+      byTool,
+    };
+  }, [
+    showToolpath,
+    vertexBuffer,
+    moveTypeBuffer,
+    toolIndexBuffer,
+    toolPalette,
+    hiddenToolIds,
+    isMultiTool,
+    theme,
+    worldToScreen,
+  ]);
 
   // Stock rectangle in screen space
   const stockTopLeft = worldToScreen({ x: 0, y: job.stockHeightMm });
@@ -1741,24 +1814,39 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
                   strokeDasharray="3 3"
                 />
               )}
-              {toolpathPaths.cuts && (
-                <path
-                  d={toolpathPaths.cuts}
-                  fill="none"
-                  stroke={palette.cutStroke}
-                  strokeOpacity={palette.cutOpacity}
-                  strokeWidth={1.25}
-                />
-              )}
-              {toolpathPaths.arcs && (
-                <path
-                  d={toolpathPaths.arcs}
-                  fill="none"
-                  stroke={palette.arcStroke}
-                  strokeOpacity={palette.arcOpacity}
-                  strokeWidth={1.35}
-                />
-              )}
+              {isMultiTool
+                ? toolpathPaths.byTool.map((layer) => (
+                    <path
+                      key={`tool-path-${layer.toolIndex}`}
+                      d={layer.d}
+                      fill="none"
+                      stroke={layer.color}
+                      strokeOpacity={theme === 'bright' ? 0.85 : 0.72}
+                      strokeWidth={1.35}
+                    />
+                  ))
+                : (
+                  <>
+                    {toolpathPaths.cuts && (
+                      <path
+                        d={toolpathPaths.cuts}
+                        fill="none"
+                        stroke={palette.cutStroke}
+                        strokeOpacity={palette.cutOpacity}
+                        strokeWidth={1.25}
+                      />
+                    )}
+                    {toolpathPaths.arcs && (
+                      <path
+                        d={toolpathPaths.arcs}
+                        fill="none"
+                        stroke={palette.arcStroke}
+                        strokeOpacity={palette.arcOpacity}
+                        strokeWidth={1.35}
+                      />
+                    )}
+                  </>
+                )}
             </g>
           )}
 
@@ -2092,6 +2180,47 @@ export function Canvas2D({ vertexBuffer, moveTypeBuffer, theme = 'dark' }: Canva
                 Tab ({mmToDisplay(dragState.x, displayUnit)},{' '}
                 {mmToDisplay(dragState.y, displayUnit)}) {uLabel}
               </>
+            )}
+          </div>
+        )}
+        {/* Multi-Bit Tool Filter Legend (shown automatically when 2+ tools are active) */}
+        {showToolpath && isMultiTool && (
+          <div
+            className="absolute bottom-2.5 left-2.5 z-10 flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-2 py-1 text-[10px] shadow-lg max-w-[calc(100%-20px)]"
+            role="group"
+            aria-label="2D multi-tool path legend"
+          >
+            {toolPalette.map((meta) => {
+              const swatch = getToolAccentColor(meta.toolIndex, theme);
+              const isHidden = hiddenToolIds?.has(meta.toolId) ?? false;
+              return (
+                <button
+                  key={meta.toolId}
+                  type="button"
+                  onClick={() => onToggleToolVisibility?.(meta.toolId)}
+                  title={`${isHidden ? 'Show' : 'Hide'} paths & simulation for ${meta.toolName}`}
+                  className={`inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 font-medium transition ${
+                    isHidden
+                      ? 'border-slate-700/70 bg-slate-900/60 text-slate-500 line-through opacity-60'
+                      : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className="inline-block h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: swatch.hex }}
+                  />
+                  <span className="truncate max-w-[150px]">{meta.toolName}</span>
+                </button>
+              );
+            })}
+            {hiddenToolIds && hiddenToolIds.size > 0 && onShowAllTools && (
+              <button
+                type="button"
+                onClick={onShowAllTools}
+                className="rounded border border-sky-700/70 bg-sky-950/60 px-1.5 py-0.5 font-medium text-sky-300 hover:bg-sky-900/70 transition"
+              >
+                All
+              </button>
             )}
           </div>
         )}

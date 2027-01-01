@@ -20,6 +20,7 @@ import {
   PerStepToolpathFile,
   PreFlightSummary,
   TextEngravingParams,
+  ToolpathToolMeta,
 } from '../cam/types';
 
 export type WorkerRequest =
@@ -86,6 +87,8 @@ export type WorkerResponse =
       requestId: number;
       vertexBuffer: Float32Array;
       moveTypeBuffer: Uint8Array;
+      toolIndexBuffer: Uint8Array;
+      toolPalette: ToolpathToolMeta[];
       gcode: string;
       estimatedSeconds: number;
       stepFiles?: Array<Omit<PerStepToolpathFile, 'segments'>>;
@@ -93,6 +96,8 @@ export type WorkerResponse =
       simWidth?: number;
       simHeight?: number;
       simHeights?: Float32Array;
+      /** Per-tool carved stock heightfields aligned to `toolPalette` (populated for multi-bit jobs). */
+      perToolSimHeights?: Float32Array[];
     }
   | {
       type: 'svg_imported';
@@ -369,11 +374,13 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const transfers: Transferable[] = [
     result.vertexBuffer.buffer,
     result.moveTypeBuffer.buffer,
+    result.toolIndexBuffer.buffer,
   ];
 
   let simWidth: number | undefined;
   let simHeight: number | undefined;
   let simHeights: Float32Array | undefined;
+  let perToolSimHeights: Float32Array[] | undefined;
 
   if (includeSimulation) {
     const batches: ToolSegmentBatch[] =
@@ -384,15 +391,43 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
               job.clearanceTool && sf.toolId === job.clearanceTool.id
                 ? job.clearanceTool
                 : undefined;
-            return { tool: fromOp ?? fromClearance ?? job.tool, segments: sf.segments };
+            const fromPalette = result.toolPalette.find((tp) => tp.toolId === sf.toolId)?.tool;
+            return { tool: fromOp ?? fromClearance ?? fromPalette ?? job.tool, segments: sf.segments };
           })
         : [{ tool: job.tool, segments: result.segments }];
 
-    const sim = simulateStockCarving(job, batches, 160);
-    simWidth = sim.width;
-    simHeight = sim.height;
-    simHeights = sim.heights;
-    transfers.push(sim.heights.buffer);
+    if (result.toolPalette.length > 1) {
+      // Simulate each distinct tool once and composite combined heights via exact element-wise min.
+      // Total segment work equals combined simulation, enabling instant per-tool 3D wood filtering.
+      const toolHeights: Float32Array[] = [];
+      for (const meta of result.toolPalette) {
+        const toolBatches = batches.filter((b) => b.tool.id === meta.toolId);
+        const toolSim = simulateStockCarving(job, toolBatches, 160);
+        simWidth = toolSim.width;
+        simHeight = toolSim.height;
+        toolHeights.push(toolSim.heights);
+        transfers.push(toolSim.heights.buffer);
+      }
+      if (toolHeights.length > 0) {
+        const combined = new Float32Array(toolHeights[0].length);
+        combined.set(toolHeights[0]);
+        for (let t = 1; t < toolHeights.length; t++) {
+          const h = toolHeights[t];
+          for (let i = 0; i < combined.length; i++) {
+            if (h[i] < combined[i]) combined[i] = h[i];
+          }
+        }
+        simHeights = combined;
+        perToolSimHeights = toolHeights;
+        transfers.push(combined.buffer);
+      }
+    } else {
+      const sim = simulateStockCarving(job, batches, 160);
+      simWidth = sim.width;
+      simHeight = sim.height;
+      simHeights = sim.heights;
+      transfers.push(sim.heights.buffer);
+    }
   }
 
   const response: WorkerResponse = {
@@ -400,6 +435,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     requestId,
     vertexBuffer: result.vertexBuffer,
     moveTypeBuffer: result.moveTypeBuffer,
+    toolIndexBuffer: result.toolIndexBuffer,
+    toolPalette: result.toolPalette,
     gcode: result.gcode,
     estimatedSeconds: result.estimatedSeconds,
     stepFiles: result.stepFiles?.map(({ segments: _segs, ...meta }) => meta),
@@ -407,6 +444,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     simWidth,
     simHeight,
     simHeights,
+    perToolSimHeights,
   };
 
   self.postMessage(response, { transfer: transfers });

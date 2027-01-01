@@ -245,3 +245,43 @@ export function depthToThemeRgb(
     0.98 + (0.94 - 0.98) * k,
   ];
 }
+
+/** High-contrast color swatch (CSS hex + normalized Three.js RGB triplet) for a tool index. */
+export interface ToolColorSwatch {
+  hex: string;
+  rgb: [number, number, number];
+}
+
+const DARK_TOOL_SWATCHES: readonly ToolColorSwatch[] = [
+  { hex: '#34d399', rgb: [0.204, 0.827, 0.600] }, // Emerald (1st / roughing bit)
+  { hex: '#38bdf8', rgb: [0.220, 0.741, 0.973] }, // Sky Blue (2nd / finishing V-bit)
+  { hex: '#c084fc', rgb: [0.753, 0.518, 0.988] }, // Violet (3rd / rest or cutout bit)
+  { hex: '#fbbf24', rgb: [0.984, 0.749, 0.141] }, // Amber
+  { hex: '#fb7185', rgb: [0.984, 0.443, 0.522] }, // Rose
+  { hex: '#2dd4bf', rgb: [0.176, 0.831, 0.749] }, // Teal
+];
+
+const BRIGHT_TOOL_SWATCHES: readonly ToolColorSwatch[] = [
+  { hex: '#059669', rgb: [0.020, 0.588, 0.412] }, // Deep Emerald
+  { hex: '#0284c7', rgb: [0.008, 0.518, 0.780] }, // Deep Sky Blue
+  { hex: '#7c3aed', rgb: [0.486, 0.227, 0.929] }, // Deep Violet
+  { hex: '#d97706', rgb: [0.851, 0.467, 0.024] }, // Deep Amber
+  { hex: '#e11d48', rgb: [0.882, 0.114, 0.282] }, // Deep Rose
+  { hex: '#0d9488', rgb: [0.051, 0.580, 0.533] }, // Deep Teal
+];
+
+/**
+ * Returns a deterministic, high-contrast color swatch for a zero-based `toolIndex`
+ * in multi-bit 2D/3D previews and playback HUD badges.
+ * @param toolIndex Zero-based index from `toolIndexBuffer`.
+ * @param theme Active workspace theme (`'dark'` or `'bright'`).
+ * @returns `{ hex, rgb }` color swatch.
+ */
+export function getToolAccentColor(
+  toolIndex: number,
+  theme: WorkshopTheme = 'dark'
+): ToolColorSwatch {
+  const palette = theme === 'bright' ? BRIGHT_TOOL_SWATCHES : DARK_TOOL_SWATCHES;
+  const safeIdx = Number.isFinite(toolIndex) && toolIndex >= 0 ? Math.floor(toolIndex) : 0;
+  return palette[safeIdx % palette.length];
+}

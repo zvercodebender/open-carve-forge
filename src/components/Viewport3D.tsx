@@ -5,12 +5,25 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getWorkOriginOffsetMm } from '../cam/post/grbl';
-import { Contour2D, MOVE_ARC, MOVE_RAPID, ToolBit, WorkOrigin } from '../cam/types';
+import {
+  Contour2D,
+  MOVE_ARC,
+  MOVE_RAPID,
+  ToolBit,
+  ToolpathToolMeta,
+  WorkOrigin,
+} from '../cam/types';
 import { GCodeHighlightMove } from '../utils/gcodeInspector';
-import { depthToThemeRgb, getViewportPalette, WorkshopTheme } from '../utils/theme';
+import {
+  depthToThemeRgb,
+  getToolAccentColor,
+  getViewportPalette,
+  WorkshopTheme,
+} from '../utils/theme';
 import {
   buildPlaybackIndex,
   CameraPreset,
+  compositePerToolSimHeights,
   computeCameraPresetPose,
   PLAYBACK_SPEEDS,
   PlaybackIndex,
@@ -28,9 +41,21 @@ export interface Viewport3DProps {
   contours: Contour2D[];
   vertexBuffer: Float32Array | null;
   moveTypeBuffer: Uint8Array | null;
+  /** Per-segment tool palette indices (`0..255`) for multi-bit coloring, filtering, and playback. */
+  toolIndexBuffer?: Uint8Array | null;
+  /** Ordered distinct tools present in the computed toolpath. */
+  toolPalette?: ToolpathToolMeta[];
+  /** Optional set of tool IDs currently hidden across 2D & 3D previews and carved wood simulation. */
+  hiddenToolIds?: ReadonlySet<string>;
+  /** Toggle visibility of a single tool by `toolId`. */
+  onToggleToolVisibility?: (toolId: string) => void;
+  /** Clear all hidden tool filters. */
+  onShowAllTools?: () => void;
   simWidth: number;
   simHeight: number;
   simHeights: Float32Array | null;
+  /** Optional per-tool carved heightfields aligned to `toolPalette` for instant tool-filtered wood stock. */
+  perToolSimHeights?: Float32Array[] | null;
   /** Optional active tool bit used to shape the animated 3D playback cutter mesh. */
   tool?: ToolBit;
   /** Optional display unit (`mm` or `in`) for playback Z readout (defaults to `'mm'`). */
@@ -173,6 +198,10 @@ function CarvedWoodStock({
 function ToolpathLayers({
   vertexBuffer,
   moveTypeBuffer,
+  toolIndexBuffer,
+  toolPalette,
+  hiddenToolIds,
+  colorMode,
   maxCutDepthMm,
   showCuts,
   showRapids,
@@ -180,6 +209,10 @@ function ToolpathLayers({
 }: {
   vertexBuffer: Float32Array | null;
   moveTypeBuffer: Uint8Array | null;
+  toolIndexBuffer?: Uint8Array | null;
+  toolPalette: ToolpathToolMeta[];
+  hiddenToolIds?: ReadonlySet<string>;
+  colorMode: 'tool' | 'depth';
   maxCutDepthMm: number;
   showCuts: boolean;
   showRapids: boolean;
@@ -198,6 +231,13 @@ function ToolpathLayers({
     const depthDenom = Math.max(0.5, Math.abs(maxCutDepthMm));
 
     for (let i = 0; i < segCount; i++) {
+      const toolIdx =
+        toolIndexBuffer && i < toolIndexBuffer.length ? toolIndexBuffer[i] : 0;
+      if (hiddenToolIds && hiddenToolIds.size > 0) {
+        const meta = toolPalette[toolIdx];
+        if (meta && hiddenToolIds.has(meta.toolId)) continue;
+      }
+
       const off = i * 6;
       const x1 = vertexBuffer[off];
       const y1 = vertexBuffer[off + 1];
@@ -212,9 +252,19 @@ function ToolpathLayers({
         rapidPos.push(x1, y1, z1, x2, y2, z2);
       } else {
         cutPos.push(x1, y1, z1, x2, y2, z2);
-        const [r1, g1, b1] = depthToThemeRgb(Math.max(0, -z1) / depthDenom, theme);
-        const [r2, g2, b2] = depthToThemeRgb(Math.max(0, -z2) / depthDenom, theme);
-        cutCol.push(r1, g1, b1, r2, g2, b2);
+        if (colorMode === 'tool') {
+          const [tr, tg, tb] = getToolAccentColor(toolIdx, theme).rgb;
+          const d1 = Math.max(0, Math.min(1, -z1 / depthDenom));
+          const d2 = Math.max(0, Math.min(1, -z2 / depthDenom));
+          // Subtle brightness modulation preserves depth cues while keeping each tool's color unmistakable
+          const shade1 = theme === 'bright' ? 1 - 0.18 * d1 : 0.78 + 0.22 * (1 - d1);
+          const shade2 = theme === 'bright' ? 1 - 0.18 * d2 : 0.78 + 0.22 * (1 - d2);
+          cutCol.push(tr * shade1, tg * shade1, tb * shade1, tr * shade2, tg * shade2, tb * shade2);
+        } else {
+          const [r1, g1, b1] = depthToThemeRgb(Math.max(0, -z1) / depthDenom, theme);
+          const [r2, g2, b2] = depthToThemeRgb(Math.max(0, -z2) / depthDenom, theme);
+          cutCol.push(r1, g1, b1, r2, g2, b2);
+        }
       }
     }
 
@@ -245,7 +295,16 @@ function ToolpathLayers({
     }
 
     return { cutGeometry: cGeom, rapidGeometry: rGeom };
-  }, [vertexBuffer, moveTypeBuffer, maxCutDepthMm, theme]);
+  }, [
+    vertexBuffer,
+    moveTypeBuffer,
+    toolIndexBuffer,
+    toolPalette,
+    hiddenToolIds,
+    colorMode,
+    maxCutDepthMm,
+    theme,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -422,6 +481,7 @@ function CameraPresetController({
 function AnimatedCncBit({
   pose,
   tool,
+  toolAccentHex,
   isPlaying,
   playbackIndex,
   speedMultiplier,
@@ -429,6 +489,8 @@ function AnimatedCncBit({
 }: {
   pose: PlaybackPose | null;
   tool?: ToolBit;
+  /** Optional multi-tool accent hex color overriding default cut flute color. */
+  toolAccentHex?: string;
   isPlaying: boolean;
   playbackIndex: PlaybackIndex;
   speedMultiplier: number;
@@ -459,9 +521,11 @@ function AnimatedCncBit({
   const isRapid = pose.moveType === MOVE_RAPID;
   const accentColor = isRapid
     ? '#f97316'
-    : pose.moveType === MOVE_ARC
-      ? '#34d399'
-      : '#38bdf8';
+    : toolAccentHex
+      ? toolAccentHex
+      : pose.moveType === MOVE_ARC
+        ? '#34d399'
+        : '#38bdf8';
 
   const vAngleDeg = Math.max(15, Math.min(150, tool?.angleDeg ?? 60));
   const coneHeight =
@@ -621,20 +685,29 @@ export function Viewport3D({
   contours,
   vertexBuffer,
   moveTypeBuffer,
+  toolIndexBuffer = null,
+  toolPalette = [],
+  hiddenToolIds,
+  onToggleToolVisibility,
+  onShowAllTools,
   simWidth,
   simHeight,
   simHeights,
+  perToolSimHeights = null,
   tool,
   displayUnit = 'mm',
   highlightedMove = null,
   theme = 'dark',
 }: Viewport3DProps) {
   const palette = getViewportPalette(theme);
+  const isMultiTool = toolPalette.length > 1;
   const [showCarved, setShowCarved] = useState(true);
   const [showCuts, setShowCuts] = useState(true);
   const [showRapids, setShowRapids] = useState(true);
   const [showVectors, setShowVectors] = useState(true);
   const [showOrigin, setShowOrigin] = useState(true);
+  const [colorMode, setColorMode] = useState<'tool' | 'depth'>('tool');
+  const effectiveColorMode: 'tool' | 'depth' = isMultiTool ? colorMode : 'depth';
 
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const [cameraPresetReq, setCameraPresetReq] = useState<{
@@ -647,7 +720,10 @@ export function Viewport3D({
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [showBit, setShowBit] = useState(false);
 
-  const playbackIndex = useMemo(() => buildPlaybackIndex(vertexBuffer), [vertexBuffer]);
+  const playbackIndex = useMemo(
+    () => buildPlaybackIndex(vertexBuffer, toolIndexBuffer),
+    [vertexBuffer, toolIndexBuffer]
+  );
 
   // Reset playback state cleanly whenever toolpath geometry changes
   useEffect(() => {
@@ -658,9 +734,45 @@ export function Viewport3D({
   const currentPose = useMemo(
     () =>
       showBit || isPlaying || playbackProgress > 0
-        ? samplePlaybackPose(playbackIndex, vertexBuffer, moveTypeBuffer, playbackProgress)
+        ? samplePlaybackPose(
+            playbackIndex,
+            vertexBuffer,
+            moveTypeBuffer,
+            playbackProgress,
+            toolIndexBuffer
+          )
         : null,
-    [showBit, isPlaying, playbackProgress, playbackIndex, vertexBuffer, moveTypeBuffer]
+    [
+      showBit,
+      isPlaying,
+      playbackProgress,
+      playbackIndex,
+      vertexBuffer,
+      moveTypeBuffer,
+      toolIndexBuffer,
+    ]
+  );
+
+  const activePlaybackToolMeta =
+    currentPose && toolPalette.length > 0
+      ? (toolPalette[currentPose.toolIndex] ?? toolPalette[0])
+      : undefined;
+  const activePlaybackTool = activePlaybackToolMeta?.tool ?? tool;
+  const activePlaybackToolAccent =
+    isMultiTool && currentPose
+      ? getToolAccentColor(currentPose.toolIndex, theme).hex
+      : undefined;
+
+  const toolIds = useMemo(() => toolPalette.map((t) => t.toolId), [toolPalette]);
+  const activeSimHeights = useMemo(
+    () =>
+      compositePerToolSimHeights(
+        perToolSimHeights,
+        hiddenToolIds ?? new Set<string>(),
+        toolIds,
+        simHeights
+      ),
+    [perToolSimHeights, hiddenToolIds, toolIds, simHeights]
   );
 
   const handleTogglePlay = () => {
@@ -727,7 +839,7 @@ export function Viewport3D({
           maxCutDepthMm={maxCutDepthMm}
           simWidth={simWidth}
           simHeight={simHeight}
-          simHeights={simHeights}
+          simHeights={activeSimHeights}
           showCarvedSurface={showCarved}
         />
 
@@ -736,6 +848,10 @@ export function Viewport3D({
         <ToolpathLayers
           vertexBuffer={vertexBuffer}
           moveTypeBuffer={moveTypeBuffer}
+          toolIndexBuffer={toolIndexBuffer}
+          toolPalette={toolPalette}
+          hiddenToolIds={hiddenToolIds}
+          colorMode={effectiveColorMode}
           maxCutDepthMm={maxCutDepthMm}
           showCuts={showCuts}
           showRapids={showRapids}
@@ -746,7 +862,8 @@ export function Viewport3D({
 
         <AnimatedCncBit
           pose={currentPose}
-          tool={tool}
+          tool={activePlaybackTool}
+          toolAccentHex={activePlaybackToolAccent}
           isPlaying={isPlaying}
           playbackIndex={playbackIndex}
           speedMultiplier={playbackSpeed}
@@ -870,12 +987,26 @@ export function Viewport3D({
         >
           Origin
         </button>
+        {isMultiTool && (
+          <button
+            type="button"
+            onClick={() => setColorMode((m) => (m === 'tool' ? 'depth' : 'tool'))}
+            title="Switch 3D toolpath coloring between distinct Tool colors and Z-Depth gradient"
+            className={`rounded px-2 py-1 font-medium transition ${
+              effectiveColorMode === 'tool'
+                ? 'bg-purple-500/20 text-purple-200 border border-purple-500/50'
+                : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700'
+            }`}
+          >
+            {effectiveColorMode === 'tool' ? 'Color: Tool' : 'Color: Depth'}
+          </button>
+        )}
       </div>
 
       {/* Bottom-Left Toolpath Playback Scrubber */}
       {playbackIndex.segmentCount > 0 && (
         <div
-          className="absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/95 backdrop-blur px-2.5 py-1.5 text-[11px] text-slate-200 shadow-lg max-w-[min(560px,calc(100%-24px))]"
+          className="absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/95 backdrop-blur px-2.5 py-1.5 text-[11px] text-slate-200 shadow-lg max-w-[min(640px,calc(100%-24px))]"
           aria-label="Toolpath playback controls"
         >
           <button
@@ -906,19 +1037,44 @@ export function Viewport3D({
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
 
-          <input
-            type="range"
-            aria-label="Toolpath playback timeline"
-            min={0}
-            max={1000}
-            value={Math.round(playbackProgress * 1000)}
-            onChange={(e) => {
-              setShowBit(true);
-              setIsPlaying(false);
-              setPlaybackProgress(Number(e.target.value) / 1000);
-            }}
-            className="w-28 sm:w-36 accent-sky-500 cursor-pointer"
-          />
+          <div className="relative flex items-center">
+            <input
+              type="range"
+              aria-label="Toolpath playback timeline"
+              min={0}
+              max={1000}
+              value={Math.round(playbackProgress * 1000)}
+              onChange={(e) => {
+                setShowBit(true);
+                setIsPlaying(false);
+                setPlaybackProgress(Number(e.target.value) / 1000);
+              }}
+              className="w-28 sm:w-36 accent-sky-500 cursor-pointer"
+            />
+            {isMultiTool &&
+              playbackIndex.toolChanges.map((tc, idx) => {
+                const nextColor = getToolAccentColor(tc.toToolIndex, theme).hex;
+                const nextName =
+                  toolPalette[tc.toToolIndex]?.toolName ?? `Tool ${tc.toToolIndex + 1}`;
+                return (
+                  <button
+                    key={`tc-${tc.segmentIndex}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setShowBit(true);
+                      setIsPlaying(false);
+                      setPlaybackProgress(tc.progress);
+                    }}
+                    title={`Jump to tool change → ${nextName} (${Math.round(tc.progress * 100)}%)`}
+                    style={{
+                      left: `calc(${(tc.progress * 100).toFixed(2)}% - 3px)`,
+                      backgroundColor: nextColor,
+                    }}
+                    className="absolute -top-1 h-2 w-1.5 rounded-full ring-1 ring-slate-950 hover:scale-125 transition"
+                  />
+                );
+              })}
+          </div>
 
           <select
             aria-label="Playback speed"
@@ -940,6 +1096,20 @@ export function Viewport3D({
 
           {currentPose && (
             <>
+              {isMultiTool && activePlaybackToolMeta && (
+                <span
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-100"
+                  title={`Active bit during playback: ${activePlaybackToolMeta.toolName}`}
+                >
+                  <span
+                    className="inline-block h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: activePlaybackToolAccent }}
+                  />
+                  <span className="truncate max-w-[140px]">
+                    {activePlaybackToolMeta.toolName}
+                  </span>
+                </span>
+              )}
               <span
                 className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                   currentPose.moveType === MOVE_RAPID
@@ -963,21 +1133,62 @@ export function Viewport3D({
         </div>
       )}
 
-      {/* Depth & Move Legend */}
-      <div className="absolute bottom-3 right-3 hidden xl:flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-3 py-1.5 text-[11px] text-slate-300 shadow-lg">
-        <div className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-8 rounded bg-gradient-to-r from-emerald-400 via-sky-400 to-fuchsia-500" />
-          <span>Cut Depth (0 → -{maxCutDepthMm.toFixed(1)}mm)</span>
+      {/* Multi-Tool Interactive Filter Legend (shown for 2+ bit jobs) OR Depth & Move Legend */}
+      {isMultiTool ? (
+        <div
+          className="absolute bottom-3 right-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-2.5 py-1.5 text-[11px] text-slate-300 shadow-lg max-w-[min(480px,calc(100%-24px))]"
+          role="group"
+          aria-label="3D multi-tool path and carved wood filter"
+        >
+          {toolPalette.map((meta) => {
+            const swatch = getToolAccentColor(meta.toolIndex, theme);
+            const isHidden = hiddenToolIds?.has(meta.toolId) ?? false;
+            return (
+              <button
+                key={meta.toolId}
+                type="button"
+                onClick={() => onToggleToolVisibility?.(meta.toolId)}
+                title={`${isHidden ? 'Show' : 'Hide'} toolpaths & carved wood for ${meta.toolName}`}
+                className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[10px] font-medium transition ${
+                  isHidden
+                    ? 'border-slate-700/70 bg-slate-900/60 text-slate-500 line-through opacity-60'
+                    : 'border-slate-700 bg-slate-800/90 text-slate-100 hover:bg-slate-700'
+                }`}
+              >
+                <span
+                  className="inline-block h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: swatch.hex }}
+                />
+                <span className="truncate max-w-[155px]">{meta.toolName}</span>
+              </button>
+            );
+          })}
+          {hiddenToolIds && hiddenToolIds.size > 0 && onShowAllTools && (
+            <button
+              type="button"
+              onClick={onShowAllTools}
+              className="rounded border border-sky-700/70 bg-sky-950/60 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 hover:bg-sky-900/70 transition"
+            >
+              All
+            </button>
+          )}
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="inline-block w-4 border-t-2 border-dashed border-orange-500" />
-          <span>Rapid (G0)</span>
+      ) : (
+        <div className="absolute bottom-3 right-3 hidden xl:flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/90 backdrop-blur px-3 py-1.5 text-[11px] text-slate-300 shadow-lg">
+          <div className="flex items-center gap-1.5">
+            <span className="inline-block h-2 w-8 rounded bg-gradient-to-r from-emerald-400 via-sky-400 to-fuchsia-500" />
+            <span>Cut Depth (0 → -{maxCutDepthMm.toFixed(1)}mm)</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-block w-4 border-t-2 border-dashed border-orange-500" />
+            <span>Rapid (G0)</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-block w-3 border-t-2 border-yellow-400" />
+            <span>Contours</span>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="inline-block w-3 border-t-2 border-yellow-400" />
-          <span>Contours</span>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

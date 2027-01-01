@@ -29,8 +29,10 @@ import {
   OperationStep,
   PerStepToolpathFile,
   PostProcessorConfig,
+  ToolBit,
   ToolpathResult,
   ToolpathSegment,
+  ToolpathToolMeta,
 } from './types';
 
 function dispatchSolver(job: JobConfig): ToolpathSegment[] {
@@ -227,27 +229,71 @@ export function estimateToolpathSeconds(
   return total;
 }
 
-function packSegments(
-  segments: ToolpathSegment[],
+interface ToolSegmentBatchInput {
+  tool: ToolBit;
+  stepName: string;
+  segments: ToolpathSegment[];
+}
+
+function packSegmentBatches(
+  batches: ToolSegmentBatchInput[],
   post?: PostProcessorConfig,
   spindleStarts?: number
 ): {
   vertexBuffer: Float32Array;
   moveTypeBuffer: Uint8Array;
+  toolIndexBuffer: Uint8Array;
+  toolPalette: ToolpathToolMeta[];
   estimatedSeconds: number;
 } {
-  // Expand MOVE_ARC segments into smooth tessellated preview chords while preserving MOVE_ARC flag (2)
+  // Assign stable zero-based toolIndex per distinct tool.id in order of first appearance
+  const toolIndexById = new Map<string, number>();
+  const toolPalette: ToolpathToolMeta[] = [];
+  const allRawSegments: ToolpathSegment[] = [];
   const displaySegments: ToolpathSegment[] = [];
-  for (const seg of segments) {
-    if (seg.type === 2 && seg.cx !== undefined && seg.cy !== undefined) {
-      displaySegments.push(...tessellateArcSegment(seg, 0.12));
-    } else {
-      displaySegments.push(seg);
+  const displayToolIndices: number[] = [];
+
+  for (const batch of batches) {
+    let toolIdx = toolIndexById.get(batch.tool.id);
+    if (toolIdx === undefined) {
+      toolIdx = Math.min(255, toolPalette.length);
+      toolIndexById.set(batch.tool.id, toolIdx);
+      toolPalette.push({
+        toolIndex: toolIdx,
+        toolId: batch.tool.id,
+        toolName: batch.tool.name,
+        tool: { ...batch.tool },
+        segmentCount: 0,
+        stepNames: batch.stepName ? [batch.stepName] : [],
+      });
+    } else if (
+      batch.stepName &&
+      !toolPalette[toolIdx].stepNames.includes(batch.stepName)
+    ) {
+      toolPalette[toolIdx].stepNames.push(batch.stepName);
+    }
+
+    for (const seg of batch.segments) {
+      allRawSegments.push(seg);
+      // Expand MOVE_ARC segments into smooth tessellated preview chords while preserving MOVE_ARC flag (2)
+      if (seg.type === 2 && seg.cx !== undefined && seg.cy !== undefined) {
+        const chords = tessellateArcSegment(seg, 0.12);
+        for (const chord of chords) {
+          displaySegments.push(chord);
+          displayToolIndices.push(toolIdx);
+        }
+        toolPalette[toolIdx].segmentCount += chords.length;
+      } else {
+        displaySegments.push(seg);
+        displayToolIndices.push(toolIdx);
+        toolPalette[toolIdx].segmentCount += 1;
+      }
     }
   }
 
   const vertexBuffer = new Float32Array(displaySegments.length * 6);
   const moveTypeBuffer = new Uint8Array(displaySegments.length);
+  const toolIndexBuffer = new Uint8Array(displaySegments.length);
 
   displaySegments.forEach((seg, idx) => {
     const offset = idx * 6;
@@ -258,12 +304,15 @@ function packSegments(
     vertexBuffer[offset + 4] = seg.y2;
     vertexBuffer[offset + 5] = seg.z2;
     moveTypeBuffer[idx] = seg.type;
+    toolIndexBuffer[idx] = displayToolIndices[idx];
   });
 
   return {
     vertexBuffer,
     moveTypeBuffer,
-    estimatedSeconds: estimateToolpathSeconds(segments, post, spindleStarts),
+    toolIndexBuffer,
+    toolPalette,
+    estimatedSeconds: estimateToolpathSeconds(allRawSegments, post, spindleStarts),
   };
 }
 
@@ -274,6 +323,7 @@ function buildMultiStepResult(
 ): ToolpathResult {
   const stepFiles: PerStepToolpathFile[] = [];
   const allSegments: ToolpathSegment[] = [];
+  const batches: ToolSegmentBatchInput[] = [];
   let spindleStarts = 0;
   let lastToolId: string | null = null;
 
@@ -296,10 +346,11 @@ function buildMultiStepResult(
       estimatedSeconds: estimateToolpathSeconds(segments, stepPost, segments.length > 0 ? 1 : 0),
     });
     allSegments.push(...segments);
+    batches.push({ tool: stepJob.tool, stepName: step.name, segments });
   });
 
-  const packed = packSegments(
-    allSegments,
+  const packed = packSegmentBatches(
+    batches,
     baseJob.postProcessor,
     baseJob.multiToolOutputMode === 'separate' ? solvedSteps.length : spindleStarts
   );
@@ -312,6 +363,8 @@ function buildMultiStepResult(
     segments: allSegments,
     vertexBuffer: packed.vertexBuffer,
     moveTypeBuffer: packed.moveTypeBuffer,
+    toolIndexBuffer: packed.toolIndexBuffer,
+    toolPalette: packed.toolPalette,
     gcode: combinedGcode,
     estimatedSeconds: packed.estimatedSeconds,
     stepFiles,
@@ -434,12 +487,17 @@ function finalizeSolvedSteps(
 
   if (stepsWithPins.length === 1 && !tiledStepFiles) {
     const only = stepsWithPins[0];
-    const packed = packSegments(only.segments, baseJob.postProcessor);
+    const packed = packSegmentBatches(
+      [{ tool: only.job.tool, stepName: only.step.name, segments: only.segments }],
+      baseJob.postProcessor
+    );
     const gcode = emitGrblGcode(only.job, only.segments);
     return {
       segments: only.segments,
       vertexBuffer: packed.vertexBuffer,
       moveTypeBuffer: packed.moveTypeBuffer,
+      toolIndexBuffer: packed.toolIndexBuffer,
+      toolPalette: packed.toolPalette,
       gcode,
       estimatedSeconds: packed.estimatedSeconds,
       preflight: computePreFlightSummary(baseJob, only.segments, packed.estimatedSeconds),
