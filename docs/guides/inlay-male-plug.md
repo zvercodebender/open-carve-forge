@@ -48,7 +48,7 @@
 5. **Select Optional Two-Bit Flat Cleanup Bit:**
    - Strongly recommended for `Bounding Box`, `Bounding Circle`, and `Contour Trench` borders! A `1/4"` end mill automatically ensures enough outer relief margin (`>= bit diameter + 0.5 mm`) to clear the full 360° perimeter plus any interior cavities where it fits, while the V-bit focuses strictly on the tapered mating plug walls, sharp concave corners, and tight unmachined pockets (skipping unnecessary passes on the outer scrap border).
 6. **Preview & Export:**
-   - Check the **3D Preview** to confirm the artwork is mirrored and stands proud inside its cleared trench/border.
+   - Check the **3D Preview** to confirm the artwork is mirrored and stands proud inside its cleared trench/border. On two-bit jobs, click the tool pills in the 2D/3D **Tool Filter Legend** to toggle the flat Cleanup Bit and V-Bit independently (updating both toolpaths and the **3D Carved Wood** preview), or use the colored tool-change markers on the 3D playback scrubber — see [Inspecting Multi-Bit Jobs by Tool](./operations-and-contours.md#inspecting-multi-bit-jobs-by-tool-2d-3d-carved-stock-simulation).
    - Click **Export GRBL (.nc)** (or individual per-tool `.nc` files).
 
 ---
