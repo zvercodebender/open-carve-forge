@@ -131,6 +131,25 @@ When a multi-operation stack (or two-bit clearance + V-bit job) is active, **Exp
 
 > **CNCjs Safety Tip:** Most hobby GRBL routers (such as the FoxAlien Masuter 3S) without an automatic tool length sensor are easiest and safest to run with **`Separate .nc`** — run `01-…nc`, swap the bit, probe/zero `Z = 0.0` cleanly at the top of stock, then load and run `02-…nc` using the same X/Y work zero.
 
+### Inspecting Multi-Bit Jobs by Tool (2D, 3D & Carved Stock Simulation)
+
+Whenever a job uses two or more distinct bits (two-bit V-Carve, two-bit Prismatic Inlay Female/Male, Pocket Rest Machining, or a multi-tool Operation Stack), OpenCarveForge automatically tracks every toolpath segment and carved-wood simulation layer per bit:
+
+- **Color by Tool (`Color: Tool` / `Color: Depth`):** Both the 2D canvas and 3D viewport automatically assign a distinct high-contrast accent color to each unique `ToolBit` (tuned for both Dark and Bright workshop themes). If a multi-op stack reuses the same bit across multiple steps (for example, `1/4"` Pocket Clearing followed by `60°` V-Carve followed by `1/4"` Profile Cutout), both `1/4"` steps share one tool color and filter toggle so you see everything cut by that physical bit together.
+  - Use **`Color: Tool`** (the 3D default on multi-bit jobs) to verify tool coverage, rest-machining handoffs, and perimeter clearances.
+  - Switch to **`Color: Depth`** in the 3D toolbar whenever you want to inspect Z stepdown layers, corner ramping, or the deepest plunge depth across the board.
+- **Synchronized 2D & 3D Tool Filter Legends:** Click any tool pill in the bottom-left **2D legend** or bottom-right **3D legend** to toggle that bit's visibility. Hiding a bit hides both its cutting and `G0` rapid moves **and** instantaneously recomposites the **3D Carved Wood** mesh from the remaining visible bits' heightfields (zero worker recompute delay). Click **`All`** to restore every bit.
+- **Live Bit-Swapping 3D Playback:** During 3D toolpath playback, the animated spinning cutter mesh automatically swaps geometry (`V-Bit`, `End Mill`, `Tapered Ball Nose`) and flute accent color to match the active bit, updates the active tool badge in the playback HUD, and plots clickable colored **tool-change tick markers** along the timeline scrubber so you can jump straight to any bit change.
+
+#### Walkthrough Example: Verifying a Two-Bit Prismatic Male Inlay Plug
+
+Suppose you load **Examples → Walnut Crest Prismatic Inlay**, switch **Operation Mode** to **`V-Carve Inlay (Mirrored Male Plug)`**, and select **`1/4" (6.35mm) Upcut End Mill`** as the **Two-Bit Flat Cleanup Bit** alongside the **`60° V-Bit`**:
+
+1. **Check Tool Coverage in 2D (`Color: Tool`):** The `1/4"` end mill paths appear in the first accent color (clearing the full 360° outer relief trench and the interior diamond cavity) while the `60° V-Bit` paths appear in the second accent color (hugging the tapered plug perimeter and the four tight inner diamond tips).
+2. **Isolate the Cleanup Bit in 3D Carved Wood Simulation:** Click the **`60° V-Bit`** pill in the 3D legend to hide it. Both the V-bit toolpaths and V-bit wood carving disappear immediately, showing **only** the flat-bottom trench and interior pocket milled by the `1/4"` end mill — letting you confirm the center of the inner diamond is 100% cleared with no uncut pillar and the outer trench wraps cleanly around the crest.
+3. **Isolate the V-Bit Finishing Pass:** Click **`60° V-Bit`** back on and click **`1/4" Upcut End Mill`** off. The 3D wood preview now shows **only** the material carved by the `60° V-Bit` — confirming crisp tapered mating walls, sharp concave corner ramps, and tight diamond-tip rest cleanup with zero wasted passes out on the outer scrap border.
+4. **Scrub Across the Tool Change:** Click **`All`**, press **Play** in the 3D playback bar, and click the second colored **tool-change tick marker** on the timeline scrubber to jump directly to where the spinning flat end mill swaps to the conical `60° V-Bit` and starts tracing the mating bevel wall.
+
 ---
 
 ## 5. Two-Sided Job Flip & XY Job Tiling (`Stock & Machine`)

@@ -48,7 +48,7 @@
 5. **Select Optional Two-Bit Flat Cleanup Bit:**
    - Strongly recommended for `Bounding Box`, `Bounding Circle`, and `Contour Trench` borders! A `1/4"` end mill automatically ensures enough outer relief margin (`>= bit diameter + 0.5 mm`) to clear the full 360° perimeter plus any interior cavities where it fits, while the V-bit focuses strictly on the tapered mating plug walls, sharp concave corners, and tight unmachined pockets (skipping unnecessary passes on the outer scrap border).
 6. **Preview & Export:**
-   - Check the **3D Preview** to confirm the artwork is mirrored and stands proud inside its cleared trench/border.
+   - Check the **3D Preview** to confirm the artwork is mirrored and stands proud inside its cleared trench/border. On two-bit jobs, click the tool pills in the 2D/3D **Tool Filter Legend** to toggle the flat Cleanup Bit and V-Bit independently (updating both toolpaths and the **3D Carved Wood** preview), or use the colored tool-change markers on the 3D playback scrubber — see [Inspecting Multi-Bit Jobs by Tool](./operations-and-contours.md#inspecting-multi-bit-jobs-by-tool-2d-3d-carved-stock-simulation).
    - Click **Export GRBL (.nc)** (or individual per-tool `.nc` files).
 
 ---
@@ -85,8 +85,8 @@
 | **Medial-Axis Corner Ramps** | `inlay.useMedialAxis` | boolean | `true` | Ramps the V-bit up into sharp concave plug corners and tapers thin strokes to match the female pocket's medial ramps. |
 | **Mirror Axis** | `inlay.mirrorAxis` | `'x' \| 'y'` | `'x'` | Axis along which contours are mirrored (`x`: horizontal flip left↔right; `y`: vertical flip top↔bottom). |
 | **Plug Relief Border** | `inlay.plugBorderShape` | `'none' \| 'box' \| 'circle'` | `'none'` (`Contour Trench`) | Outer boundary of the waste region cleared around the proud male plug (`Contour Trench`, `Bounding Box`, or `Bounding Circle`). |
-| **Border Margin** | `inlay.plugBorderMarginMm` | `mm` | `max(tool.diameterMm, 6.0)` | Distance cleared outward past the expanded plug outline. |
-| **Two-Bit Flat Cleanup Bit** | `clearanceTool` | `ToolBit` / `None` | `None` | Optional flat end mill that clears the wide waste floor outside the plug before the V-bit finishes the prismatic plug walls. |
+| **Border Margin** | `inlay.plugBorderMarginMm` | `mm` | `max(tool.diameterMm, 6.0)` | Distance cleared outward past the expanded plug outline. When a **Two-Bit Flat Cleanup Bit** is selected, automatically ensures at least `flatBit.diameter + 0.5 mm` so the flat end mill clears the full 360° outer perimeter without pinching out around tips or shoulders. |
+| **Two-Bit Flat Cleanup Bit** | `clearanceTool` | `ToolBit` / `None` | `None` | Optional flat end mill that clears the full 360° outer relief trench plus every interior pocket/cavity where it physically fits. The V-bit then focuses strictly on the tapered mating plug walls, sharp concave corners, and tight unmachined mating zones (such as acute inner corners or holes smaller than the flat bit), skipping unnecessary passes on outer scrap borders. |
 | **Cleanup Pass Direction** | `cleanupDirection` | `'concentric' \| 'linear_x' \| 'linear_y' \| 'crosshatch'` | `'concentric'` | Controls the flat trench/floor clearing pattern: inward concentric rings, serpentine **Linear X**, serpentine **Linear Y**, or **Crosshatch (X + Y)**. |
 
 ---
