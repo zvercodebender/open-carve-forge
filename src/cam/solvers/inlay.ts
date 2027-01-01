@@ -4,6 +4,7 @@ import {
   FillRule,
   getBoundsPaths,
   inflatePaths,
+  intersect,
   JoinType,
   Path64,
   Paths64,
@@ -13,6 +14,7 @@ import { emitFlatClearingAtZ, emitFlatClearingMultiPass } from '../clearing';
 import {
   MutableCursor2D,
   orderClosedLoopsNearestNeighbor,
+  partitionPaths64IntoRegions,
   rotateClosedLoop,
 } from '../optimize';
 import {
@@ -613,18 +615,26 @@ function solveMalePlugTwoBit(
     return { clearanceSegments: [], vbitSegments: [] };
   }
 
-  // Surrounding relief pocket/trench (contour-hugging, rectangular box, or circular frame)
+  const useTwoBit = Boolean(flatClearanceBit && flatClearanceBit.id !== job.tool.id);
+
+  // Surrounding relief pocket/trench (contour-hugging, rectangular box, or circular frame).
+  // In two-bit mode, guarantee enough outer margin (>= flatBit.diameterMm + 0.5 mm) so the
+  // flat cleanup bit can clear the full 360° outer perimeter without pinching out at tips.
   const borderShape: PlugBorderShape = inlay.plugBorderShape ?? 'none';
-  const trenchMarginMm = Math.max(
+  const requestedTrenchMarginMm = Math.max(
     1.0,
     inlay.plugBorderMarginMm ?? Math.max(job.tool.diameterMm, 6.0)
   );
+  const trenchMarginMm =
+    useTwoBit && flatClearanceBit
+      ? Math.max(requestedTrenchMarginMm, flatClearanceBit.diameterMm + 0.5)
+      : requestedTrenchMarginMm;
   const trenchOuter = buildMalePlugOuterBorder(plugBoundary, borderShape, trenchMarginMm);
   const trenchRegion = difference(trenchOuter, plugBoundary, FillRule.EvenOdd);
 
-  // 1. Optional flat end-mill bulk trench clearing around the proud male plug
-  let flatClearedArea: Paths64 = [];
-  const useTwoBit = Boolean(flatClearanceBit && flatClearanceBit.id !== job.tool.id);
+  // 1. Optional flat end-mill bulk trench clearing around the proud male plug and inside
+  //    every interior pocket/cavity/channel where the flat end mill physically fits.
+  let flatActualCut: Paths64 = [];
 
   if (useTwoBit && flatClearanceBit && trenchRegion.length > 0) {
     const flatR = flatClearanceBit.diameterMm / 2;
@@ -648,9 +658,11 @@ function solveMalePlugTwoBit(
         { skipOuterBoundary: false, scale: CLIPPER_SCALE }
       );
 
-      flatClearedArea = inflatePaths(
+      // Actual physical footprint swept by the cylindrical flat end mill (+0.02 mm Clipper
+      // integer tolerance so exact tangent walls never leave spurious 0.01 mm ghost ribbons).
+      flatActualCut = inflatePaths(
         flatCenters,
-        Math.max(0, flatR - REST_OVERLAP_MM) * CLIPPER_SCALE,
+        (flatR + 0.02) * CLIPPER_SCALE,
         JoinType.Round,
         EndType.Polygon,
         MITER_LIMIT,
@@ -659,32 +671,80 @@ function solveMalePlugTwoBit(
     }
   }
 
-  // 2. V-bit plug perimeter + remaining unmachined trench clearing
-  const vbitTrenchTarget =
-    flatClearedArea.length > 0
-      ? difference(trenchRegion, flatClearedArea, FillRule.EvenOdd)
-      : trenchRegion;
+  // 2. V-bit plug perimeter + remaining unmachined mating-zone clearing
+  let vbitRestTarget: Paths64 = [];
+  if (flatActualCut.length > 0) {
+    const rawUnmachined = difference(trenchRegion, flatActualCut, FillRule.EvenOdd);
+    if (rawUnmachined.length > 0) {
+      // Keep ONLY unmachined regions adjacent to the mating plugBoundary (tight interior
+      // hole corners, narrow gaps between letters, concave notches), dropping outer scrap-
+      // border corners/remnants that only touch trenchOuter and never affect inlay mating.
+      const plugHalo = inflatePaths(
+        plugBoundary,
+        (REST_OVERLAP_MM + 0.25) * CLIPPER_SCALE,
+        JoinType.Round,
+        EndType.Polygon,
+        MITER_LIMIT,
+        arcTol
+      );
+      const matingUnmachined: Paths64 = [];
+      for (const sub of partitionPaths64IntoRegions(rawUnmachined, CLIPPER_SCALE)) {
+        if (intersect(sub, plugHalo, FillRule.EvenOdd).length > 0) {
+          matingUnmachined.push(...sub);
+        }
+      }
+      if (matingUnmachined.length > 0) {
+        // Expand kept mating rest pockets slightly into the flat-cleared floor so the V-bit
+        // blends seamlessly with zero witness ridge, clipped strictly inside trenchRegion.
+        vbitRestTarget = intersect(
+          inflatePaths(
+            matingUnmachined,
+            REST_OVERLAP_MM * CLIPPER_SCALE,
+            JoinType.Round,
+            EndType.Polygon,
+            MITER_LIMIT,
+            arcTol
+          ),
+          trenchRegion,
+          FillRule.EvenOdd
+        );
+      }
+    }
+  }
 
   for (let pass = 1; pass <= passes; pass++) {
     const cutDepth = Math.min(metrics.malePlugDepthMm, pass * stepdown);
     const z = -cutDepth;
 
-    // Trace the expanded male plug perimeter wall
+    // Trace the expanded male plug perimeter bevel wall
     emitClosedPathsAtZ(plugBoundary, z, job.tool.feedRateMmMin, vbitSegments);
 
-    // Clear surrounding relief trench (or unmachined corners in two-bit mode)
-    if (vbitTrenchTarget.length > 0) {
+    // Single-bit mode: clear the full surrounding relief trench at each Z pass
+    if (flatActualCut.length === 0 && trenchRegion.length > 0) {
       emitFlatClearingAtZ(
-        vbitTrenchTarget,
+        trenchRegion,
         z,
         stepover,
         job.tool.feedRateMmMin,
         cleanupDir,
         JoinType.Round,
         vbitSegments,
-        { skipOuterBoundary: flatClearedArea.length === 0, scale: CLIPPER_SCALE }
+        { skipOuterBoundary: true, scale: CLIPPER_SCALE }
       );
     }
+  }
+
+  // Two-bit mode: clear ONLY unmachined mating pockets (depth-first per pocket)
+  if (flatActualCut.length > 0 && vbitRestTarget.length > 0) {
+    emitFlatClearingMultiPass(
+      vbitRestTarget,
+      metrics.malePlugDepthMm,
+      job.tool,
+      cleanupDir,
+      JoinType.Round,
+      vbitSegments,
+      { skipOuterBoundary: false, scale: CLIPPER_SCALE }
+    );
   }
 
   // 3. Concave-corner V-bit ramping + medial-axis tapering in narrow channels:
@@ -692,7 +752,8 @@ function solveMalePlugTwoBit(
   //        (including interior hole corners) so sharp female ridges seat fully without fillet binding,
   //        strictly clamped against the exact signed-distance surface of `mirrored` so thin strokes
   //        and convex tips are never gouged.
-  //    (b) Medial-axis tapering inside tight channels of trenchRegion outside plugBoundary.
+  //    (b) Medial-axis tapering inside tight unmachined channels (restricted to mating rest
+  //        pockets in two-bit mode so outer scrap corners & flat-cleared floors are skipped).
   if (inlay.useMedialAxis !== false) {
     emitMalePlugConcaveCornerRamps(
       mirrored,
@@ -702,10 +763,11 @@ function solveMalePlugTwoBit(
       vbitSegments
     );
 
-    if (trenchRegion.length > 0) {
+    const medialRegion = flatActualCut.length > 0 ? vbitRestTarget : trenchRegion;
+    if (medialRegion.length > 0) {
       const maxCornerRadiusMm = metrics.malePlugDepthMm * metrics.tanAlpha + metrics.tipRadiusMm;
       const medialSegs = extractMedialAxisFromPaths(
-        trenchRegion,
+        medialRegion,
         job.tool.angleDeg ?? 60,
         job.tool.tipDiameterMm ?? 0,
         metrics.malePlugDepthMm,

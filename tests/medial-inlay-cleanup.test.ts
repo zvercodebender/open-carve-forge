@@ -220,4 +220,130 @@ describe('True Medial-Axis Prismatic Inlay & Two-Bit Cleanup', () => {
       assertGrblSafe(result.stepFiles![1].gcode, twoBitJob.safeZMm, twoBitJob.maxCutDepthMm);
     }
   });
+
+  it('clears the full 360° male plug perimeter + interior cavity with 1/4" end mill and keeps V-bit off outer scrap borders (#81)', () => {
+    // Walnut Crest shield + inner diamond hole
+    const shield: Contour2D = {
+      id: 'crest-shield',
+      closed: true,
+      points: [
+        { x: 50, y: 84 },
+        { x: 78, y: 72 },
+        { x: 75, y: 43 },
+        { x: 63, y: 26 },
+        { x: 50, y: 15 },
+        { x: 37, y: 26 },
+        { x: 25, y: 43 },
+        { x: 22, y: 72 },
+      ],
+    };
+    const innerDiamond: Contour2D = {
+      id: 'crest-diamond',
+      closed: true,
+      points: [
+        { x: 50, y: 67 },
+        { x: 62, y: 50 },
+        { x: 50, y: 33 },
+        { x: 38, y: 50 },
+      ],
+    };
+
+    const segLength = (segs: typeof baseInlayJob extends never ? never : ReturnType<typeof solvePrismaticInlay>) =>
+      segs.reduce((acc, s) => acc + Math.hypot(s.x2 - s.x1, s.y2 - s.y1, s.z2 - s.z1), 0);
+
+    for (const shape of ['none', 'box', 'circle'] as const) {
+      for (const margin of [6.0, 12.7]) {
+        const twoBitJob: JobConfig = {
+          ...baseInlayJob,
+          mode: 'inlay_male_plug',
+          clearanceTool: quarterEndmill,
+          inlay: {
+            ...baseInlayJob.inlay!,
+            plugBorderShape: shape,
+            plugBorderMarginMm: margin,
+          },
+          contours: [shield, innerDiamond],
+        };
+
+        const singleBitLen = segLength(
+          solvePrismaticInlay({ ...twoBitJob, clearanceTool: undefined })
+        );
+        const res = solvePrismaticInlayTwoBit(twoBitJob, quarterEndmill);
+        expect(res.clearanceSegments.length).toBeGreaterThan(100);
+        expect(res.vbitSegments.length).toBeGreaterThan(50);
+
+        // 1/4" end mill must clear all 4 outer sides around the shield (x in [22, 78], y in [15, 84])
+        // even when Border Margin = 6.0 mm (< 6.35 mm bit diameter), plus the inner diamond center!
+        const cXs = res.clearanceSegments.flatMap((s) => [s.x1, s.x2]);
+        const cYs = res.clearanceSegments.flatMap((s) => [s.y1, s.y2]);
+        expect(Math.min(...cXs)).toBeLessThan(19);
+        expect(Math.max(...cXs)).toBeGreaterThan(81);
+        expect(Math.min(...cYs)).toBeLessThan(12);
+        expect(Math.max(...cYs)).toBeGreaterThan(87);
+        const clearsInnerDiamond = res.clearanceSegments.some(
+          (s) => Math.hypot((s.x1 + s.x2) / 2 - 50, (s.y1 + s.y2) / 2 - 50) < 8
+        );
+        expect(clearsInnerDiamond).toBe(true);
+
+        // 60° V-bit must stay tightly on plugBoundary & inner diamond tips — never wasting passes
+        // out at the outer scrap box/circle border!
+        const vXs = res.vbitSegments.flatMap((s) => [s.x1, s.x2]);
+        const vYs = res.vbitSegments.flatMap((s) => [s.y1, s.y2]);
+        expect(Math.min(...vXs)).toBeGreaterThan(20.5);
+        expect(Math.max(...vXs)).toBeLessThan(79.5);
+        expect(Math.min(...vYs)).toBeGreaterThan(13.5);
+        expect(Math.max(...vYs)).toBeLessThan(85.5);
+
+        // V-bit must still clean the tight top/bottom acute tips of the inner diamond (~y=65, y=35)
+        const cleansDiamondTips = res.vbitSegments.some(
+          (s) => Math.abs(s.x1 - 50) < 3 && (s.y1 > 63.5 || s.y1 < 36.5) && s.y1 < 68 && s.y1 > 32
+        );
+        expect(cleansDiamondTips).toBe(true);
+
+        // V-bit travel distance must drop dramatically (> 50% reduction even on tight 6 mm contour trench)
+        expect(segLength(res.vbitSegments)).toBeLessThan(singleBitLen * 0.5);
+
+        const jobRes = computeJob(twoBitJob);
+        assertGrblSafe(jobRes.gcode, twoBitJob.safeZMm, twoBitJob.maxCutDepthMm);
+      }
+    }
+
+    // Small interior hole (5 mm wide < 6.35 mm 1/4" end mill) must still be completely cleared by V-bit
+    const smallHolePlate: Contour2D[] = [
+      {
+        id: 'outer-plate',
+        closed: true,
+        points: [
+          { x: 30, y: 30 },
+          { x: 70, y: 30 },
+          { x: 70, y: 70 },
+          { x: 30, y: 70 },
+        ],
+      },
+      {
+        id: 'tight-hole',
+        closed: true,
+        points: [
+          { x: 47.5, y: 47.5 },
+          { x: 52.5, y: 47.5 },
+          { x: 52.5, y: 52.5 },
+          { x: 47.5, y: 52.5 },
+        ],
+      },
+    ];
+    const holeRes = solvePrismaticInlayTwoBit(
+      {
+        ...baseInlayJob,
+        mode: 'inlay_male_plug',
+        clearanceTool: quarterEndmill,
+        inlay: { ...baseInlayJob.inlay!, plugBorderShape: 'box', plugBorderMarginMm: 10 },
+        contours: smallHolePlate,
+      },
+      quarterEndmill
+    );
+    const vbitClearsSmallHole = holeRes.vbitSegments.some(
+      (s) => Math.hypot((s.x1 + s.x2) / 2 - 50, (s.y1 + s.y2) / 2 - 50) < 3.0
+    );
+    expect(vbitClearsSmallHole).toBe(true);
+  });
 });
