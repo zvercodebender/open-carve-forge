@@ -49,7 +49,17 @@ export interface InlayAllowanceMetrics {
   tanAlpha: number;
   tipRadiusMm: number;
   femaleTargetDepthMm: number;
+  /** Target wall-mating depth below `Z = 0.0` (`max(0, inlayDepthMm - glueGapMm)`), capped to `femaleTargetDepthMm`. */
+  mateDepthMm: number;
   malePlugDepthMm: number;
+  /** Effective vertical top air-gap standoff above `Z = 0.0` (`max(0, malePlugDepthMm - mateDepthMm)`). */
+  effectiveTopAirGapMm: number;
+  /**
+   * Horizontal outward offset (`effectiveTopAirGapMm * tan(alpha)`) applied to the mirrored
+   * artwork at the bottom of the male cut (`Z = -malePlugDepthMm`) so the V-bit cone meets
+   * the exact artwork outline at `Z = -mateDepthMm` and tapers to `W - mateDepthMm * tan(alpha)`
+   * at `Z = 0.0` (the plug nose).
+   */
   maleOutwardOffsetMm: number;
 }
 
@@ -72,7 +82,7 @@ export interface InlayCrossSectionGeometry {
   effectiveGlueGapMm: number;
   /** Actual vertical top air-gap standoff above `Z = 0.0` when seated in millimeters (`mm`). */
   effectiveTopAirGapMm: number;
-  /** Horizontal outward allowance applied to the male plug boundary (`mateDepth * tan(alpha)`) in `mm`. */
+  /** Horizontal outward allowance applied to the male plug base boundary (`effectiveTopAirGap * tan(alpha)`) in `mm`. */
   maleOutwardOffsetMm: number;
   /** Half-width of the female pocket floor at `z = -femaleDepthMm` in millimeters (`mm`). */
   femaleFloorHalfWidthMm: number;
@@ -106,7 +116,17 @@ export interface TwoBitInlayResult {
 }
 
 /**
- * Computes F-Engrave prismatic V-carve inlay geometric allowances for a given job.
+ * Computes F-Engrave prismatic V-carve inlay geometric allowances for a given job in millimeters (`mm`).
+ *
+ * Because the male plug perimeter is traced at the bottom of the plug cut (`Z = -malePlugDepthMm`),
+ * the V-bit's conical flank tapers inward by `malePlugDepthMm * tan(alpha)` up to `Z = 0.0`.
+ * Offsetting the mirrored boundary outward by `effectiveTopAirGapMm * tan(alpha)` (plus tip radius)
+ * guarantees the plug's sloped wall matches the female pocket exactly at `Z = -mateDepthMm` (show
+ * surface width `W`) and seats all the way down to `mateDepthMm` (nose half-width `W - mateDepthMm * tan(alpha)`),
+ * leaving `glueGapMm` underneath and `effectiveTopAirGapMm` above the base board.
+ *
+ * @param job Active job configuration (`tool.angleDeg`, `tool.tipDiameterMm`, `inlay`, `maxCutDepthMm`).
+ * @returns Exact prismatic V-carve inlay geometric metrics in millimeters (`mm`).
  */
 export function computeInlayMetrics(job: JobConfig): InlayAllowanceMetrics {
   const inlay = job.inlay ?? DEFAULT_INLAY;
@@ -117,17 +137,21 @@ export function computeInlayMetrics(job: JobConfig): InlayAllowanceMetrics {
   const maxDepth = Math.abs(job.maxCutDepthMm);
 
   const femaleTargetDepthMm = Math.min(Math.max(0.05, Math.abs(inlay.inlayDepthMm)), maxDepth);
-  const mateDepthMm = Math.max(0, Math.abs(inlay.inlayDepthMm) - Math.max(0, inlay.glueGapMm));
-  const rawPlugDepthMm = Math.max(0.05, mateDepthMm + Math.max(0, inlay.topAirGapMm));
+  const rawMateDepthMm = Math.max(0, Math.abs(inlay.inlayDepthMm) - Math.max(0, inlay.glueGapMm));
+  const mateDepthMm = Math.min(rawMateDepthMm, femaleTargetDepthMm);
+  const rawPlugDepthMm = Math.max(0.05, rawMateDepthMm + Math.max(0, inlay.topAirGapMm));
   const malePlugDepthMm = Math.min(rawPlugDepthMm, maxDepth);
-  const maleOutwardOffsetMm = mateDepthMm * tanAlpha;
+  const effectiveTopAirGapMm = Math.max(0, malePlugDepthMm - mateDepthMm);
+  const maleOutwardOffsetMm = effectiveTopAirGapMm * tanAlpha;
 
   return {
     halfAngleRad,
     tanAlpha,
     tipRadiusMm,
     femaleTargetDepthMm,
+    mateDepthMm,
     malePlugDepthMm,
+    effectiveTopAirGapMm,
     maleOutwardOffsetMm,
   };
 }
@@ -570,8 +594,11 @@ function solveMalePlugTwoBit(
   const passes = Math.max(1, Math.ceil(metrics.malePlugDepthMm / stepdown));
   const arcTol = ARC_TOLERANCE_MM * CLIPPER_SCALE;
 
-  // Outward expansion for the male plug prism boundary:
-  // Delta_out = (inlayDepthMm - glueGapMm) * tan(alpha), plus r_tip for V-bit tip clearance
+  // Outward expansion for the male plug prism base boundary at Z = -malePlugDepthMm:
+  // Delta_out = effectiveTopAirGapMm * tan(alpha), plus r_tip for V-bit tip clearance.
+  // As the V-bit rises from Z = -malePlugDepthMm to Z = 0, its conical flank tapers inward
+  // by (effectiveTopAirGapMm + mateDepthMm) * tan(alpha), yielding exact artwork width W at
+  // the show surface (Z = -mateDepthMm) and W - mateDepthMm * tan(alpha) at the plug nose (Z = 0).
   const boundaryOffsetMm = metrics.maleOutwardOffsetMm + metrics.tipRadiusMm;
   const plugBoundary = inflatePaths(
     mirrored,
@@ -660,24 +687,317 @@ function solveMalePlugTwoBit(
     }
   }
 
-  // 3. Medial-axis tapering inside tight concave notches/channels of trenchRegion
-  //    (strictly outside plugBoundary so the proud male prism is never gouged)
-  if (inlay.useMedialAxis !== false && trenchRegion.length > 0) {
-    const maxCornerRadiusMm = metrics.malePlugDepthMm * metrics.tanAlpha + metrics.tipRadiusMm;
-    const medialSegs = extractMedialAxisFromPaths(
-      trenchRegion,
-      job.tool.angleDeg ?? 60,
-      job.tool.tipDiameterMm ?? 0,
-      metrics.malePlugDepthMm,
+  // 3. Concave-corner V-bit ramping + medial-axis tapering in narrow channels:
+  //    (a) Ramp upward from the trench floor into sharp concave corners of the male plug
+  //        (including interior hole corners) so sharp female ridges seat fully without fillet binding,
+  //        strictly clamped against the exact signed-distance surface of `mirrored` so thin strokes
+  //        and convex tips are never gouged.
+  //    (b) Medial-axis tapering inside tight channels of trenchRegion outside plugBoundary.
+  if (inlay.useMedialAxis !== false) {
+    emitMalePlugConcaveCornerRamps(
+      mirrored,
+      metrics,
       stepdown,
       job.tool.feedRateMmMin,
-      0.25,
-      maxCornerRadiusMm + 0.3
+      vbitSegments
     );
-    vbitSegments.push(...medialSegs);
+
+    if (trenchRegion.length > 0) {
+      const maxCornerRadiusMm = metrics.malePlugDepthMm * metrics.tanAlpha + metrics.tipRadiusMm;
+      const medialSegs = extractMedialAxisFromPaths(
+        trenchRegion,
+        job.tool.angleDeg ?? 60,
+        job.tool.tipDiameterMm ?? 0,
+        metrics.malePlugDepthMm,
+        stepdown,
+        job.tool.feedRateMmMin,
+        0.25,
+        maxCornerRadiusMm + 0.3
+      );
+      vbitSegments.push(...medialSegs);
+    }
   }
 
   return { clearanceSegments, vbitSegments };
+}
+
+function isPointInsidePolygonsEvenOdd(
+  px: number,
+  py: number,
+  polys: Array<Array<{ x: number; y: number }>>
+): boolean {
+  let inside = false;
+  for (const poly of polys) {
+    const n = poly.length;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = poly[i].x;
+      const yi = poly[i].y;
+      const xj = poly[j].x;
+      const yj = poly[j].y;
+      const intersects =
+        yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-18) + xi;
+      if (intersects) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function pointToSegmentDistSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-12) {
+    const ex = px - ax;
+    const ey = py - ay;
+    return ex * ex + ey * ey;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const cx = ax + dx * t;
+  const cy = ay + dy * t;
+  const ex = px - cx;
+  const ey = py - cy;
+  return ex * ex + ey * ey;
+}
+
+function signedDistanceToPolygonsMm(
+  px: number,
+  py: number,
+  polys: Array<Array<{ x: number; y: number }>>
+): number {
+  let minDistSq = Infinity;
+  for (const poly of polys) {
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % n];
+      const dSq = pointToSegmentDistSq(px, py, a.x, a.y, b.x, b.y);
+      if (dSq < minDistSq) minDistSq = dSq;
+    }
+  }
+  const dist = Math.sqrt(minDistSq);
+  return isPointInsidePolygonsEvenOdd(px, py, polys) ? -dist : dist;
+}
+
+/**
+ * Emits non-gouging 3D V-bit corner-clearing ramps into sharp concave corners of the
+ * mirrored male plug (both exterior reflex notches and interior hole corners) so
+ * sharp convex ridges on the female board seat completely without corner-fillet binding.
+ */
+function emitMalePlugConcaveCornerRamps(
+  mirrored: Paths64,
+  metrics: InlayAllowanceMetrics,
+  stepdown: number,
+  feedRate: number,
+  out: ToolpathSegment[]
+): void {
+  const tanAlpha = Math.max(1e-4, metrics.tanAlpha);
+  const polys = mirrored
+    .filter((p) => p.length >= 3)
+    .map((p) => p.map((pt) => ({ x: pt.x / CLIPPER_SCALE, y: pt.y / CLIPPER_SCALE })));
+  if (polys.length === 0) return;
+
+  const boundaryOffsetMm = metrics.maleOutwardOffsetMm + metrics.tipRadiusMm;
+  // Minimum turn sharpness to emit a concave ramp (skip smooth curve facets >= 165 deg)
+  const MAX_CONCAVE_ANGLE_RAD = (165 * Math.PI) / 180;
+  const SAMPLE_STEP_MM = 0.2;
+
+  const safeDepthAt = (x: number, y: number): number => {
+    const sd = signedDistanceToPolygonsMm(x, y, polys);
+    const depth = metrics.mateDepthMm + (sd - metrics.tipRadiusMm) / tanAlpha;
+    return -Math.min(metrics.malePlugDepthMm, Math.max(0, depth));
+  };
+
+  for (const poly of polys) {
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const prev = poly[(i - 1 + n) % n];
+      const cur = poly[i];
+      const next = poly[(i + 1) % n];
+
+      const u1x = prev.x - cur.x;
+      const u1y = prev.y - cur.y;
+      const u2x = next.x - cur.x;
+      const u2y = next.y - cur.y;
+      const len1 = Math.hypot(u1x, u1y);
+      const len2 = Math.hypot(u2x, u2y);
+      if (len1 < 0.05 || len2 < 0.05) continue;
+
+      const d1x = u1x / len1;
+      const d1y = u1y / len1;
+      const d2x = u2x / len2;
+      const d2y = u2y / len2;
+
+      const dot = Math.max(-1, Math.min(1, d1x * d2x + d1y * d2y));
+      const cornerAngle = Math.acos(dot); // interior angle in [0, pi]
+      if (cornerAngle >= MAX_CONCAVE_ANGLE_RAD || cornerAngle < 0.05) continue;
+
+      // Unit bisector pointing into the smaller (< 180 deg) wedge of the corner
+      const bxRaw = d1x + d2x;
+      const byRaw = d1y + d2y;
+      const bLen = Math.hypot(bxRaw, byRaw);
+      if (bLen < 1e-6) continue;
+      const bx = bxRaw / bLen;
+      const by = byRaw / bLen;
+
+      // A corner is a concave male notch iff the < 180 deg wedge is open trench (outside mirrored)
+      const probeEps = Math.min(0.05, Math.min(len1, len2) * 0.25);
+      if (isPointInsidePolygonsEvenOdd(cur.x + bx * probeEps, cur.y + by * probeEps, polys)) {
+        continue;
+      }
+
+      const sinHalf = Math.max(0.15, Math.sin(cornerAngle / 2));
+      const distBase = Math.min(
+        boundaryOffsetMm / sinHalf,
+        Math.max(boundaryOffsetMm * 6, 1.0)
+      );
+      const maxInward =
+        (metrics.mateDepthMm * tanAlpha) / sinHalf + Math.max(0.5, metrics.tipRadiusMm * 2);
+
+      // March from P_base (trench floor corner) inward along -b toward the sharp nose corner
+      const rampPts: Array<{ x: number; y: number; z: number }> = [];
+      const totalSpan = distBase + maxInward;
+      const steps = Math.max(2, Math.ceil(totalSpan / SAMPLE_STEP_MM));
+
+      for (let s = 0; s <= steps; s++) {
+        const distFromBase = (totalSpan * s) / steps;
+        const tFromVertex = distBase - distFromBase; // +distBase -> 0 -> -maxInward
+        const px = cur.x + bx * tFromVertex;
+        const py = cur.y + by * tFromVertex;
+        const pz = safeDepthAt(px, py);
+
+        if (rampPts.length > 0) {
+          const prevPt = rampPts[rampPts.length - 1];
+          // Stop immediately if depth stops rising (e.g., crossed a thin-stroke spine)
+          if (pz < prevPt.z - 1e-4) {
+            break;
+          }
+          if (pz >= -1e-4) {
+            // Interpolate exact Z = 0.0 nose endpoint cleanly
+            if (prevPt.z < -1e-4) {
+              const frac = (0 - prevPt.z) / Math.max(1e-9, pz - prevPt.z);
+              rampPts.push({
+                x: prevPt.x + (px - prevPt.x) * frac,
+                y: prevPt.y + (py - prevPt.y) * frac,
+                z: 0,
+              });
+            }
+            break;
+          }
+        }
+        rampPts.push({ x: px, y: py, z: pz });
+      }
+
+      if (rampPts.length < 2) continue;
+      // Only emit if the ramp meaningfully climbs shallower than the trench floor
+      const startPt = rampPts[0];
+      const endPt = rampPts[rampPts.length - 1];
+      const xyDist = Math.hypot(endPt.x - startPt.x, endPt.y - startPt.y);
+      if (xyDist < 0.05 || endPt.z - startPt.z < 0.05) continue;
+
+      // Simplify collinear interior samples so each straight concave corner emits a single crisp 3D ramp
+      const simplified: Array<{ x: number; y: number; z: number }> = [rampPts[0]];
+      for (let k = 1; k < rampPts.length - 1; k++) {
+        const a = simplified[simplified.length - 1];
+        const m = rampPts[k];
+        const b = rampPts[k + 1];
+        const abx = b.x - a.x;
+        const aby = b.y - a.y;
+        const abz = b.z - a.z;
+        const abLen = Math.hypot(abx, aby, abz);
+        if (abLen < 1e-9) continue;
+        const t = ((m.x - a.x) * abx + (m.y - a.y) * aby + (m.z - a.z) * abz) / (abLen * abLen);
+        const err = Math.hypot(
+          m.x - (a.x + abx * t),
+          m.y - (a.y + aby * t),
+          m.z - (a.z + abz * t)
+        );
+        if (err > 0.005) {
+          simplified.push(m);
+        }
+      }
+      simplified.push(rampPts[rampPts.length - 1]);
+
+      // Respect stepdown across multi-pass Z slices, clipping each pass cleanly to
+      // its [passFloorZ, prevFloorZ] band so deeper passes never re-cut shallow air
+      const minRampZ = Math.min(...simplified.map((p) => p.z));
+      const rampPasses = Math.max(1, Math.ceil(Math.abs(minRampZ) / stepdown));
+      for (let pass = 1; pass <= rampPasses; pass++) {
+        const passFloorZ = -Math.min(metrics.malePlugDepthMm, pass * stepdown);
+        const prevFloorZ =
+          pass === 1 ? 0 : -Math.min(metrics.malePlugDepthMm, (pass - 1) * stepdown);
+
+        for (let k = 0; k < simplified.length - 1; k++) {
+          const a = simplified[k];
+          const b = simplified[k + 1];
+          // Skip segments entirely above the previous pass's floor
+          if (pass > 1 && a.z >= prevFloorZ - 1e-4 && b.z >= prevFloorZ - 1e-4) continue;
+
+          // Clip upper endpoint to prevFloorZ when climbing past already-finished shallow region
+          let endX = b.x;
+          let endY = b.y;
+          let endZ = b.z;
+          if (pass > 1 && a.z < prevFloorZ - 1e-4 && b.z > prevFloorZ + 1e-4) {
+            const frac = (prevFloorZ - a.z) / (b.z - a.z);
+            endX = a.x + (b.x - a.x) * frac;
+            endY = a.y + (b.y - a.y) * frac;
+            endZ = prevFloorZ;
+          }
+
+          // Split at passFloorZ so deep regions cut level at passFloorZ before ramping up
+          if (a.z < passFloorZ - 1e-4 && endZ > passFloorZ + 1e-4) {
+            const frac = (passFloorZ - a.z) / (endZ - a.z);
+            const midX = a.x + (endX - a.x) * frac;
+            const midY = a.y + (endY - a.y) * frac;
+            if (Math.hypot(midX - a.x, midY - a.y) > 1e-5) {
+              out.push({
+                type: MOVE_FEED,
+                x1: a.x,
+                y1: a.y,
+                z1: passFloorZ,
+                x2: midX,
+                y2: midY,
+                z2: passFloorZ,
+                feedRate,
+              });
+            }
+            if (Math.hypot(endX - midX, endY - midY, endZ - passFloorZ) > 1e-5) {
+              out.push({
+                type: MOVE_FEED,
+                x1: midX,
+                y1: midY,
+                z1: passFloorZ,
+                x2: endX,
+                y2: endY,
+                z2: endZ,
+                feedRate,
+              });
+            }
+          } else {
+            const z1 = Math.max(a.z, passFloorZ);
+            const z2 = Math.max(endZ, passFloorZ);
+            if (Math.hypot(endX - a.x, endY - a.y, z2 - z1) < 1e-5) continue;
+            out.push({
+              type: MOVE_FEED,
+              x1: a.x,
+              y1: a.y,
+              z1,
+              x2: endX,
+              y2: endY,
+              z2,
+              feedRate,
+            });
+          }
+        }
+      }
+    }
+  }
 }
 
 /**

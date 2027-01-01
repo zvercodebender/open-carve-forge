@@ -343,18 +343,34 @@ describe('Part B: Prismatic V-Carve Inlay Offset Solver', () => {
     expect(allBounds.minZ).toBeCloseTo(-4.0, 4);
   });
 
-  it('mirrors male plug across X/Y axis, expands outward by Delta_out, and carves relief trench down to -h_plug', () => {
+  it('mirrors male plug across X/Y axis, expands base outward by effectiveTopAirGap * tan(alpha), and mates with female pocket at exact mateDepth', () => {
     const maleJobX: JobConfig = { ...baseJob, mode: 'inlay_male_plug' };
     const metrics = computeInlayMetrics(maleJobX);
     const tan30 = Math.tan((30 * Math.PI) / 180);
     const rTip = (maleJobX.tool.tipDiameterMm ?? 0) / 2;
 
-    // Verify F-Engrave prismatic allowance equations
-    // h_plug = 4.0 - 0.5 + 1.0 = 4.5 mm
+    // Verify F-Engrave prismatic allowance equations:
+    // h_mate = 4.0 - 0.5 = 3.5 mm, h_plug = 3.5 + 1.0 = 4.5 mm, g_air_eff = 1.0 mm
+    expect(metrics.mateDepthMm).toBeCloseTo(3.5, 4);
     expect(metrics.malePlugDepthMm).toBeCloseTo(4.5, 4);
-    // Delta_out = (4.0 - 0.5) * tan(30°)
-    const expectedDeltaOut = (4.0 - 0.5) * tan30;
+    expect(metrics.effectiveTopAirGapMm).toBeCloseTo(1.0, 4);
+    // Outward offset at bottom of male cut (Z = -h_plug): Delta_out = g_air_eff * tan(30°)
+    const expectedDeltaOut = 1.0 * tan30;
     expect(metrics.maleOutwardOffsetMm).toBeCloseTo(expectedDeltaOut, 4);
+
+    // Physical 3D wall-mating verification for the 40x40 mm square (half-width W = 20 mm):
+    const halfWidthW = 20;
+    const plugPathHalfWidth = halfWidthW + expectedDeltaOut + rTip;
+    // At Z_male = -4.5 (shoulder, sitting at +1.0 mm above female board): W + 1.0 * tan(30°)
+    const cutShoulderHalfWidth = plugPathHalfWidth - rTip;
+    expect(cutShoulderHalfWidth).toBeCloseTo(halfWidthW + 1.0 * tan30, 4);
+    // At Z_male = -3.5 (show-surface mating plane, 1.0 mm above trench floor): exact W
+    const cutShowSurfaceHalfWidth = plugPathHalfWidth - (rTip + 1.0 * tan30);
+    expect(cutShowSurfaceHalfWidth).toBeCloseTo(halfWidthW, 4);
+    // At Z_male = 0.0 (plug nose, 4.5 mm above trench floor): matches female wall at d = 3.5 mm
+    const cutNoseHalfWidth = plugPathHalfWidth - (rTip + 4.5 * tan30);
+    const femaleWallAtMateDepth = halfWidthW - 3.5 * tan30;
+    expect(cutNoseHalfWidth).toBeCloseTo(femaleWallAtMateDepth, 4);
 
     const maleSegs = solvePrismaticInlay(maleJobX);
     expect(maleSegs.length).toBeGreaterThan(0);
@@ -364,13 +380,13 @@ describe('Part B: Prismatic V-Carve Inlay Offset Solver', () => {
     expect(bounds.minZ).toBeCloseTo(-4.5, 4);
 
     // Original square x in [20, 60] mirrored across stockWidth=100 -> x in [40, 80]
-    // Expanded male plug boundary: [40 - (Delta_out + rTip), 80 + (Delta_out + rTip)]
+    // Expanded male plug base boundary: [40 - (Delta_out + rTip), 80 + (Delta_out + rTip)]
     const plugMinX = 40 - (expectedDeltaOut + rTip);
     const plugMaxX = 80 + (expectedDeltaOut + rTip);
     const plugMinY = 20 - (expectedDeltaOut + rTip);
     const plugMaxY = 60 + (expectedDeltaOut + rTip);
 
-    // Every cutting segment must stay strictly OUTSIDE (or on the perimeter of) the expanded male plug
+    // Every cutting segment on a convex square must stay strictly OUTSIDE (or on the perimeter of) the expanded male plug
     const eps = 0.01;
     let touchesPlugBoundary = false;
     for (const seg of maleSegs) {
@@ -400,6 +416,15 @@ describe('Part B: Prismatic V-Carve Inlay Offset Solver', () => {
     expect(bounds.minY).toBeLessThan(plugMinY - 1.0);
     expect(bounds.maxY).toBeGreaterThan(plugMaxY + 1.0);
 
+    // Verify clamped maxCutDepthMm = 4.0 keeps nose seating at exact mateDepth = 3.5 mm
+    const clampedMale = computeInlayMetrics({ ...maleJobX, maxCutDepthMm: 4.0 });
+    expect(clampedMale.malePlugDepthMm).toBeCloseTo(4.0, 4);
+    expect(clampedMale.effectiveTopAirGapMm).toBeCloseTo(0.5, 4);
+    expect(clampedMale.maleOutwardOffsetMm).toBeCloseTo(0.5 * tan30, 4);
+    const clampedNoseHalfWidth =
+      halfWidthW + clampedMale.maleOutwardOffsetMm + rTip - (rTip + clampedMale.malePlugDepthMm * tan30);
+    expect(clampedNoseHalfWidth).toBeCloseTo(femaleWallAtMateDepth, 4);
+
     // Verify mirrorAxis: 'y' mirrors Y coordinates (y in [20, 60] -> [40, 80]) while keeping X in [20, 60]
     const maleJobY: JobConfig = {
       ...baseJob,
@@ -412,6 +437,70 @@ describe('Part B: Prismatic V-Carve Inlay Offset Solver', () => {
     const centerY = (boundsY.minY + boundsY.maxY) / 2;
     expect(centerX).toBeCloseTo(40, 1);
     expect(centerY).toBeCloseTo(60, 1);
+  });
+
+  it('emits non-gouging concave-corner V-bit ramps on L-shaped male plugs without gouging thin strokes (#79)', () => {
+    // Bold L-shape (16 mm wide arms) with a sharp 90° concave notch at (36, 36) -> mirrored X at (64, 36)
+    const boldL: Contour2D = {
+      id: 'bold-l',
+      closed: true,
+      points: [
+        { x: 20, y: 20 },
+        { x: 60, y: 20 },
+        { x: 60, y: 36 },
+        { x: 36, y: 36 },
+        { x: 36, y: 60 },
+        { x: 20, y: 60 },
+      ],
+    };
+    const lJob: JobConfig = {
+      ...baseJob,
+      mode: 'inlay_male_plug',
+      contours: [boldL],
+    };
+    const lSegs = solvePrismaticInlay(lJob);
+    const rampSegs = lSegs.filter((s) => Math.abs(s.z2 - s.z1) > 0.1);
+    expect(rampSegs.length).toBeGreaterThan(0);
+    // Concave corner ramp must climb smoothly up to Z = 0.0 inside the mirrored concave corner bevel
+    expect(rampSegs.some((s) => Math.max(s.z1, s.z2) >= -0.05)).toBe(true);
+
+    const lResult = computeJob(lJob);
+    assertGrblSafety(lResult.gcode, lJob);
+
+    // Thin L-shape (2 mm wide arms < 2 * 3.5 * tan30 = 4.04 mm): concave ramp must stop
+    // at the thin-stroke ridge instead of plunging through the opposite wall!
+    const thinL: Contour2D = {
+      id: 'thin-l',
+      closed: true,
+      points: [
+        { x: 20, y: 20 },
+        { x: 40, y: 20 },
+        { x: 40, y: 22 },
+        { x: 22, y: 22 },
+        { x: 22, y: 40 },
+        { x: 20, y: 40 },
+      ],
+    };
+    const thinJob: JobConfig = {
+      ...baseJob,
+      mode: 'inlay_male_plug',
+      contours: [thinL],
+    };
+    const thinSegs = solvePrismaticInlay(thinJob);
+    // Mirrored thin L spans x in [60, 80], y in [20, 40], with outer back-corner at (80, 20)
+    // and inner concave vertex at (78, 22). No segment may cross across the 2 mm arm to x in (78.5, 80) at z < -2.5.
+    const gougesOppositeWall = thinSegs.some(
+      (s) =>
+        s.x2 > 78.6 &&
+        s.x2 < 80.0 &&
+        s.y2 > 20.0 &&
+        s.y2 < 21.4 &&
+        Math.min(s.z1, s.z2) < -2.5
+    );
+    expect(gougesOppositeWall).toBe(false);
+
+    const thinResult = computeJob(thinJob);
+    assertGrblSafety(thinResult.gcode, thinJob);
   });
 
   it('respects maxCutDepthMm clamp and adjusts offsets for 30° vs 60° V-bit', () => {
