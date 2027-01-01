@@ -45,12 +45,12 @@ describe('GRBL Post-Processor & Inlay Pipeline Safety', () => {
     expect(lines[lines.length - 1]).toBe('M2 ; Program end');
   });
 
-  it('mirrors X coordinates and expands outward when generating an inlay male plug', () => {
+  it('mirrors X coordinates and expands outward by effectiveTopAirGap * tan(alpha) + r_tip for an inlay male plug', () => {
     const maleResult = computeJob({ ...sampleJob, mode: 'inlay_male_plug' });
     // Original X in [20, 60] mirrored across 100mm stock becomes [40, 80];
-    // outward prismatic allowance Delta_out + r_tip = 3.5*tan(30°) + 0.05 = 2.071mm -> [37.929, 82.071]
-    expect(maleResult.gcode).toContain('X82.071');
-    expect(maleResult.gcode).toContain('X37.929');
+    // outward prismatic base offset at Z = -4.5mm: Delta_out + r_tip = 1.0*tan(30°) + 0.05 = 0.627mm -> [39.373, 80.627]
+    expect(maleResult.gcode).toContain('X80.627');
+    expect(maleResult.gcode).toContain('X39.373');
   });
 
   it('never emits phantom G0 safe-Z retracts between connected sub-micron floating-point segments', () => {

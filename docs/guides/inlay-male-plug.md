@@ -16,10 +16,11 @@
 
 1. **Mirroring:** Automatically flips all contours across the configured **Mirror Axis** (`X` left-to-right or `Y` top-to-bottom) so the plug reads right-side-up once inverted into the female cavity.
 2. **Prismatic Outward Allowance (F-Engrave Math):**
-   - Mating engagement depth: $h_{\text{mate}} = \max(0,\, h_{\text{inlay}} - g_{\text{glue}})$
+   - Mating engagement depth: $h_{\text{mate}} = \min(\max(0,\, h_{\text{inlay}} - g_{\text{glue}}),\, h_{\text{female}})$
    - Total plug relief cut depth: $h_{\text{plug}} = \min(h_{\text{mate}} + g_{\text{air}},\, \text{MaxDepthClamp})$
-   - Outward expansion at `Z = 0.0`: $\Delta_{\text{out}} = h_{\text{mate}} \cdot \tan(\alpha)$
-   - Because the plug is expanded outward by $\Delta_{\text{out}}$ at the top surface and tapered downward at angle $\alpha = \theta / 2$, when flipped upside down it drops into the female pocket until its tapered walls wedge tight with **zero gap at the surface**, leaving **$g_{\text{glue}}$** of glue clearance underneath and **$g_{\text{air}}$** of saw-kerf clearance above the base board!
+   - Effective top air gap: $g_{\text{air,eff}} = \max(0,\, h_{\text{plug}} - h_{\text{mate}})$
+   - Outward base expansion at `Z = -h_plug`: $\Delta_{\text{out}} = g_{\text{air,eff}} \cdot \tan(\alpha)$ (plus V-bit tip radius $d_{\text{tip}} / 2$)
+   - Because the V-bit traces this expanded base boundary at the bottom of the plug cut (`Z = -h_plug`), its conical flank tapers inward as it rises to `Z = 0.0`: it matches the exact artwork outline at `Z = -h_mate` (the show surface) and narrows to $W - h_{\text{mate}} \cdot \tan(\alpha)$ at the plug nose (`Z = 0.0`). When flipped upside down, the plug drops all the way into the female pocket until its tapered walls wedge tight with **zero gap at the surface**, leaving **$g_{\text{glue}}$** of glue clearance underneath and **$g_{\text{air,eff}}$** of saw-kerf clearance above the base board!
 3. **Surrounding Relief Trench / Border:** Clears away the waste material outside the proud plug down to `-h_plug` inside either a contour-hugging trench (`Contour Trench`), a `Bounding Box`, or a `Bounding Circle` (with optional **Two-Bit Flat Cleanup Bit** for fast waste removal).
 
 ---
@@ -67,7 +68,7 @@
 
 | UI Label | Internal Field | Unit | Default (`60° V-Bit`) | What It Does |
 | --- | --- | --- | --- | --- |
-| **Bit Type / Angle / Tip Dia** | `tool.type`, `angleDeg`, `tipDiameterMm` | `deg`, `mm` | `vbit`, `60°`, `0.1 mm` | Must match the exact V-bit used for the Female Pocket. Angle determines $\Delta_{\text{out}} = h_{\text{mate}} \cdot \tan(\theta / 2)$. |
+| **Bit Type / Angle / Tip Dia** | `tool.type`, `angleDeg`, `tipDiameterMm` | `deg`, `mm` | `vbit`, `60°`, `0.1 mm` | Must match the exact V-bit used for the Female Pocket. Angle determines the prismatic base offset $\Delta_{\text{out}} = g_{\text{air,eff}} \cdot \tan(\theta / 2)$ and wall taper. |
 | **Diameter** | `tool.diameterMm` | `mm` | `12.7 mm` | Outer V-bit diameter (also used as minimum default border margin). |
 | **Stepdown** | `tool.stepdownMm` | `mm` | `2.0 mm` | Max Z cut per pass down to `-h_plug`. |
 | **Stepover (%)** | `tool.stepoverRatio` | `%` | `15%` | Lateral ring spacing when clearing the relief trench/border with the V-bit. |
