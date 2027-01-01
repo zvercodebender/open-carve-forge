@@ -1,6 +1,6 @@
 import { LAYER_COLOR_PALETTE, syncLayersWithContours } from './cad';
 import { resolvePostProcessorConfig } from './post/grbl';
-import { DEFAULT_TOOLS } from './presets';
+import { DEFAULT_TOOLS, MAX_USER_TOOLS } from './presets';
 import { BUILTIN_TEMPLATES, sanitizeTemplate } from './templates';
 import { resolveJobTilingParams, resolveTwoSidedFlipParams } from './tiling';
 import {
@@ -799,9 +799,19 @@ export function parseProjectFromObject(raw: unknown): ProjectSnapshot {
     throw new Error(`Invalid project file: unsupported operation mode "${String(rawJob.mode)}".`);
   }
 
+  if (Array.isArray(obj.tools) && obj.tools.length > MAX_USER_TOOLS) {
+    throw new Error(
+      `Project file tool count (${obj.tools.length.toLocaleString()}) exceeds maximum allowed limit (${MAX_USER_TOOLS}).`
+    );
+  }
   const rawTools = Array.isArray(obj.tools) ? obj.tools.filter(isValidTool) : [];
+  const toolsById = new Map<string, ToolBit>();
+  for (const rawTool of rawTools) {
+    const clean = sanitizeTool(rawTool);
+    toolsById.set(clean.id, clean);
+  }
   const tools: ToolBit[] =
-    rawTools.length > 0 ? rawTools.map(sanitizeTool) : DEFAULT_TOOLS.map((t) => ({ ...t }));
+    toolsById.size > 0 ? Array.from(toolsById.values()) : DEFAULT_TOOLS.map((t) => ({ ...t }));
 
   const jobTool = isValidTool(rawJob.tool) ? sanitizeTool(rawJob.tool) : { ...tools[0] };
   const contours = sanitizeContours(rawJob.contours);

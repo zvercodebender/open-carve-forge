@@ -47,7 +47,12 @@ import {
   resolveJobTilingParams,
   resolveTwoSidedFlipParams,
 } from './cam/tiling';
-import { DEFAULT_TOOLS } from './cam/presets';
+import {
+  areToolsEquivalent,
+  isBuiltinToolId,
+  isToolModifiedFromFactoryDefault,
+  MAX_TOOL_LIBRARY_JSON_BYTES,
+} from './cam/presets';
 import { buildProjectFilename, PROJECT_FILE_EXTENSION } from './cam/project';
 import {
   applyProjectNameToStepFilename,
@@ -153,6 +158,7 @@ export function App() {
     autosaveStatus,
     job,
     tools,
+    defaultTools,
     templates,
     activeTemplateId,
     displayUnit,
@@ -163,6 +169,10 @@ export function App() {
     setProjectName,
     setAutosaveMeta,
     upsertTool,
+    saveToolAsDefault,
+    resetToolToFactoryDefault,
+    exportToolLibraryJson,
+    importToolLibraryJson,
     deleteTool,
     loadProjectSnapshot,
     exportProjectJson,
@@ -208,6 +218,7 @@ export function App() {
   const [customToolName, setCustomToolName] = useState('');
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
+  const toolLibraryInputRef = useRef<HTMLInputElement>(null);
   const appendImportsRef = useRef(appendImports);
   appendImportsRef.current = appendImports;
   const handleExportProjectRef = useRef<() => Promise<void>>(async () => {});
@@ -864,7 +875,80 @@ export function App() {
     upsertTool(newTool);
     setShowSaveToolForm(false);
     setCustomToolName('');
-    pushToast({ severity: 'success', title: `Saved custom tool: ${cleanName}` });
+    pushToast({
+      severity: 'success',
+      title: `Saved custom tool: ${cleanName}`,
+      description: 'Added to your default tool library for future projects.',
+    });
+  };
+
+  const handleSaveToolAsDefault = () => {
+    saveToolAsDefault(job.tool);
+    pushToast({
+      severity: 'success',
+      title: `Saved default settings: ${job.tool.name}`,
+      description: 'New projects will start with these bit parameters.',
+    });
+  };
+
+  const handleResetToolDefault = () => {
+    const toolName = job.tool.name;
+    resetToolToFactoryDefault(job.tool.id);
+    pushToast({
+      severity: 'info',
+      title: `Reset to factory defaults: ${toolName}`,
+    });
+  };
+
+  const handleExportToolLibrary = async () => {
+    try {
+      const json = exportToolLibraryJson();
+      const result = await saveTextFileWithDialog({
+        suggestedName: 'opencarveforge-tools.json',
+        content: json,
+        mimeType: 'application/json',
+        description: 'OpenCarveForge Tool Library (.json)',
+        extensions: ['.json'],
+      });
+      if (result.status === 'cancelled') return;
+      pushToast({
+        severity: 'success',
+        title: `Exported tool library (${tools.length} bits)`,
+        description: result.filename,
+      });
+    } catch (err) {
+      pushToast({
+        severity: 'error',
+        title: err instanceof Error ? err.message : 'Failed to export tool library.',
+      });
+    }
+  };
+
+  const handleImportToolLibraryChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      if (file.size > MAX_TOOL_LIBRARY_JSON_BYTES) {
+        throw new Error(
+          `Tool library file exceeds maximum allowed size (${Math.round(MAX_TOOL_LIBRARY_JSON_BYTES / (1024 * 1024))} MiB).`
+        );
+      }
+      const raw = await file.text();
+      const imported = importToolLibraryJson(raw);
+      pushToast({
+        severity: 'success',
+        title: `Imported ${imported.length} tool preset(s)`,
+        description: `${file.name} — saved as your default tool library.`,
+      });
+    } catch (err) {
+      pushToast({
+        severity: 'error',
+        title: err instanceof Error ? err.message : 'Failed to import tool library.',
+        description: file.name,
+      });
+    }
   };
 
   const handleSaveSingleNc = async (suggestedName: string, content: string) => {
@@ -941,10 +1025,26 @@ export function App() {
   const showStockMaxDepth = !hasMultiOpStack && !isSingleInlay;
   const showStepover = job.mode !== 'profile';
 
-  const builtinToolIds = useMemo(() => new Set(DEFAULT_TOOLS.map((t) => t.id)), []);
-  const isCustomTool = !builtinToolIds.has(job.tool.id);
-  const recommendedTools = tools.filter((t) => isToolRecommendedForMode(t.type, job.mode));
-  const otherTools = tools.filter((t) => !isToolRecommendedForMode(t.type, job.mode));
+  const isCustomTool = !isBuiltinToolId(job.tool.id);
+  const savedDefaultTool = useMemo(
+    () => defaultTools.find((t) => t.id === job.tool.id),
+    [defaultTools, job.tool.id]
+  );
+  const isToolModifiedFromDefault =
+    !savedDefaultTool || !areToolsEquivalent(job.tool, savedDefaultTool);
+  const isBuiltinModifiedFromFactory =
+    !isCustomTool &&
+    (isToolModifiedFromFactoryDefault(job.tool) ||
+      (savedDefaultTool ? isToolModifiedFromFactoryDefault(savedDefaultTool) : false));
+  const { recommendedTools, otherTools } = useMemo(() => {
+    const rec: typeof tools = [];
+    const other: typeof tools = [];
+    for (const t of tools) {
+      if (isToolRecommendedForMode(t.type, job.mode)) rec.push(t);
+      else other.push(t);
+    }
+    return { recommendedTools: rec, otherTools: other };
+  }, [tools, job.mode]);
   const isCurrentToolRecommended = isToolRecommendedForMode(job.tool.type, job.mode);
   const savedTimeLabel = formatSavedTime(lastSavedAt);
 
@@ -2188,7 +2288,7 @@ export function App() {
                     </label>
                   </div>
 
-                  {/* Custom Tool Preset Controls */}
+                  {/* Tool Default & Custom Library Controls */}
                   <div className="pt-1.5 border-t border-slate-800 space-y-1.5">
                     {showSaveToolForm ? (
                       <div className="flex items-center gap-1">
@@ -2216,31 +2316,41 @@ export function App() {
                       </div>
                     ) : (
                       <div className="flex items-center gap-1.5">
-                        {isCustomTool && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              upsertTool(job.tool);
-                              pushToast({
-                                severity: 'success',
-                                title: `Updated custom tool: ${job.tool.name}`,
-                              });
-                            }}
-                            className="flex-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] font-medium text-sky-300 transition"
-                          >
-                            Update Preset
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={handleSaveToolAsDefault}
+                          title="Save these bit settings as the default for this tool across new projects"
+                          className={`flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-medium border transition ${
+                            isToolModifiedFromDefault
+                              ? 'bg-sky-950/70 hover:bg-sky-900/80 border-sky-700/80 text-sky-200'
+                              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <Save className="h-3 w-3" />
+                          Save Default
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
                             setCustomToolName(`${job.tool.name} Custom`);
                             setShowSaveToolForm(true);
                           }}
+                          title="Save current bit settings as a new custom tool preset"
                           className="flex-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-200 transition"
                         >
-                          Save Custom Tool
+                          Save As New
                         </button>
+                        {!isCustomTool && isBuiltinModifiedFromFactory && (
+                          <button
+                            type="button"
+                            onClick={handleResetToolDefault}
+                            className="rounded bg-slate-800 hover:bg-amber-950/60 border border-slate-700 hover:border-amber-700/70 p-1 text-slate-400 hover:text-amber-300 transition"
+                            title="Reset this built-in bit to factory defaults"
+                            aria-label="Reset bit to factory defaults"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         {isCustomTool && (
                           <button
                             type="button"
@@ -2254,12 +2364,47 @@ export function App() {
                             }}
                             className="rounded bg-slate-800 hover:bg-red-950/60 border border-slate-700 hover:border-red-800/70 p-1 text-slate-400 hover:text-red-300 transition"
                             title="Delete selected custom tool preset"
+                            aria-label="Delete custom tool preset"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>
                     )}
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                      <span className="truncate">
+                        {isToolModifiedFromDefault
+                          ? 'Project override (click Save Default to keep)'
+                          : 'Matches saved default'}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <input
+                          ref={toolLibraryInputRef}
+                          type="file"
+                          accept=".json,application/json"
+                          onChange={handleImportToolLibraryChange}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleExportToolLibrary}
+                          title="Export tool library as JSON"
+                          className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-slate-800 hover:text-slate-200 transition"
+                        >
+                          <Download className="h-2.5 w-2.5" />
+                          Export
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toolLibraryInputRef.current?.click()}
+                          title="Import tool library from JSON"
+                          className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-slate-800 hover:text-slate-200 transition"
+                        >
+                          <Upload className="h-2.5 w-2.5" />
+                          Import
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </>
               </CollapsibleSection>
