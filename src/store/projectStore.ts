@@ -19,7 +19,16 @@ import {
   translateContours,
 } from '../cam/cad';
 import { DEFAULT_POST_PROCESSOR, resolvePostProcessorConfig } from '../cam/post/grbl';
-import { DEFAULT_TOOLS } from '../cam/presets';
+import {
+  DEFAULT_TOOLS,
+  getFactoryDefaultTool,
+  isBuiltinToolId,
+  mergeToolsWithFactoryDefaults,
+  parseToolLibraryFromJson,
+  restoreToolsFromStorage,
+  sanitizeToolBit,
+  serializeToolLibraryToJson,
+} from '../cam/presets';
 import {
   parseProjectFromJson,
   ProjectSnapshot,
@@ -53,6 +62,7 @@ import {
 import { DisplayUnit } from '../utils/units';
 
 const TEMPLATES_STORAGE_KEY = 'open-carve-forge:templates:v1';
+const TOOLS_STORAGE_KEY = 'open-carve-forge:tools:v1';
 
 export type WorkspaceView = '2d' | 'split' | '3d';
 export type CanvasTool = 'select' | 'tabs';
@@ -68,6 +78,32 @@ const INITIAL_LAYERS: VectorLayer[] = [
   },
 ];
 
+function loadSavedDefaultTools(): ToolBit[] {
+  try {
+    if (typeof globalThis.localStorage === 'undefined') {
+      return DEFAULT_TOOLS.map((t) => ({ ...t }));
+    }
+    return restoreToolsFromStorage(globalThis.localStorage.getItem(TOOLS_STORAGE_KEY));
+  } catch {
+    return DEFAULT_TOOLS.map((t) => ({ ...t }));
+  }
+}
+
+function persistDefaultTools(tools: ToolBit[]): void {
+  try {
+    if (typeof globalThis.localStorage !== 'undefined') {
+      globalThis.localStorage.setItem(
+        TOOLS_STORAGE_KEY,
+        JSON.stringify(mergeToolsWithFactoryDefaults(tools))
+      );
+    }
+  } catch {
+    // Ignore quota/storage errors in restricted environments
+  }
+}
+
+const INITIAL_DEFAULT_TOOLS = loadSavedDefaultTools();
+
 const INITIAL_JOB: JobConfig = {
   stockWidthMm: 100,
   stockHeightMm: 100,
@@ -75,7 +111,7 @@ const INITIAL_JOB: JobConfig = {
   safeZMm: 5,
   maxCutDepthMm: 6,
   origin: 'center',
-  tool: DEFAULT_TOOLS[0],
+  tool: { ...INITIAL_DEFAULT_TOOLS[0] },
   mode: 'inlay_female_pocket',
   inlay: {
     inlayDepthMm: 4.0,
@@ -92,7 +128,11 @@ const INITIAL_JOB: JobConfig = {
     strategy: 'raster_x',
     includeRoughing: true,
     roughingAllowanceMm: 0.5,
-    roughingTool: DEFAULT_TOOLS[2],
+    roughingTool: {
+      ...(INITIAL_DEFAULT_TOOLS.find((t) => t.id === 'endmill-6.35') ??
+        INITIAL_DEFAULT_TOOLS[2] ??
+        INITIAL_DEFAULT_TOOLS[0]),
+    },
   },
   multiToolOutputMode: 'combined',
   postProcessor: { ...DEFAULT_POST_PROCESSOR },
@@ -292,6 +332,8 @@ export interface ProjectState {
   autosaveStatus: AutosaveStatus;
   job: JobConfig;
   tools: ToolBit[];
+  /** User-saved default tool library persisted in localStorage for New projects. */
+  defaultTools: ToolBit[];
   templates: ToolpathTemplate[];
   activeTemplateId: string | null;
   displayUnit: DisplayUnit;
@@ -307,6 +349,11 @@ export interface ProjectState {
   setProjectName: (name: string) => void;
   setAutosaveMeta: (status: AutosaveStatus, savedAt?: string | null) => void;
   upsertTool: (tool: ToolBit) => void;
+  saveToolAsDefault: (tool?: ToolBit) => void;
+  resetToolToFactoryDefault: (toolId: string) => void;
+  resetAllDefaultTools: () => void;
+  exportToolLibraryJson: () => string;
+  importToolLibraryJson: (json: string) => ToolBit[];
   deleteTool: (toolId: string) => void;
   getProjectSnapshot: () => ProjectSnapshot;
   loadProjectSnapshot: (snapshot: ProjectSnapshot) => void;
@@ -403,7 +450,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   lastSavedAt: null,
   autosaveStatus: 'idle',
   job: INITIAL_JOB,
-  tools: DEFAULT_TOOLS,
+  tools: INITIAL_DEFAULT_TOOLS.map((t) => ({ ...t })),
+  defaultTools: INITIAL_DEFAULT_TOOLS.map((t) => ({ ...t })),
   templates: loadSavedTemplates(),
   activeTemplateId: null,
   displayUnit: 'mm',
@@ -425,16 +473,31 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   upsertTool: (tool) =>
     set((state) => {
-      const normalized: ToolBit = {
-        ...tool,
-        name: tool.name.trim() || 'Custom Tool',
-      };
+      const normalized: ToolBit =
+        sanitizeToolBit({
+          ...tool,
+          name: tool.name.trim() || 'Custom Tool',
+        }) ?? {
+          ...tool,
+          name: tool.name.trim() || 'Custom Tool',
+        };
       const exists = state.tools.some((t) => t.id === normalized.id);
       const nextTools = exists
-        ? state.tools.map((t) => (t.id === normalized.id ? normalized : t))
-        : [...state.tools, normalized];
+        ? state.tools.map((t) => (t.id === normalized.id ? { ...normalized } : t))
+        : [...state.tools, { ...normalized }];
+
+      const nextDefaults = mergeToolsWithFactoryDefaults(
+        state.defaultTools.some((t) => t.id === normalized.id)
+          ? state.defaultTools.map((t) =>
+              t.id === normalized.id ? { ...normalized } : t
+            )
+          : [...state.defaultTools, { ...normalized }]
+      );
+      persistDefaultTools(nextDefaults);
+
       return {
         tools: nextTools,
+        defaultTools: nextDefaults,
         job: {
           ...state.job,
           tool: { ...normalized },
@@ -442,17 +505,125 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       };
     }),
 
+  saveToolAsDefault: (tool) => {
+    const target = tool ?? get().job.tool;
+    get().upsertTool(target);
+  },
+
+  resetToolToFactoryDefault: (toolId) =>
+    set((state) => {
+      const factory = getFactoryDefaultTool(toolId);
+      if (!factory) return state;
+
+      const nextTools = state.tools.some((t) => t.id === toolId)
+        ? state.tools.map((t) => (t.id === toolId ? { ...factory } : t))
+        : [...state.tools, { ...factory }];
+      const nextDefaults = mergeToolsWithFactoryDefaults(
+        state.defaultTools.map((t) => (t.id === toolId ? { ...factory } : t))
+      );
+      persistDefaultTools(nextDefaults);
+
+      return {
+        tools: nextTools,
+        defaultTools: nextDefaults,
+        job: {
+          ...state.job,
+          tool: state.job.tool.id === toolId ? { ...factory } : state.job.tool,
+          clearanceTool:
+            state.job.clearanceTool?.id === toolId
+              ? { ...factory }
+              : state.job.clearanceTool,
+          relief:
+            state.job.relief?.roughingTool?.id === toolId
+              ? { ...state.job.relief, roughingTool: { ...factory } }
+              : state.job.relief,
+        },
+      };
+    }),
+
+  resetAllDefaultTools: () =>
+    set((state) => {
+      const factoryDefaults = DEFAULT_TOOLS.map((t) => ({ ...t }));
+      persistDefaultTools(factoryDefaults);
+      const factoryById = new Map(factoryDefaults.map((t) => [t.id, t]));
+      const nextTools = state.tools.map((t) =>
+        factoryById.has(t.id) ? { ...factoryById.get(t.id)! } : t
+      );
+      const activeFactory = factoryById.get(state.job.tool.id);
+      const clearanceFactory = state.job.clearanceTool
+        ? factoryById.get(state.job.clearanceTool.id)
+        : undefined;
+      const roughingFactory = state.job.relief?.roughingTool
+        ? factoryById.get(state.job.relief.roughingTool.id)
+        : undefined;
+
+      return {
+        tools: nextTools,
+        defaultTools: factoryDefaults,
+        job: {
+          ...state.job,
+          tool: activeFactory ? { ...activeFactory } : state.job.tool,
+          clearanceTool: clearanceFactory
+            ? { ...clearanceFactory }
+            : state.job.clearanceTool,
+          relief:
+            state.job.relief && roughingFactory
+              ? { ...state.job.relief, roughingTool: { ...roughingFactory } }
+              : state.job.relief,
+        },
+      };
+    }),
+
+  exportToolLibraryJson: () => serializeToolLibraryToJson(get().tools),
+
+  importToolLibraryJson: (json) => {
+    const imported = parseToolLibraryFromJson(json);
+    persistDefaultTools(imported);
+    set((state) => {
+      const byId = new Map(imported.map((t) => [t.id, t]));
+      const nextActiveTool = byId.get(state.job.tool.id) ?? imported[0];
+      const nextClearance = state.job.clearanceTool
+        ? (byId.get(state.job.clearanceTool.id) ?? state.job.clearanceTool)
+        : undefined;
+      const nextRoughing = state.job.relief?.roughingTool
+        ? (byId.get(state.job.relief.roughingTool.id) ?? state.job.relief.roughingTool)
+        : undefined;
+      return {
+        tools: imported.map((t) => ({ ...t })),
+        defaultTools: imported.map((t) => ({ ...t })),
+        job: {
+          ...state.job,
+          tool: { ...nextActiveTool },
+          clearanceTool: nextClearance ? { ...nextClearance } : undefined,
+          relief: state.job.relief
+            ? { ...state.job.relief, roughingTool: nextRoughing ? { ...nextRoughing } : undefined }
+            : undefined,
+        },
+      };
+    });
+    return imported;
+  },
+
   deleteTool: (toolId) =>
     set((state) => {
       if (state.tools.length <= 1) return state;
       const nextTools = state.tools.filter((t) => t.id !== toolId);
       if (nextTools.length === 0) return state;
+
+      // Remove custom tools from persisted user defaults too (built-in IDs stay in defaults)
+      let nextDefaults = state.defaultTools;
+      if (!isBuiltinToolId(toolId)) {
+        nextDefaults = state.defaultTools.filter((t) => t.id !== toolId);
+        persistDefaultTools(nextDefaults);
+      }
+
       const nextJobTool =
         state.job.tool.id === toolId ? { ...nextTools[0] } : state.job.tool;
       const nextClearance =
         state.job.clearanceTool?.id === toolId ? undefined : state.job.clearanceTool;
       return {
         tools: nextTools,
+        defaultTools: nextDefaults,
         job: {
           ...state.job,
           tool: nextJobTool,
@@ -511,11 +682,13 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   resetProject: () => {
-    const freshTools = DEFAULT_TOOLS.map((t) => ({ ...t }));
+    const freshTools = loadSavedDefaultTools();
     const freshTemplates = BUILTIN_TEMPLATES.map((tpl) => ({
       ...tpl,
       steps: tpl.steps.map((s) => ({ ...s, tool: { ...s.tool } })),
     }));
+    const defaultRoughing =
+      freshTools.find((t) => t.id === 'endmill-6.35') ?? freshTools[2] ?? freshTools[0];
     persistTemplates(freshTemplates);
     set({
       projectName: 'Untitled Project',
@@ -529,9 +702,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         relief: INITIAL_JOB.relief
           ? {
               ...INITIAL_JOB.relief,
-              roughingTool: INITIAL_JOB.relief.roughingTool
-                ? { ...INITIAL_JOB.relief.roughingTool }
-                : undefined,
+              roughingTool: defaultRoughing ? { ...defaultRoughing } : undefined,
             }
           : undefined,
         layers: INITIAL_LAYERS.map((l) => ({ ...l })),
@@ -541,7 +712,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           points: c.points.map((p) => ({ ...p })),
         })),
       },
-      tools: freshTools,
+      tools: freshTools.map((t) => ({ ...t })),
+      defaultTools: freshTools.map((t) => ({ ...t })),
       templates: freshTemplates,
       activeTemplateId: null,
       displayUnit: 'mm',
@@ -589,12 +761,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }),
 
   updateTool: (patch) =>
-    set((state) => ({
-      job: {
-        ...state.job,
-        tool: { ...state.job.tool, ...patch },
-      },
-    })),
+    set((state) => {
+      const updatedTool: ToolBit = { ...state.job.tool, ...patch };
+      const nextTools = state.tools.some((t) => t.id === updatedTool.id)
+        ? state.tools.map((t) => (t.id === updatedTool.id ? { ...updatedTool } : t))
+        : state.tools;
+      return {
+        tools: nextTools,
+        job: {
+          ...state.job,
+          tool: updatedTool,
+        },
+      };
+    }),
 
   updatePostProcessor: (patch) =>
     set((state) => ({

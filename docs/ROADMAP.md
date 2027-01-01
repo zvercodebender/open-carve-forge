@@ -29,7 +29,7 @@ This document tracks implemented capabilities on `main` alongside remaining road
 - [x] **Project Persistence & Custom Tool Presets (`src/cam/project.ts`, `src/store/indexedDb.ts`, `src/store/projectStore.ts`, `src/utils/fileDialog.ts`)**
   - **IndexedDB project autosave** (500 ms debounced + `pagehide`/`visibilitychange` flush) restoring full state across browser reloads.
   - **Full `.ocf` JSON project save/open** (with native OS Save File dialog via `showSaveFilePicker` and browser-download fallback) preserving imported SVGs/DXFs/text/traced contours, 16-bit/32-bit `Float32Array` heightmaps (lossless IEEE-754 little-endian Base64), layers, holding tabs, custom tool presets, templates, and job settings.
-  - Inline **Save / Update / Delete Custom Tool** presets inside the Tool Geometry & Feeds panel.
+  - Inline **Save Default / Save As New / Reset Default / Delete** tool presets, per-project tool edit retention across bit switches, persistent `localStorage` default tool library (`open-carve-forge:tools:v1`), and portable Tool Library `.json` export/import inside **Tool Geometry & Feeds**.
 - [x] **Post-Processor Customization (`src/cam/post/grbl.ts`, `src/cam/engine.ts`, `src/App.tsx`)**
   - Editable GRBL header preamble & footer postamble, configurable spindle spin-up dwell (`G4 P<sec>`), optional `M7`/`M8`/`M9` coolant/vacuum relay commands (including automatic `M9` shutoff before tool-change `M0` pauses and restart after), and GRBL axis-synchronized per-axis (`X`/`Y`/`Z`) rapid speed runtime estimation persisted in IndexedDB & `.ocf`.
 - [x] **Inlay Mating Cross-Section Diagram (`src/cam/solvers/inlay.ts`, `src/components/InlayCrossSectionDiagram.tsx`)**
