@@ -46,7 +46,7 @@
      - `Bounding Circle` — clears a circular pad around the plug.
    - **Border Margin:** Width of cleared space outside the expanded plug wall (default `>= max(bit diameter, 6 mm)` so the V-bit fully clears the base of the plug).
 5. **Select Optional Two-Bit Flat Cleanup Bit:**
-   - Strongly recommended for `Bounding Box` or `Bounding Circle` borders! A `1/4"` end mill clears the large waste area in a fraction of the time while the V-bit shapes the tapered plug walls and sharp corners.
+   - Strongly recommended for `Bounding Box`, `Bounding Circle`, and `Contour Trench` borders! A `1/4"` end mill automatically ensures enough outer relief margin (`>= bit diameter + 0.5 mm`) to clear the full 360° perimeter plus any interior cavities where it fits, while the V-bit focuses strictly on the tapered mating plug walls, sharp concave corners, and tight unmachined pockets (skipping unnecessary passes on the outer scrap border).
 6. **Preview & Export:**
    - Check the **3D Preview** to confirm the artwork is mirrored and stands proud inside its cleared trench/border.
    - Click **Export GRBL (.nc)** (or individual per-tool `.nc` files).
