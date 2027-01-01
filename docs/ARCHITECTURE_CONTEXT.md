@@ -88,7 +88,8 @@ All client-side file importers execute off the main thread in `src/workers/cam.w
 ## Milestone Summary
 - **Milestones 1–3 (Complete):** Medial-axis V-carve & prismatic inlay solvers, `clipper2-ts` pocketing/rest/tabs, `G2`/`G3` arc fitting & helical entries, 16-bit PNG/TIFF & STL 3D relief carving, and GRBL post-processor customization.
 - **Milestone 4 / `v1.0.0` (Complete):** SVG/DXF/TTF/CXF/Bitmap importers, 2D CAD canvas, layers & per-op contour assignment, inlay cross-section diagram, X/Y/crosshatch cleanup, Invert/Raised Text mode, V-carve/clearing vertical retract optimization, visual Multi-Op Template Library Editor, Two-Sided Job Flip & XY Job Tiling, 3D animated spinning-bit toolpath playback & camera presets, Pre-Flight Safety Checklist, and IndexedDB autosave & `.ocf` persistence.
-- **Milestone 5 / `v1.1.0` (Complete):** Searchable VitePress `/docs/` manual (`#30`), inline `?` parameter tooltips with mini SVG diagrams (`#16`), upgraded full-file virtualized G-Code Inspector with per-tool tabs & 3D line highlighting (`#15`), High-Contrast / Bright-Workshop theme toggle (`#19`), actionable Toast Notifications (`#18`), `MutableCursor2D` docs & edge-case tests (`#27`), 2D Canvas Work-Origin Rulers, Smart Alignment Guides & Numeric Transform Bar (`#14`), and Built-In Example Projects (`examples/*.ocf`) + lazy-loaded Quick-Start Picker (`#17`) are complete; remaining future enhancements (drag-and-drop import, keyboard shortcuts, worker progress/cancellation, undo/redo) are tracked in [docs/ROADMAP.md](./ROADMAP.md).
+- **Milestone 5 / `v1.1.0` (Complete):** Searchable VitePress `/docs/` manual (`#30`), inline `?` parameter tooltips with mini SVG diagrams (`#16`), upgraded full-file virtualized G-Code Inspector with per-tool tabs & 3D line highlighting (`#15`), High-Contrast / Bright-Workshop theme toggle (`#19`), actionable Toast Notifications (`#18`), `MutableCursor2D` docs & edge-case tests (`#27`), 2D Canvas Work-Origin Rulers, Smart Alignment Guides & Numeric Transform Bar (`#14`), and Built-In Example Projects (`examples/*.ocf`) + lazy-loaded Quick-Start Picker (`#17`).
+- **Milestones `v1.1.1` – `v1.1.3` (Complete):** Build-time static VitePress Mermaid SVG rendering and centerline text borders (`v1.1.1`); client-side parser/upload/filename/CSP/workflow security hardening and zero-vulnerability Vite 6 + Vitest 5 upgrades (`v1.1.2`); per-project tool edit retention & persistent customizable default tool library (`#77`), exact prismatic inlay male plug mating math + concave-corner ramping (`#79`), full 360° two-bit male plug perimeter + 100% interior-pocket clearing (`#81`, `#86`), and multi-bit per-tool 2D/3D coloring, synchronized tool filtering, per-tool 3D carved wood simulation, and dynamic bit-swapping 3D playback (`#84`). Remaining future enhancements (drag-and-drop import, keyboard shortcuts, worker progress/cancellation, undo/redo) are tracked in [docs/ROADMAP.md](./ROADMAP.md).
 
 ## System Architecture & Data Flow
 
@@ -124,8 +125,8 @@ flowchart LR
   Solvers --> Arcs
   Arcs --> Post
   Arcs --> Sim
-  Engine -- "Transferable Float32Array + Uint8Array" --> Canvas2D
-  Engine -- "Transferable Float32Array + Uint8Array" --> View3D
-  Sim -- "Transferable simHeights Float32Array" --> View3D
+  Engine -- "Transferable Float32Array + Uint8Array + toolIndexBuffer" --> Canvas2D
+  Engine -- "Transferable Float32Array + Uint8Array + toolIndexBuffer" --> View3D
+  Sim -- "Transferable simHeights + perToolSimHeights Float32Array" --> View3D
   Post -- "GRBL 1.1+ .nc String(s)" --> Export
 ```

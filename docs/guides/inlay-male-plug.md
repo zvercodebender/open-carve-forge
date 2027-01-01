@@ -85,8 +85,8 @@
 | **Medial-Axis Corner Ramps** | `inlay.useMedialAxis` | boolean | `true` | Ramps the V-bit up into sharp concave plug corners and tapers thin strokes to match the female pocket's medial ramps. |
 | **Mirror Axis** | `inlay.mirrorAxis` | `'x' \| 'y'` | `'x'` | Axis along which contours are mirrored (`x`: horizontal flip left↔right; `y`: vertical flip top↔bottom). |
 | **Plug Relief Border** | `inlay.plugBorderShape` | `'none' \| 'box' \| 'circle'` | `'none'` (`Contour Trench`) | Outer boundary of the waste region cleared around the proud male plug (`Contour Trench`, `Bounding Box`, or `Bounding Circle`). |
-| **Border Margin** | `inlay.plugBorderMarginMm` | `mm` | `max(tool.diameterMm, 6.0)` | Distance cleared outward past the expanded plug outline. |
-| **Two-Bit Flat Cleanup Bit** | `clearanceTool` | `ToolBit` / `None` | `None` | Optional flat end mill that clears the wide waste floor outside the plug before the V-bit finishes the prismatic plug walls. |
+| **Border Margin** | `inlay.plugBorderMarginMm` | `mm` | `max(tool.diameterMm, 6.0)` | Distance cleared outward past the expanded plug outline. When a **Two-Bit Flat Cleanup Bit** is selected, automatically ensures at least `flatBit.diameter + 0.5 mm` so the flat end mill clears the full 360° outer perimeter without pinching out around tips or shoulders. |
+| **Two-Bit Flat Cleanup Bit** | `clearanceTool` | `ToolBit` / `None` | `None` | Optional flat end mill that clears the full 360° outer relief trench plus every interior pocket/cavity where it physically fits. The V-bit then focuses strictly on the tapered mating plug walls, sharp concave corners, and tight unmachined mating zones (such as acute inner corners or holes smaller than the flat bit), skipping unnecessary passes on outer scrap borders. |
 | **Cleanup Pass Direction** | `cleanupDirection` | `'concentric' \| 'linear_x' \| 'linear_y' \| 'crosshatch'` | `'concentric'` | Controls the flat trench/floor clearing pattern: inward concentric rings, serpentine **Linear X**, serpentine **Linear Y**, or **Crosshatch (X + Y)**. |
 
 ---

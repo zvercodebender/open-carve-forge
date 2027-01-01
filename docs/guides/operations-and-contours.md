@@ -131,6 +131,14 @@ When a multi-operation stack (or two-bit clearance + V-bit job) is active, **Exp
 
 > **CNCjs Safety Tip:** Most hobby GRBL routers (such as the FoxAlien Masuter 3S) without an automatic tool length sensor are easiest and safest to run with **`Separate .nc`** — run `01-…nc`, swap the bit, probe/zero `Z = 0.0` cleanly at the top of stock, then load and run `02-…nc` using the same X/Y work zero.
 
+### Inspecting Multi-Bit Jobs by Tool (2D, 3D & Carved Stock Simulation)
+
+Whenever a job uses two or more distinct bits (two-bit V-Carve, two-bit Prismatic Inlay Female/Male, Pocket Rest Machining, or a multi-tool Operation Stack), OpenCarveForge automatically tracks every toolpath segment and carved-wood simulation layer per bit:
+
+- **Color by Tool (`Color: Tool` / `Color: Depth`):** Both the 2D canvas and 3D viewport automatically assign a distinct high-contrast accent color to each bit (tuned for both Dark and Bright workshop themes). In the 3D viewport toolbar, switch between **`Color: Tool`** (default on multi-bit jobs) and **`Color: Depth`** at any time.
+- **Synchronized 2D & 3D Tool Filter Legends:** Click any tool pill in the bottom-left **2D legend** or bottom-right **3D legend** to toggle that bit's visibility. Hiding a bit hides both its cutting/rapid paths **and** instantly removes only that bit's material removal from the **3D Carved Wood** stock preview — making it easy to verify what the flat Cleanup Bit cleared versus what the V-bit finishes. Click **`All`** to restore all bits.
+- **Live Bit-Swapping 3D Playback:** During 3D toolpath playback, the animated spinning cutter mesh automatically switches geometry (`V-Bit`, `End Mill`, `Tapered Ball Nose`) and updates the active tool badge at every tool change. Click any colored **tool-change tick marker** along the timeline scrubber to jump directly to the start of that bit's toolpath.
+
 ---
 
 ## 5. Two-Sided Job Flip & XY Job Tiling (`Stock & Machine`)
