@@ -114,6 +114,20 @@ export default defineConfig({
   cleanUrls: false,
   ignoreDeadLinks: [/^http:\/\/localhost/, /^\.\.\/src\//],
   markdown: {
+    languages: [
+      {
+        name: 'gcode',
+        scopeName: 'source.gcode',
+        aliases: ['nc', 'grbl'],
+        patterns: [
+          { name: 'comment.line.semicolon.gcode', match: ';.*$' },
+          { name: 'comment.block.parentheses.gcode', match: '\\([^)]*\\)' },
+          { name: 'keyword.control.gcode', match: '\\b[GM]\\d+(?:\\.\\d+)?\\b' },
+          { name: 'entity.name.function.gcode', match: '\\b[FST]\\d+(?:\\.\\d+)?\\b' },
+          { name: 'variable.parameter.gcode', match: '\\b[XYZIJKR]-?\\d+(?:\\.\\d+)?\\b' },
+        ],
+      },
+    ],
     config(md) {
       const defaultFence = md.renderer.rules.fence;
       md.renderer.rules.fence = (tokens, idx, options, env, self) => {
@@ -142,6 +156,7 @@ export default defineConfig({
     },
     nav: [
       { text: 'Guides', link: '/guides/vcarve' },
+      { text: 'Workspace', link: '/guides/workspace-and-export' },
       { text: 'Parameters', link: '/guides/parameters' },
       { text: 'Workflows', link: '/guides/operations-and-contours' },
       { text: 'Roadmap', link: '/ROADMAP' },
@@ -152,6 +167,7 @@ export default defineConfig({
         text: 'Getting Started',
         items: [
           { text: 'Overview', link: '/' },
+          { text: 'Workspace, 3D Playback & Export', link: '/guides/workspace-and-export' },
           { text: 'CAM Parameter Glossary', link: '/guides/parameters' },
           { text: 'Operations, Layers & Templates', link: '/guides/operations-and-contours' },
         ],

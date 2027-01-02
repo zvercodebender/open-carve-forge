@@ -10,6 +10,9 @@ hero:
       text: Operation Mode Guides
       link: /guides/vcarve
     - theme: alt
+      text: Workspace, 3D Playback & Export
+      link: /guides/workspace-and-export
+    - theme: alt
       text: CAM Parameter Glossary
       link: /guides/parameters
     - theme: alt
@@ -21,7 +24,7 @@ features:
     details: Voronoi medial-axis depth math with object-angle spur pruning, depth-first multi-pass ping-pong, two-bit flat clearance roughing, and Invert / Raised Text plaques.
     link: /guides/vcarve
   - title: Prismatic V-Carve Inlays
-    details: F-Engrave-style female pockets and mirrored proud male plugs with synchronized Inlay Depth, Glue Gap, Top Air Gap, and live cross-section diagram.
+    details: F-Engrave-style female pockets and mirrored proud male plugs with exact wall-mating allowances, full two-bit perimeter & interior pocket cleanup, and live cross-section diagram.
     link: /guides/inlay-female-pocket
   - title: 2D Pocketing, Rest Machining & Tabs
     details: Clipper2 concentric and serpentine pocket clearing, automatic small-bit rest machining, 3D helical G2/G3 entries, and draggable canvas holding tabs.
@@ -29,12 +32,18 @@ features:
   - title: 3D Relief Carving (PNG/TIFF & STL)
     details: Direct 16-bit grayscale heightmap and binary/ASCII STL rastering with tapered ball-nose collision dilation, Z-level roughing, and X/Y/45° finishing.
     link: /guides/relief
+  - title: Workspace, 3D Playback & G-Code Inspector
+    details: Work-Origin rulers & smart guides, Quick-Start Example Projects, Bright/Dark workshop themes, multi-bit color & carved wood isolation, live bit-swap playback, virtualized G-code inspector, and Pre-Flight safety checks.
+    link: /guides/workspace-and-export
   - title: Multi-Op Templates, Flip & XY Tiling
-    details: Combine multiple bits and layers per board, drill symmetric two-sided alignment dowel pins, and split oversized boards into indexed per-tile .nc files.
+    details: Combine multiple bits and layers per board, inspect multi-bit jobs by tool, drill symmetric two-sided alignment dowel pins, and split oversized boards into indexed per-tile .nc files.
     link: /guides/operations-and-contours
   - title: Core CAM Parameter Glossary
     details: Deep-linkable plain-English definitions for Safe Z, Work Origin, Stepover %, Cleanup Direction, Glue Gap, Top Air Gap, Ramp Entry, and Holding Tabs.
     link: /guides/parameters
+  - title: Persistent Custom Tool Library
+    details: Keep per-project tool edits across bit switches, save custom browser-wide defaults with one-click factory Reset, and export/import portable Tool Library .json backups.
+    link: /guides/workspace-and-export#6-grbl-post-processor-customization-file-export
 ---
 
 ![OpenCarveForge 2D vector layout and 3D carved wood simulation workspace](./screenshots/workspace-split-inlay.png)
