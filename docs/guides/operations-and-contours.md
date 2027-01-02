@@ -130,6 +130,8 @@ When a multi-operation stack (or two-bit clearance + V-bit job) is active, **Exp
 | **`Separate .nc (N)`** | `separate` | Generates one standalone GRBL 1.1+ `.nc` file per step named `01-<project>-<step-slug>-<tool-slug>.nc`, `02-…` (or `01-<step-slug>-<tool-slug>.nc` when using the default `Untitled Project` name). Clicking **`Export GRBL (.nc)`** opens a native folder picker to save all step files together, or you can save any individual step from the **`Separate Per-Tool Files (.nc)`** list above the export button. |
 
 > **CNCjs Safety Tip:** Most hobby GRBL routers (such as the FoxAlien Masuter 3S) without an automatic tool length sensor are easiest and safest to run with **`Separate .nc`** — run `01-…nc`, swap the bit, probe/zero `Z = 0.0` cleanly at the top of stock, then load and run `02-…nc` using the same X/Y work zero.
+>
+> **Browser Save Dialogs for Multi-File Exports:** On **Chrome, Edge, Brave, and Chromium** (over `https://` or `localhost`), clicking **`Export GRBL (.nc)`** in **`Separate .nc`** mode opens a **native OS Folder Picker** (`showDirectoryPicker`) to save all numbered `.nc` files into one folder at once. On **Firefox and Safari** (or over plain `http://<LAN-IP>`), OpenCarveForge falls back to standard per-file browser downloads into your `Downloads` folder — see [Browser Save Dialogs](/#exporting-nc-ocf-template-files-browser-save-dialogs) to enable a Save prompt in Firefox or Safari.
 
 ### Inspecting Multi-Bit Jobs by Tool (2D, 3D & Carved Stock Simulation)
 

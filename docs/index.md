@@ -38,3 +38,13 @@ features:
 ---
 
 ![OpenCarveForge 2D vector layout and 3D carved wood simulation workspace](./screenshots/workspace-split-inlay.png)
+
+## Exporting `.nc`, `.ocf` & Template Files (Browser Save Dialogs)
+
+OpenCarveForge runs 100% locally in your browser and uses the **File System Access API** when available, falling back seamlessly to standard browser downloads elsewhere:
+
+- **Chrome, Edge, Brave & Chromium (Windows, Linux, macOS):** Over `https://` (GitHub Pages) or `http://localhost` / `127.0.0.1`, exporting `.nc` G-code, `.ocf` projects, `.ocf-template.json` templates, or Tool Library `.json` backups opens your **native OS Save File dialog** (`showSaveFilePicker`). Multi-file per-tool or per-tile `.nc` exports open a **native Folder Picker** (`showDirectoryPicker`) so every numbered file saves cleanly into one directory.
+  - *LAN dev-server note:* Plain `http://<LAN-IP>` is not a browser secure context, so Chromium browsers also fall back to standard downloads when accessed over a raw LAN IP.
+- **Firefox & Safari (Linux, Windows, macOS):** Neither browser implements `showSaveFilePicker` / `showDirectoryPicker`, so exports fall back to standard browser downloads (`<a download>`) into your default **Downloads** folder unless you enable download prompts in your browser settings:
+  - **Firefox (Fedora/Linux, Windows, macOS):** Open **Settings → General → Files and Applications → Downloads** and check **"Always ask you where to save files."**
+  - **Safari (macOS):** Open **Safari → Settings → General → File download location** and select **"Ask for each download."**
