@@ -28,7 +28,7 @@ function resolveAppVersion(): string {
     return env.GITHUB_REF_NAME.trim();
   }
   const pkgVersion = env?.npm_package_version?.trim();
-  return pkgVersion ? `v${pkgVersion}-dev` : 'v1.1.3-dev';
+  return pkgVersion ? `v${pkgVersion}` : 'v1.1.4';
 }
 
 const base = resolvePagesBase();

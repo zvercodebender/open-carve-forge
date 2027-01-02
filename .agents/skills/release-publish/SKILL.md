@@ -13,10 +13,10 @@ Run this workflow whenever cutting a new semantic version release (`vMAJOR.MINOR
 - Confirm [docs/ROADMAP.md](../../../docs/ROADMAP.md) accurately reflects completed vs. remaining features for this release.
 
 ## 2. Synchronize Package Version Before Tagging
-Keep npm metadata and local `-dev` fallbacks aligned with the SemVer tag **before** creating the tag (omit the leading `v` in JSON files):
+Keep npm metadata and local version fallbacks aligned with the SemVer tag **before** creating the tag (omit the leading `v` in JSON files):
 - Update `"version"` in `package.json` to `X.Y.Z`.
 - Update both top-level `"version"` and `packages[""].version` in `package-lock.json` to `X.Y.Z`.
-- Update the fallback dev version strings in `vite.config.ts` and `src/cam/post/grbl.ts` to `'vX.Y.Z-dev'`.
+- Update the fallback version strings in `vite.config.ts` and `src/cam/post/grbl.ts` to `'vX.Y.Z'`.
 - Confirm `public/sitemap.xml` and `README.md` links remain accurate (`https://zvercodebender.github.io/open-carve-forge/`).
 
 ## 3. Run the Full Verification Gate
@@ -32,7 +32,7 @@ Verify that:
 - `dist/` builds cleanly and includes `favicon.svg`, `og-preview.png`, `robots.txt`, and `sitemap.xml`.
 
 ## 4. Commit Version Bump, Tag, and Push
-`.github/workflows/deploy-pages.yml` deploys GitHub Pages **only** on push of a valid SemVer tag matching `^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$` (or manual `workflow_dispatch`), and injects `VITE_APP_VERSION=<tag>` so the UI badge and G-code header display `vX.Y.Z` (local dev builds append `-dev`).
+`.github/workflows/deploy-pages.yml` deploys GitHub Pages **only** on push of a valid SemVer tag matching `^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$` (or manual `workflow_dispatch`), and injects `VITE_APP_VERSION=<tag>` so the UI badge and G-code header display `vX.Y.Z` (local builds fall back to `v<package.json version>`).
 
 1. Commit the version bump on `main`:
    ```bash
